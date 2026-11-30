@@ -10,9 +10,12 @@ import androidx.work.*
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 interface StepAccess {
     suspend fun requireAccess(background: Boolean)
+
     suspend fun total(day: LocalDate, zone: ZoneId): Long?
 }
 
@@ -21,27 +24,49 @@ class HealthStepAccess(private val context: Context) : StepAccess {
         check(HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE) {
             "Install or update Health Connect and configure a step-recording source."
         }
-        val grants = HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+        val grants =
+            HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
         if (HealthPermission.getReadPermission(StepsRecord::class) !in grants)
             throw SecurityException("Step read permission is required")
         if (background && "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" !in grants)
             throw SecurityException("Background read permission is required")
     }
+
     override suspend fun total(day: LocalDate, zone: ZoneId): Long? {
-        val response = HealthConnectClient.getOrCreate(context).aggregate(AggregateRequest(
-            metrics = setOf(StepsRecord.COUNT_TOTAL),
-            timeRangeFilter = TimeRangeFilter.between(day.atStartOfDay(zone).toInstant(), day.plusDays(1).atStartOfDay(zone).toInstant())))
+        val response =
+            HealthConnectClient.getOrCreate(context)
+                .aggregate(
+                    AggregateRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL),
+                        timeRangeFilter =
+                            TimeRangeFilter.between(
+                                day.atStartOfDay(zone).toInstant(),
+                                day.plusDays(1).atStartOfDay(zone).toInstant(),
+                            ),
+                    )
+                )
         return response[StepsRecord.COUNT_TOTAL]
     }
 }
 
-class Collector(private val context: Context,
-                private val access: StepAccess = HealthStepAccess(context),
-                private val fixedToday: LocalDate? = null,
-                private val transfer: (suspend (String, List<Reading>) -> Unit)? = null) {
+class Collector(
+    private val context: Context,
+    private val access: StepAccess = HealthStepAccess(context),
+    private val fixedToday: LocalDate? = null,
+    private val transfer: (suspend (String, List<Reading>) -> Unit)? = null,
+) {
     private val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
-    private val dao = QueueDatabase.get(context).readings()
-    suspend fun run(background: Boolean = false): String {
+    private val dao = StepProfile.database(context).readings()
+    private val phone = StepProfile.phone(context)
+    private val source = StepProfile.source(context)
+
+    suspend fun run(background: Boolean = false, sync: Boolean = true): String {
+        if (!phone) collectHealth(background)
+        return if (sync) transferPending()
+        else "Collection complete; ${dao.pendingCount()} pending records."
+    }
+
+    private suspend fun collectHealth(background: Boolean) {
         access.requireAccess(background)
         val zone = ZoneId.of(prefs.getString("timezone", ZoneId.systemDefault().id))
         val today = fixedToday ?: LocalDate.now(zone)
@@ -52,42 +77,111 @@ class Collector(private val context: Context,
             if (total != null) dao.record(Wire.steps(day, zone, total))
         }
         prefs.edit().putString("reconciled", today.toString()).apply()
-        if (prefs.getString("mode", "snapshot") == "lan") {
-            val connection = if (transfer == null) CredentialStore(context).load() else null
-            if (transfer == null && connection == null) return "Steps queued. Pair the root device to transfer."
-            val client = connection?.let { RootClient(it) }
-            while (true) {
-                val pending = dao.pending()
-                if (pending.isEmpty()) break
-                val source = prefs.getString("source", "")!!
-                if (transfer != null) transfer.invoke(source, pending)
-                else client!!.post("/v1/measurements/batches", Wire.batch(source, pending))
-                pending.forEach { dao.acknowledge(it.recordId, it.revision) }
-            }
-            prefs.edit().putString("last_transfer", java.time.Instant.now().toString()).apply()
-        }
-        return "Collection complete; ${dao.pendingCount()} pending records."
     }
+
+    suspend fun transferPending(automatic: Boolean = false): String =
+        transferGuard.withLock {
+            if (
+                automatic &&
+                    (!prefs.getBoolean("auto_sync", true) || !AutoSync.transferNetwork(context))
+            )
+                return "Auto sync paused; readings stay queued."
+            if (prefs.getString("mode", "snapshot") == "cloud") {
+                repeat(10) {
+                    if (prefs.getString("mode", "snapshot") != "cloud")
+                        return "Cloud sync paused; readings remain queued."
+                    val pending = dao.pending().take(500)
+                    val confirmed = CloudRelay.transfer(
+                        context, phone, "metrics", Wire.batch(source, pending), automatic
+                    ) ?: return "Cloud sync checked. ${dao.pendingCount()} updates await PC confirmation."
+                    val records = confirmed.getJSONArray("records")
+                    for (index in 0 until records.length()) {
+                        val record = records.getJSONObject(index)
+                        dao.acknowledge(record.getString("record_id"), record.getLong("revision"))
+                    }
+                    CloudRelay.finish(context, phone, "metrics")
+                    prefs.edit().putString(
+                        if (phone) "last_transfer_phone" else "last_transfer",
+                        java.time.Instant.now().toString(),
+                    ).apply()
+                }
+                return "Cloud sync checked; remaining updates stay queued."
+            }
+            if (prefs.getString("mode", "snapshot") == "lan") {
+                val connection = if (transfer == null) CredentialStore(context).load() else null
+                if (transfer == null && connection == null)
+                    return "Steps queued. Pair the root device to transfer."
+                if (connection != null && connection.getString("source_id") != source)
+                    return "Steps queued. Pair this step source with Personal Hub."
+                val client = connection?.let { RootClient(it) }
+                var transferred = false
+                // Bound each run even when active walking keeps revising today's record.
+                for (batchIndex in 0 until 10) {
+                    if (prefs.getString("mode", "snapshot") != "lan") break
+                    if (
+                        automatic &&
+                            (!prefs.getBoolean("auto_sync", true) ||
+                                !AutoSync.localNetwork(context))
+                    )
+                        break
+                    val pending = dao.pending()
+                    if (pending.isEmpty()) break
+                    if (transfer != null) transfer.invoke(source, pending)
+                    else client!!.post("/v1/measurements/batches", Wire.batch(source, pending))
+                    pending.forEach { dao.acknowledge(it.recordId, it.revision) }
+                    transferred = true
+                }
+                if (transferred)
+                    prefs
+                        .edit()
+                        .putString(
+                            if (phone) "last_transfer_phone" else "last_transfer",
+                            java.time.Instant.now().toString(),
+                        )
+                        .apply()
+            }
+            return "Collection complete; ${dao.pendingCount()} pending records."
+        }
+
     companion object {
+        private val transferGuard = Mutex()
+
         fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<CollectWorker>(15, TimeUnit.MINUTES)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork("metrics-collection", ExistingPeriodicWorkPolicy.KEEP, request)
+            val request =
+                PeriodicWorkRequestBuilder<CollectWorker>(15, TimeUnit.MINUTES)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                    .build()
+            WorkManager.getInstance(context)
+                .enqueueUniquePeriodicWork(
+                    "metrics-collection",
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request,
+                )
         }
     }
 }
 
 class CollectWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        return try {
-            Collector(applicationContext).run(background = true)
-            Result.success()
-        } catch (_: SecurityException) {
-            Result.success() // A user decision requires foreground permission UI.
-        } catch (_: IllegalStateException) {
-            Result.success()
+        var retry = false
+        try {
+            ScreenTimeHistory(applicationContext).collect()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            Result.retry() // Queue stays durable across connectivity and storage failures.
+            retry = true
         }
+        try {
+            Collector(applicationContext).run(background = true, sync = false)
+        } catch (_: SecurityException) {
+            // Health permission does not prevent separately consented location transfer.
+        } catch (_: IllegalStateException) {
+            // A user decision requires foreground permission UI.
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            retry = true
+        }
+        return if (retry) Result.retry() else Result.success()
     }
 }

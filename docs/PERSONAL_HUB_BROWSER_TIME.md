@@ -81,6 +81,21 @@ Load more (200 initially, 10,000 maximum). Intervals are clipped for display at 
 including DST. Daily overview shows separate app and website foreground-time cards for its
 selected date, with website time kept separate from browser app time.
 
+### Website categories
+
+Common websites receive built-in local categories; unknown hostnames remain Uncategorized.
+Built-in website defaults also cover subdomains using DNS label boundaries (for example,
+music.youtube.com receives Entertainment). There are no categorization network requests.
+Select a row in **Site totals** and choose **Change selected website category**, or activate
+the row with Enter/double-click. Choose a category or type a custom name (up to 64 characters),
+optionally edit its display name, then choose **Save site rule**. User overrides apply to the
+exact hostname across Chrome, Edge and Brave, including historical review. An override for
+github.com does not change docs.github.com. Existing saved rules take priority over defaults.
+**Use automatic website category** restores the built-in category while preserving the alias;
+explicitly saving Uncategorized suppresses an automatic category. Edits update category totals
+and filters immediately without pausing recording or changing observed intervals. Rules stay
+in the existing local browser settings, backups and explicit exports, outside shared sync.
+
 ## Data and security boundary
 
 Schema 19 adds hub_browser_time_sessions with browser, hostname, UUID and UTC interval.

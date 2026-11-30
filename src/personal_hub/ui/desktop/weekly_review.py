@@ -39,6 +39,7 @@ class WeeklyReviewPage(DailyOverview):
         super().__init__(parent)
         self.daily_usage_facts.hide()
         self.daily_usage_help.hide()
+        self.usage_charts.hide()
         self.day = week_bounds(self.day)[0]
         with QSignalBlocker(self.date):
             self.date.setDate(QDate(self.day))
@@ -132,6 +133,8 @@ class WeeklyReviewPage(DailyOverview):
                 "Choose an existing reflection below to edit it. New reflection starts a separate entry."
             ),
         )
+        layout.removeWidget(self.usage_charts)
+        layout.insertWidget(5, self.usage_charts)
 
     @staticmethod
     def label(text):

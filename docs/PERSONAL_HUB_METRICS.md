@@ -1,15 +1,33 @@
 # Personal metrics center
 
-The Windows root aggregates Android Health Connect steps and user-defined numeric
+November 28, 2026: companion 0.5.0 adds separately selected **Encrypted cloud relay**
+for steps and independently approved travel across internet networks. A private self-hosted
+HTTPS mailbox holds ciphertext until PC-confirmed import; cellular/VPN need separate phone
+permission. Existing LAN-only descriptions below apply to LAN mode. Setup, deployment,
+retention and delivery boundaries: [Encrypted companion cloud relay](PERSONAL_HUB_CLOUD_RELAY.md).
+
+The Windows root aggregates Android phone sensor or Health Connect steps and user-defined numeric
 measurements or timed sessions. Logging > Metrics contains Overview, Devices and transfer,
-and Custom metrics and files. No account or AI is required. Ring connectors and automatic
+Custom metrics and files, and Travel history. No account or AI is required. Ring connectors and automatic
 sleep collection are deferred.
 
 ## First use
 
-1. Install the Android companion built from `mobile/android`. Grant **Allow step reading**.
-   Background access is optional. Health Connect consolidates available steps; on phones
-   without built-in counting, configure another step-recording app to write to Health Connect.
+**Devices and transfer** shows a searchable **Registered devices and sources** table,
+with each source's name, unique ID, approval/revocation status, permitted metrics, separate
+travel permission, and last metric receipt in the Hub timezone. Select a row to see its full
+ID, reporting timezone and location retention, copy its ID, edit metric permissions, open
+its travel permissions, pair it, export its metrics, revoke it or delete it. Selection stays on the same
+source when the list refreshes. A source's approval and last receipt do not indicate whether
+it is online. Phone counting and Health Connect can appear as separate sources on one phone;
+source IDs distinguish matching display names. The list shows registered/imported sources
+and does not scan for nearby devices. Privacy masking clears the list and its search/details.
+
+1. Install **Personal Hub Companion** built from `mobile/android`. Tap **Start counting** and
+   allow physical activity access to count directly on the phone. Alternatively choose
+   Health Connect in its Settings and grant **Allow step reading**; background health access
+   is optional. Health Connect consolidates available phone/watch steps. See
+   [Android Steps setup](PERSONAL_HUB_ANDROID_STEPS.md) for installation, pairing and accuracy.
 2. Collect on the phone. Readings remain in its private durable queue until LAN acknowledgment;
    encrypted file export preserves that queue. The displayed reporting timezone is fixed on
    first launch so travel cannot silently change daily record identities.
@@ -38,26 +56,77 @@ Exports refuse to overwrite an existing numbered part.
 
 ### Paired local-network transfer
 
-Copy the Android Source ID. On Windows, register that exact ID, a display name, and `steps`
-as its permitted metric. Choose the PC's specific LAN interface address and port, then start
-the receiver. The default loopback address is useful only for senders on the same PC.
+Copy the Android Source ID. On Windows, register that exact ID and a display name, then
+check **Steps** in **Permitted metrics**. This checklist shows each available metric's name,
+unit and ID, including custom metrics you have defined or imported. It supports multiple
+selections; editing source permissions preselects the current choices. Only select metrics
+the source can provide. Android Companion sends Steps; travel history uses separate
+permissions in its own tab, and phone screen time stays on the phone.
+Choose the PC's specific LAN interface address and port, then start
+the receiver. **PC network interface** lists active private IPv4 addresses with their interface
+names; choose Wi-Fi or Ethernet on the phone's network. **Refresh network addresses** updates
+that local list without starting the receiver. Manual address entry remains available.
+The default loopback address, `127.0.0.1`, is useful only for senders on the same PC; Android
+cannot reach the PC through it. Starting or pairing on loopback displays a reminder.
+After changing the receiving address or port, start the receiver again and create a new
+pairing string; the earlier string points to the old listener and its token is invalidated.
+Startup failures explain an occupied port, unavailable local address, denied port access,
+missing receiver component or secure identity/vault issue without exposing raw errors.
 If Windows Firewall blocks access, allow the chosen port for the private network through
 Windows settings. Hub does not add firewall rules or configure router forwarding.
 
 Select the approved source and create a five-minute pairing string. Paste it into Android
-and pair. The string contains a single-use token, root URL and TLS certificate fingerprint;
-keep it private. Select Paired local network and Sync now.
+and tap **Pair with Personal Hub**; pasting alone does not connect. Companion 0.4.1 shows
+progress and a specific success/failure message in the pairing card, automatically scrolling
+it into view. It validates the complete string and source identity before connecting, with
+separate messages for expired tokens, wrong sources, PC loopback addresses, unreachable PCs,
+timeouts and TLS verification failures. Error text excludes raw exception details and secrets.
+The string contains a single-use token, root URL and TLS certificate fingerprint;
+keep it private. Successful pairing selects Paired local network automatically.
+
+Pairing is a one-time setup for each source: the saved certificate pin and encrypted
+credential survive app restarts, phone/PC reboots and APK upgrades. Pair again after
+forgetting/revoking the connection, clearing app data, reinstalling, or changing the
+receiving address/port or PC identity. The five-minute expiry applies only to the unused
+pairing string, not an established connection. A stable PC LAN address avoids address
+changes after DHCP renewal.
 
 The root runs only inside the Hub process, including its tray lifetime. It must be reachable
-on the LAN. Readings queue while it is closed. Start the receiver explicitly after restarting
-Hub. Network pause and lock close it and invalidate pending enrollment tokens; an enabled
+on the LAN. Readings queue while it is closed. Enable **Start LAN receiver automatically
+when Hub opens** to restore its saved address and port at launch; this is off by default.
+**Stop LAN receiver** also disables this startup choice. Network pause and lock close it
+and invalidate pending enrollment tokens; an enabled
 receiver resumes when those restrictions clear. Masking clears private presentation and
 pending pairing strings. Credentials are source-specific and revocable; Windows stores them
 with DPAPI and Android protects its connection using Android Keystore.
+The **Snapshot consumer** role restricts outbound provider requests, but still permits this
+separately approved LAN receiver. It does not require switching to a collector role.
 
-Background collection is best effort, scheduled about every fifteen minutes when permitted.
-The open companion refreshes about once a minute. Health Connect and Android battery policy
-control the actual availability and timing of readings. Today is re-read routinely and the
+Direct phone counting uses an explicitly started foreground service; pause stops it. It
+requires a step counter sensor and motion permission, with no location access. A saved
+cumulative baseline prevents pre-session counts, retries, reboot resets and pause gaps
+from inflating totals. Start again after a phone restart. Phone and Health Connect have
+separate histories, identities and pairings; select one primary source in Hub. Existing
+Health Connect installations retain their identity and data on upgrade.
+
+Companion 0.4.2 adds **Auto sync on local network**, enabled by default in paired LAN mode,
+and **Sync interval** choices of 15 (default), 30 or 60 minutes in connection settings.
+It attempts queued steps and separately enabled travel uploads over Wi-Fi/Ethernet; no
+cellular/VPN auto transfer, cloud relay, LAN scan or discovery is added. Both devices must
+be on a reachable network and the pinned PC receiver must be running. Internet access is
+not required. The interval and auto-sync pause survive restarts. Snapshot mode and auto-sync
+off stop automatic uploads before credential/network access; manual sync remains available.
+Failures retain the queue and retry at the next interval. Already started requests finish
+within their existing bounds; disabling transfer prevents subsequent batches.
+
+Local collection remains independent: background Health Connect collection runs about every
+15 minutes and the open companion refreshes readings about once a minute. A separate periodic
+worker and the open app check the saved transfer interval, so missing background Health Connect
+read permission cannot strand previously queued steps or separately enabled travel.
+Android may defer background work for battery/Doze restrictions; force-stop suspends it until
+the app is reopened. This is best effort, not an exact timer. See the
+[Android periodic-work limits](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest).
+Health Connect permissions control the availability of readings. Today is re-read routinely and the
 previous thirty calendar days are reconciled daily within granted access.
 
 ## Measurement semantics
@@ -93,8 +162,19 @@ and date range. Deletion clears measurement payloads and retains opaque identity
 markers so old files and newer revisions cannot restore them. **Allow a deleted record to be
 imported again** clears the selected suppression marker. Revoke a source to stop both its LAN
 uploads and future file imports; existing accepted history is retained until deleted.
-To remove a source's readings, select it and delete its date range, then revoke it. Source
-identity remains to reject stale files. Health Connect originals and exported files require
+To remove a device entirely, select its row in **Devices and transfer** and choose
+**Delete selected device and local history…**. Confirmation shows its exact ID and the
+number of metric records and location samples being removed. Deletion removes the device
+from all source lists, invalidates pending pairing strings, removes its PC credential,
+clears its primary-source assignments, and erases all its metric/travel payloads and location
+permissions in one database transaction. It works for both approved and revoked devices.
+Other devices and metric definitions are preserved. Use **Revoke** to keep its history.
+
+Schema 21 adds a hidden deletion marker to existing source rows. Only a generic revoked
+identity and record suppression markers remain, so old files/uploads cannot silently restore
+the device or readings. Explicitly register the same source ID and pair again to reuse it;
+previously deleted record identities remain suppressed. Existing backups retain their older
+state and restoring one restores that state. Health Connect originals and exported files require
 their own explicit deletion outside Hub.
 
 Database backup/restore and explicit local JSON export include metrics. Restoring a backup
@@ -166,10 +246,12 @@ The companion requires JDK 17, Android SDK platform 36, build tools 35.0.0 and G
 Set JAVA_HOME and ANDROID_HOME to local installations, then run from `mobile/android`:
 
 ```text
-gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
-gradle --no-daemon :app:connectedDebugAndroidTest
+./gradlew.bat --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew.bat --no-daemon :app:connectedDebugAndroidTest
 ```
 
+From the repository root, `scripts/build_android_steps.ps1` also runs JVM tests and lint,
+then copies an installable APK to `dist/android/PersonalHubSteps-debug.apk`.
 Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`. Release signing uses a private
 keystore supplied outside version control. No production signing key is included.
 

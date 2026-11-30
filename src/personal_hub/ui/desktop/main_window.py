@@ -9331,7 +9331,12 @@ class PersonalHubMainWindow(QMainWindow):
         self.source_guidance_label.setWordWrap(True)
         self.source_guidance_label.setAccessibleName("Selected source next step")
         layout.addWidget(self.source_guidance_label)
+        self.source_resume_button = QPushButton("Resume network refresh")
+        self.source_resume_button.setAccessibleName("Resume network refresh for this session")
+        self.source_resume_button.clicked.connect(lambda: self.set_network_refresh_paused(False))
+        layout.addWidget(self.source_resume_button)
         actions = QGridLayout()
+        self.source_actions_layout = actions
         self.source_configure_button = QPushButton("Connect / Configure")
         self.source_configure_button.setObjectName("sourceConfigureButton")
         self.source_configure_button.setAccessibleName("Connect or configure selected platform")
@@ -9442,6 +9447,7 @@ class PersonalHubMainWindow(QMainWindow):
         editor.setObjectName("todayCard")
         editor.setAccessibleName("Editable Personal Hub settings")
         editor_layout = QFormLayout(editor)
+        self.settings_editor_form = editor_layout
         editor_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         editor_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         editor_layout.setContentsMargins(20, 16, 20, 16)
@@ -9559,6 +9565,7 @@ class PersonalHubMainWindow(QMainWindow):
         sync_card.setObjectName("todayCard")
         sync_card.setAccessibleName("Encrypted cross-device sync")
         sync_layout = QFormLayout(sync_card)
+        self.settings_sync_form = sync_layout
         sync_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         sync_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         sync_layout.setContentsMargins(20, 16, 20, 16)
@@ -9590,7 +9597,7 @@ class PersonalHubMainWindow(QMainWindow):
         self.sync_role_combo.currentIndexChanged.connect(self._request_sync_role_change)
         sync_layout.addRow(QLabel("Device role"), self.sync_role_combo)
         self.sync_relay_category_checkboxes: dict[str, QCheckBox] = {}
-        relay_categories = QHBoxLayout()
+        relay_categories = QVBoxLayout()
         for category, label in (
             ("calendar", "Calendars"),
             ("messages", "Message summaries"),
@@ -9621,6 +9628,10 @@ class PersonalHubMainWindow(QMainWindow):
         sync_folder_row.addWidget(self.sync_folder_browse_button)
         sync_layout.addRow(QLabel("Shared folder"), sync_folder_row)
         self.sync_protection_combo = WheelSafeComboBox()
+        self.sync_protection_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.sync_protection_combo.setMinimumContentsLength(18)
         self.sync_protection_combo.setAccessibleName("Shared sync file protection")
         self.sync_protection_combo.addItem("Passphrase encryption (recommended)", True)
         self.sync_protection_combo.addItem("No passphrase (unencrypted)", False)
@@ -9640,20 +9651,20 @@ class PersonalHubMainWindow(QMainWindow):
         )
         self.sync_passphrase_input.setAccessibleName("Personal Hub sync passphrase")
         sync_layout.addRow(QLabel("Passphrase"), self.sync_passphrase_input)
-        sync_actions = QHBoxLayout()
+        sync_actions = QGridLayout()
+        self.sync_actions_layout = sync_actions
         self.sync_configure_button = QPushButton("Save folder")
         self.sync_configure_button.setAccessibleName("Save shared sync folder")
         self.sync_configure_button.clicked.connect(self._request_sync_configure)
-        sync_actions.addWidget(self.sync_configure_button)
+        sync_actions.addWidget(self.sync_configure_button, 0, 0)
         self.sync_button = QPushButton("Sync now")
         self.sync_button.setAccessibleName("Sync Personal Hub across devices")
         self.sync_button.clicked.connect(self._request_sync)
-        sync_actions.addWidget(self.sync_button)
+        sync_actions.addWidget(self.sync_button, 0, 1)
         self.sync_disable_button = QPushButton("Disable")
         self.sync_disable_button.setAccessibleName("Disable Personal Hub sync")
         self.sync_disable_button.clicked.connect(self.sync_disable_requested.emit)
-        sync_actions.addWidget(self.sync_disable_button)
-        sync_actions.addStretch(1)
+        sync_actions.addWidget(self.sync_disable_button, 0, 2)
         sync_layout.addRow(sync_actions)
         layout.addWidget(sync_card)
 
@@ -9731,6 +9742,42 @@ class PersonalHubMainWindow(QMainWindow):
             Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
         )
         inbox_compact = compact or self._text_scale > 1.25
+        for form in (self.settings_editor_form, self.settings_sync_form):
+            form.setRowWrapPolicy(
+                QFormLayout.RowWrapPolicy.WrapAllRows
+                if inbox_compact
+                else QFormLayout.RowWrapPolicy.WrapLongRows
+            )
+        self.settings_checkboxes["remove_completed_tasks_after_due_date"].setText(
+            "Remove completed tasks\nafter due date"
+            if inbox_compact
+            else "Remove completed tasks after due date"
+        )
+        for action_layout, buttons, columns in (
+            (
+                self.source_actions_layout,
+                (
+                    self.source_configure_button,
+                    self.source_refresh_button,
+                    self.source_reconnect_button,
+                    self.source_enable_button,
+                    self.source_disconnect_button,
+                ),
+                2,
+            ),
+            (
+                self.sync_actions_layout,
+                (self.sync_configure_button, self.sync_button, self.sync_disable_button),
+                3,
+            ),
+        ):
+            for index, button in enumerate(buttons):
+                action_layout.removeWidget(button)
+                action_layout.addWidget(
+                    button,
+                    index if inbox_compact else index // columns,
+                    0 if inbox_compact else index % columns,
+                )
         self.task_editor_form.setRowWrapPolicy(
             QFormLayout.RowWrapPolicy.WrapAllRows
             if inbox_compact
@@ -10560,6 +10607,8 @@ class PersonalHubMainWindow(QMainWindow):
     def _source_selection_changed(self, *_args: object) -> None:
         source = self._selected_source()
         enabled = source is not None and not self._locked
+        self.source_resume_button.setVisible(self._network_refresh_paused)
+        self.source_resume_button.setEnabled(not self._locked)
         guidance = "Select a source to see its status and next step."
         if source is not None:
             guidance = {
@@ -10567,7 +10616,7 @@ class PersonalHubMainWindow(QMainWindow):
                 "empty": "Connected, with no items returned. Review the selected calendars, feeds, or message query.",
                 "stale": "Stale: saved data may be out of date. Refresh to try again.",
                 "offline": "Offline: saved data remains available. Check the network connection before refreshing.",
-                "paused": "Network refresh is paused. Resume it from the tray menu when you want updates.",
+                "paused": "Network refresh is paused. Choose Resume network refresh when you want updates.",
                 "permission_required": "Permission required. Select Reconnect to review access.",
                 "disconnected": "Disconnected. Select Connect / Configure to set up a platform, or Reconnect for an existing source.",
                 "error": "Refresh failed. Try Refresh; if it persists, review the connection with Reconnect.",
@@ -10580,9 +10629,7 @@ class PersonalHubMainWindow(QMainWindow):
                 if source.source_id.startswith("platform-") and source.status == "disconnected":
                     guidance = "Select Connect / Configure to review this platform's setup before enabling refresh."
             if self._network_refresh_paused:
-                guidance = (
-                    "Network refresh is paused. Resume it from the tray menu when you want updates."
-                )
+                guidance = "Network refresh is paused. Choose Resume network refresh when you want updates."
         self.source_guidance_label.setText(guidance)
         for button in (
             self.source_configure_button,

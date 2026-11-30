@@ -1,0 +1,102 @@
+{
+  "$defs": {
+    "LocationSample": {
+      "additionalProperties": false,
+      "properties": {
+        "record_id": {
+          "format": "uuid",
+          "title": "Record Id",
+          "type": "string"
+        },
+        "session_id": {
+          "format": "uuid",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        },
+        "latitude": {
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Longitude",
+          "type": "number"
+        },
+        "accuracy_m": {
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Accuracy M",
+          "type": "number"
+        },
+        "timezone": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Timezone",
+          "type": "string"
+        },
+        "provider": {
+          "default": "gps",
+          "enum": [
+            "gps",
+            "network",
+            "fused"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "mocked": {
+          "default": false,
+          "title": "Mocked",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "record_id",
+        "session_id",
+        "recorded_at",
+        "latitude",
+        "longitude",
+        "accuracy_m",
+        "timezone"
+      ],
+      "title": "LocationSample",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "personal-hub-locations-v1",
+      "default": "personal-hub-locations-v1",
+      "title": "Format",
+      "type": "string"
+    },
+    "source_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "records": {
+      "items": {
+        "$ref": "#/$defs/LocationSample"
+      },
+      "maxItems": 1000,
+      "title": "Records",
+      "type": "array"
+    }
+  },
+  "required": [
+    "source_id",
+    "records"
+  ],
+  "title": "LocationBatch",
+  "type": "object"
+}

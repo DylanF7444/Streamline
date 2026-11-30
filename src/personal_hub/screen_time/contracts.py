@@ -10,7 +10,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class AppRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(default="", max_length=160)
-    category: str = Field(default="Uncategorized", min_length=1, max_length=64)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @field_validator("category")
+    @classmethod
+    def category_name(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        if not value or any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError("Use a nonempty category without control characters")
+        return value
 
 
 class ScreenTimeSettings(BaseModel):

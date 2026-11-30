@@ -1,10 +1,20 @@
 # Personal Hub privacy and data boundary
 
+November 28, 2026: opt-in encrypted companion cloud delivery extends the earlier file/LAN-only boundary for steps and separately approved travel. A user-hosted HTTPS relay stores ciphertext for up to 30 days; its operator sees IP addresses, sizes and timing, but receives no content keys. Separate per-source upload/read credentials, authenticated PC import receipts, DPAPI/Keystore key storage, pause/lock gating and cellular/VPN opt-in apply. Local JSON export, shared-folder/provider relay and phone screen-time boundaries remain unchanged. See [encrypted cloud relay](PERSONAL_HUB_CLOUD_RELAY.md) for pairing-secret risks, retention, deletion and hosting.
+
 Personal Hub is local-first and uses a data, credential, process, installer, and update
 boundary independent from Local Assistant. Provider content and model output are treated as
 untrusted. Personal Hub 1.0 has no AI model integration.
 
 ## Data categories
+
+Android companion app screen time is a separate, initially off opt-in requiring Android
+Usage access and **Enable screen time**. Only daily package/duration totals and the current
+activity checkpoint remain in a private phone database, retained for 30 days and excluded
+from Android backup/device transfer. No screen content, text, URLs or notification bodies
+are read. Pause skips future time; confirmed deletion clears history and pauses recording.
+No phone screen-time data is transferred to Windows, Drive, providers or shared sync.
+See `PERSONAL_HUB_ANDROID_SCREEN_TIME.md` for collection, revocation and accuracy behavior.
 
 Browser site recording starts with Hub by default on Windows, with a separate visible
 startup opt-out. Its Chrome/Edge/Brave extension still requires explicit enablement and
@@ -113,6 +123,17 @@ Clearing local summaries or uninstalling with data
 deletion does not delete or change provider-canonical email, chat, calendar, or webpage data.
 
 ## Collection limits
+
+Android paired-LAN auto sync is enabled by default in LAN mode with a saved 15/30/60 minute
+interval. It checks Wi-Fi/Ethernet before credentials/DNS/transport and skips cellular/VPN.
+It sends only queued approved metrics and separately enabled travel through the existing
+private-address, pinned-TLS receiver. There is no LAN discovery, internet relay or new data
+scope. Snapshot mode and auto-sync off prevent automatic uploads; manual transfer remains
+available. Windows receiver startup restoration is an explicit, initially off choice using
+the saved private address and port. Stop disables startup; network pause/lock suppress the
+listener. Saved credentials survive restarts with their existing encrypted storage.
+In-flight requests retain their bounded completion behavior; later batches recheck transfer
+mode, automatic-transfer permission and local connectivity.
 
 Remote access is outbound and explicit. Only enabled sources and configured calendars,
 folders, channels, queries, feeds, or exact public URLs are selected. Requests
@@ -317,6 +338,17 @@ production signing key; a 24-hour elapsed tray soak; or a clean-VM user experien
 
 ## Personal metrics
 
+November 24, 2026: optional travel recording adds separately consented Android foreground
+location collection, a private phone queue and day/week review in Metrics → Travel history.
+Phone uploads default off; the PC requires a separate location permission for each registered
+device. History is excluded from shared sync, provider relay, diagnostics and notifications,
+and included in private database backups and explicit local JSON export. Default retention
+is 90 days on each device, independently; the PC permits 1–365 days. Explicit period deletion
+clears coordinates/timestamps and retains opaque replay-suppression identities. Mask/lock
+clears route presentation and closes maps. The optional online basemap reveals its viewed
+area to the tile provider; the offline coordinate preview sends nothing. See
+`PERSONAL_HUB_LOCATION_HISTORY.md` for consent, accuracy, encryption and deletion behavior.
+
 Steps and custom readings are private local data retained until explicit deletion. Metrics
 can arrive only through approved file imports or the explicitly enabled paired LAN receiver.
 Network pause and lock stop the receiver. Masking hides values and enrollment secrets.
@@ -324,6 +356,17 @@ Metrics are included in database backups and explicit exports, and excluded from
 diagnostics, existing shared-state sync, and provider relay. Revocation stops future ingestion;
 deletion retains opaque suppression identities to prevent replay. Android retains its own
 Health Connect originals and queued readings. See PERSONAL_HUB_METRICS.md for details.
+Deleting a registered device requires confirmation and removes its PC pairing credential,
+metric and travel payloads, location permission and primary-source assignments. The device
+disappears from source lists. A generic revoked identity and record suppression markers
+remain to block old imports; registering it again requires explicit registration and pairing.
+Phone data, exported files and existing backups retain their separate copies.
+Personal Hub Steps 0.2.0 can also count through the phone's step sensor with explicit
+physical activity permission and a visible foreground counting service. It requests no
+location or body-sensor access. Phone counts, sensor baselines and Health Connect history
+use separate app-private databases and source identities. Device backup is disabled; paired
+credentials use Android Keystore encryption. Phone data leaves only by explicit export or
+enabled paired LAN transfer. See PERSONAL_HUB_ANDROID_STEPS.md for accuracy and deletion.
 
 
 November 15, 2026: recording indicators show generic app/site status in the tray and
@@ -334,6 +377,12 @@ so a helper response can confirm a matching checkpoint without returning that id
 This lease is removed on pause/lock/exit and stays outside exports, sync and diagnostics.
 Extension status storage contains fixed descriptions, a state and a response timestamp;
 no hostname is stored there. Masking continues collection; lock revokes browser recording.
+
+November 22, 2026: app and website categories use a bundled local list and explicit user
+overrides. Categorization makes no network or AI requests and collects no extra data.
+Category overrides stay with device-local recording settings, inside database backups and
+explicit exports, outside shared sync and provider relay. Privacy masking and lock clear
+the category editors along with usage details.
 
 Extension 0.1.6 adds bounded daily hostname totals and focused-site time to the expiring
 local lease and native response for display. The toolbar shows duration with no hostname;

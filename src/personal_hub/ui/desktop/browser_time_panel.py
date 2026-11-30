@@ -29,9 +29,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from personal_hub.browser_time.bridge import BrowserTimeRuntime
 from personal_hub.browser_time.contracts import BrowserTimeSettings
 from personal_hub.browser_time.setup import register, unregister
+from personal_hub.screen_time.categories import usage_label
 from personal_hub.screen_time.contracts import AppRule
 from personal_hub.screen_time.repository import bounds
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeSpinBox
+from personal_hub.ui.desktop.usage_categories import (
+    category_picker,
+    restore_usage_selection,
+    selected_identity,
+    set_usage_identities,
+)
 
 
 def duration(seconds):
@@ -94,6 +101,12 @@ class BrowserTimePanel(QGroupBox):
         self.total.setWordWrap(True)
         self.box.addWidget(self.total)
         self.sites = self.table("Site totals", ["Site", "Category", "Foreground time"])
+        self.sites.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.sites.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.sites.cellActivated.connect(lambda *_: self.edit_selected_rule())
+        self.edit_category = QPushButton("Change selected website category")
+        self.edit_category.clicked.connect(self.edit_selected_rule)
+        self.box.addWidget(self.edit_category)
         self.categories = self.table("Site category totals", ["Category", "Foreground time"])
         self.sessions = self.table("Site intervals", ["Started", "Ended", "Browser", "Host"])
         self.detail = QLabel()
@@ -104,19 +117,30 @@ class BrowserTimePanel(QGroupBox):
         self.more.clicked.connect(self.load_more)
         self.box.addWidget(self.more)
         self.week = self.table("Site seven-day trend", ["Date", "Foreground time"])
-        rules = QFormLayout()
+        self.rules_group = QGroupBox("Website display and category")
+        rules = QFormLayout(self.rules_group)
         rules.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.domain, self.alias, self.category = QLineEdit(), QLineEdit(), QLineEdit()
+        self.domain, self.alias = QLineEdit(), QLineEdit()
+        self.category = category_picker()
         self.domain.setMaxLength(253)
         self.alias.setMaxLength(160)
-        self.category.setMaxLength(64)
         rules.addRow("Rule hostname", self.domain)
         rules.addRow("Display name", self.alias)
         rules.addRow("Category", self.category)
-        self.box.addLayout(rules)
         self.rule_save = QPushButton("Save site rule")
         self.rule_save.clicked.connect(self.save_rule)
-        self.box.addWidget(self.rule_save)
+        rules.addRow(self.rule_save)
+        self.rule_reset = QPushButton("Use automatic website category")
+        self.rule_reset.clicked.connect(self.reset_rule_category)
+        rules.addRow(self.rule_reset)
+        self.rule_feedback = QLabel(
+            "Choose a category or type your own. Changes apply to this exact hostname, "
+            "across browsers and all saved dates."
+        )
+        self.rule_feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.rule_feedback.setWordWrap(True)
+        rules.addRow(self.rule_feedback)
+        self.box.insertWidget(self.box.indexOf(self.edit_category) + 1, self.rules_group)
         self.delete = QPushButton("Preview site history deletion")
         self.delete.clicked.connect(self.delete_history)
         self.box.addWidget(self.delete)
@@ -221,19 +245,52 @@ class BrowserTimePanel(QGroupBox):
         self.refresh()
 
     def save_rule(self):
-        if self.private:
+        self.update_rule_category(self.category.currentText().strip())
+
+    def reset_rule_category(self):
+        self.update_rule_category(None)
+
+    def edit_selected_rule(self):
+        if self.private or self.locked:
+            return
+        domain = selected_identity(self.sites)
+        if domain is None:
+            self.status.setText("Select a website in Site totals first.")
+            return
+        rule = self.settings.rules.get(domain, AppRule())
+        self.domain.setText(domain)
+        self.alias.setText(rule.name)
+        self.category.setCurrentText(usage_label(domain, self.settings.rules, website=True)[1])
+        self.rule_feedback.setText(
+            "Choose a category or type your own. Changes apply to this exact hostname, "
+            "across browsers and all saved dates."
+        )
+        self.page.ensureWidgetVisible(self.rules_group)
+        self.category.setFocus()
+
+    def update_rule_category(self, category):
+        if self.private or self.locked:
             return
         try:
-            rules = dict(self.settings.rules)
-            rules[self.domain.text().strip()] = AppRule(
+            stored = BrowserTimeSettings.model_validate(
+                self.controller.settings_repository.get("browser_time.settings", {})
+            )
+            rules = dict(stored.rules)
+            domain = self.domain.text().strip().lower().rstrip(".")
+            rules[domain] = AppRule(
                 name=self.alias.text().strip(),
-                category=self.category.text().strip() or "Uncategorized",
+                category=category,
             )
-            self.persist(
-                BrowserTimeSettings.model_validate({**self.settings.model_dump(), "rules": rules})
+            updated = BrowserTimeSettings.model_validate({**stored.model_dump(), "rules": rules})
+            self.controller.settings_repository.set(
+                "browser_time.settings", updated.model_dump(mode="json")
             )
+            self.settings = self.runtime.settings = updated
+            self.refresh()
+            self.category.setCurrentText(usage_label(domain, updated.rules, website=True)[1])
+            self.rule_feedback.setText("Website category saved. Applied to past and future usage.")
         except (ValueError, SQLAlchemyError):
-            self.status.setText("Could not save rule. Check the hostname and category.")
+            self.rule_feedback.setText("Could not save rule. Check the hostname and category.")
 
     def load_more(self):
         self.limit = min(10000, self.limit + 200)
@@ -278,8 +335,7 @@ class BrowserTimePanel(QGroupBox):
             query = self.filter.text().casefold()
 
             def label(domain):
-                rule = self.settings.rules.get(domain, AppRule())
-                return rule.name or domain, rule.category
+                return usage_label(domain, self.settings.rules, website=True)
 
             def matches(domain):
                 return query in f"{domain} {' '.join(label(domain))}".casefold()
@@ -289,11 +345,14 @@ class BrowserTimePanel(QGroupBox):
                 f"Sites · {duration(sum(summary.values()))} · included in browser app time"
             )
             top_sites = sorted(summary.items(), key=lambda item: -item[1])
+            selected_site = selected_identity(self.sites)
             self.fill(
                 self.sites,
                 [(*label(domain), duration(seconds)) for domain, seconds in top_sites],
                 icons=[self.page.icon_cache.website_icon(domain) for domain, _ in top_sites],
             )
+            set_usage_identities(self.sites, [domain for domain, _ in top_sites])
+            restore_usage_selection(self.sites, selected_site)
             totals = {}
             for d, v in summary.items():
                 category = label(d)[1]
@@ -314,8 +373,7 @@ class BrowserTimePanel(QGroupBox):
                     for r in matching_records
                 ],
                 icons=[
-                    self.page.icon_cache.website_icon(record.domain)
-                    for record in matching_records
+                    self.page.icon_cache.website_icon(record.domain) for record in matching_records
                 ],
                 icon_column=3,
             )
@@ -372,8 +430,10 @@ class BrowserTimePanel(QGroupBox):
         if locked and hasattr(self, "runtime"):
             self.runtime.pause()
         self.clear()
-        for editor in (self.filter, self.domain, self.alias, self.category, self.exclusions):
+        for editor in (self.filter, self.domain, self.alias, self.exclusions):
             editor.clear()
+        self.category.setCurrentText("")
+        self.rule_feedback.clear()
         for control in (
             self.startup,
             self.toggle,
@@ -381,6 +441,8 @@ class BrowserTimePanel(QGroupBox):
             self.remove_button,
             self.save,
             self.rule_save,
+            self.rule_reset,
+            self.edit_category,
             self.delete,
             self.idle,
             self.exclusions,

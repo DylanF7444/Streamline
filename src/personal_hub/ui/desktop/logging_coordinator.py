@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 from PySide6.QtCore import QDate, QSignalBlocker
 from PySide6.QtWidgets import (
     QCheckBox,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
@@ -16,7 +15,9 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
+from personal_hub.browser_time.contracts import BrowserTimeSettings
 from personal_hub.logging.weekly_review import week_bounds
+from personal_hub.screen_time.contracts import ScreenTimeSettings
 from personal_hub.ui.desktop.controls import WheelSafeSpinBox
 
 
@@ -43,7 +44,7 @@ class LoggingCoordinator:
         )
         label.setWordWrap(True)
         layout.addWidget(label)
-        self.reflection_sync = QCheckBox("Include private reflections in shared-folder sync")
+        self.reflection_sync = QCheckBox("Include private reflections\nin shared-folder sync")
         self.reflection_sync.setAccessibleName(
             "Explicitly include private reflections in shared-folder sync"
         )
@@ -60,7 +61,7 @@ class LoggingCoordinator:
         )
         help_label.setWordWrap(True)
         layout.addWidget(help_label)
-        line = QHBoxLayout()
+        line = QVBoxLayout()
         self.days = WheelSafeSpinBox()
         self.days.setRange(0, 36500)
         self.days.setSpecialValueText("Keep until deleted")
@@ -201,12 +202,12 @@ class LoggingCoordinator:
             return
         try:
             if name == "Weekly review":
-                self.view.weekly.render_review(
-                    self.controller.weekly_review(
-                        self.view.weekly.day,
-                        limit=self.view.weekly.limit,
-                    )
+                review = self.controller.weekly_review(
+                    self.view.weekly.day,
+                    limit=self.view.weekly.limit,
                 )
+                self.view.weekly.render_review(review)
+                self.render_usage(self.view.weekly, apps=review.apps, sites=review.sites)
                 self.view.statuses[name].setText("")
                 return
             if name == "Summary":
@@ -216,6 +217,7 @@ class LoggingCoordinator:
                     self.controller.list_activity(options),
                     self.controller.list_reflections(options.model_copy(update={"limit": 10_000})),
                 )
+                self.render_usage(self.view.daily)
                 self.view.statuses[name].setText("")
                 return
             options = self.view.filters[name].options(
@@ -226,9 +228,44 @@ class LoggingCoordinator:
             elif name == "Reflection":
                 self.view.render_reflections(self.controller.list_reflections(options))
         except (ValueError, OverflowError):
+            self.clear_usage(name)
             self.view.statuses[name].setText("Choose a valid date range and filters.")
         except (SQLAlchemyError, OSError, RuntimeError):
+            self.clear_usage(name)
             self.view.statuses[name].setText("Logging could not be loaded. Try again.")
+
+    def clear_usage(self, name):
+        if name in ("Summary", "Weekly review"):
+            (self.view.daily if name == "Summary" else self.view.weekly).clear_usage()
+
+    def render_usage(self, page, *, apps=None, sites=None):
+        options = page.options()
+        if apps is None:
+            apps = self.controller.screen_time_repository.summary(
+                options.start, options.end, options.timezone
+            )
+        if sites is None:
+            sites = self.controller.browser_time_repository.summary(
+                options.start, options.end, options.timezone
+            )
+        settings = []
+        for model, key in (
+            (ScreenTimeSettings, "screen_time.settings"),
+            (BrowserTimeSettings, "browser_time.settings"),
+        ):
+            try:
+                settings.append(
+                    model.model_validate(self.controller.settings_repository.get(key, {}))
+                )
+            except ValueError:
+                settings.append(model(start_on_open=False))
+        page.set_usage_details(
+            apps,
+            sites,
+            settings[0].rules,
+            settings[1].rules,
+            visible=page.route == "Weekly review" or settings[0].overview_card,
+        )
 
     def handle(self, action, payload):
         if self.view.masked:

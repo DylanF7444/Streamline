@@ -568,7 +568,7 @@ QPushButton:hover:enabled, QToolButton:hover:enabled {{
 QPushButton:focus, QToolButton:focus, QLineEdit:focus,
 QPlainTextEdit:focus, QComboBox:focus, QDateTimeEdit:focus,
 QSpinBox:focus, QDoubleSpinBox:focus, QCheckBox:focus,
-QListWidget:focus, QTableView:focus, QTabBar:focus {{
+QListWidget:focus, QTableView:focus, QTabBar:focus, QScrollArea#metricsActionResult:focus {{
     border: 2px solid {focus};
 }}
 

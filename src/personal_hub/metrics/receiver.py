@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import ipaddress
 import json
@@ -23,11 +24,33 @@ from cryptography.x509.oid import NameOID
 from personal_hub.metrics.contracts import DeviceEnrollment, MeasurementBatch
 
 
+class ReceiverStartError(ValueError):
+    """A fixed, safe explanation of a receiver startup failure."""
+
+
+def _listen_error(error):
+    code = getattr(error, "winerror", None) or getattr(error, "errno", None)
+    if code in (errno.EADDRINUSE, 10048):
+        return (
+            "The receiving port is already in use. Stop the other receiver or choose another port."
+        )
+    if code in (errno.EADDRNOTAVAIL, 10049):
+        return "That address is not available on this PC. Choose its current Wi-Fi or Ethernet address."
+    if code in (errno.EACCES, errno.EPERM, 10013):
+        return "Windows denied access to the receiving port. Choose another port and try again."
+    if isinstance(error, ImportError):
+        return "A required receiver component is unavailable. Repair the Personal Hub installation."
+    return "The LAN receiver could not start. Check the receiving address and port, then try again."
+
+
 class MetricsReceiver:
-    def __init__(self, repository, vault, settings_repository, *, blocked=lambda: False):
+    def __init__(
+        self, repository, vault, settings_repository, *, blocked=lambda: False, locations=None
+    ):
         self.repository, self.vault = repository, vault
         self.settings = settings_repository
         self.blocked = blocked
+        self.locations = locations
         self.host, self.port = "127.0.0.1", 0
         self.thread = self.loop = self.runner = None
         self.enrollments = {}
@@ -81,19 +104,34 @@ class MetricsReceiver:
 
     def start(self, host, port=8765):
         if self.blocked():
-            raise ValueError("network activity is paused or Hub is locked")
-        address = ipaddress.ip_address(host)
+            raise ReceiverStartError(
+                "Resume network activity and unlock Hub before starting the receiver."
+            )
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            raise ReceiverStartError(
+                "Enter this PC's Wi-Fi or Ethernet IP address, not a hostname or URL."
+            ) from None
         if (
             not (address.is_private or address.is_loopback)
             or address.is_unspecified
             or address.is_multicast
         ):
-            raise ValueError("choose a specific local interface address")
+            raise ReceiverStartError(
+                "Choose a specific private IP address on this PC, not a public or wildcard address."
+            )
         if not 0 <= port <= 65535:
-            raise ValueError("invalid port")
+            raise ReceiverStartError("Choose a receiving port between 1 and 65535.")
         self.stop()
         self.host, self.port = host, port
-        self._tls = self._identity()
+        try:
+            self._tls = self._identity()
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError):
+            self.status = "Receiver could not start"
+            raise ReceiverStartError(
+                "Hub could not load its secure receiver identity. Check access to the Hub credential vault and temporary folder."
+            ) from None
         ready = threading.Event()
         errors = []
 
@@ -101,23 +139,30 @@ class MetricsReceiver:
             self.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self.loop)
             try:
-                self.loop.run_until_complete(self._start())
-            except Exception:
-                errors.append(True)
-            finally:
-                ready.set()
-            if not errors:
+                try:
+                    self.loop.run_until_complete(self._start())
+                except Exception as error:
+                    # Preserve only a safe classification. Finish failed-start
+                    # cleanup before stop() can try to use this closing loop.
+                    errors.append(_listen_error(error))
+                    if self.runner:
+                        self.loop.run_until_complete(self.runner.cleanup())
+                    return
+                # Report success only after the loop can accept stop/cleanup.
+                self.loop.call_soon(ready.set)
                 self.loop.run_forever()
-            elif self.runner:
-                self.loop.run_until_complete(self.runner.cleanup())
-            self.loop.close()
+            finally:
+                self.loop.close()
+                ready.set()
 
         self.thread = threading.Thread(target=run, name="hub-metrics", daemon=True)
         self.thread.start()
         if not ready.wait(10) or errors:
             self.stop()
             self.status = "Receiver could not start"
-            raise ValueError(self.status)
+            raise ReceiverStartError(
+                errors[0] if errors else "The LAN receiver took too long to start. Try again."
+            )
         self.status = "Receiving"
         self.accepting = True
 
@@ -161,6 +206,7 @@ class MetricsReceiver:
         app = web.Application(client_max_size=1024 * 1024, middlewares=[boundary])
         app.router.add_post("/v1/pair", self._pair)
         app.router.add_post("/v1/measurements/batches", self._ingest)
+        app.router.add_post("/v1/locations/batches", self._ingest_locations)
         app.router.add_get("/v1/status", self._status)
         self.runner = web.AppRunner(
             app, access_log=None, shutdown_timeout=2, handler_cancellation=True
@@ -236,6 +282,27 @@ class MetricsReceiver:
             self.repository.ingest(batch, allowed=lambda: self.accepting and not self.blocked())
         )
 
+    async def _ingest_locations(self, request):
+        from aiohttp import web
+
+        from personal_hub.location_history.contracts import LocationBatch
+
+        source_id = self._authorize(request)
+        if source_id is None:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        batch = LocationBatch.model_validate(await request.json())
+        if batch.source_id != source_id:
+            return web.json_response({"error": "source_mismatch"}, status=403)
+        if self.locations is None or not self.locations.permission(source_id)[0]:
+            return web.json_response({"error": "location_not_approved"}, status=403)
+        try:
+            result = self.locations.ingest(
+                batch, allowed=lambda: self.accepting and not self.blocked()
+            )
+        except PermissionError:
+            return web.json_response({"error": "location_not_approved"}, status=403)
+        return web.json_response(result)
+
     async def _status(self, request):
         from aiohttp import web
 
@@ -248,6 +315,14 @@ class MetricsReceiver:
             self.repository.revoke(source_id)
             self.vault.delete(self._credential_name(source_id))
             self.enrollments.clear()
+
+    def delete_source(self, source_id):
+        with self.guard:
+            # Block ingestion durably before removing the device's local credential.
+            result = self.repository.delete_source(source_id, apply=True)
+            self.enrollments.clear()
+            self.vault.delete(self._credential_name(source_id))
+            return result
 
     def stop(self):
         self.accepting = False

@@ -1,0 +1,190 @@
+# Location recording and daily/weekly travel history
+
+November 28, 2026: separately approved travel can also use the opt-in **Encrypted cloud relay** mode. Existing phone and PC travel permissions remain required. See [cloud relay setup and privacy](PERSONAL_HUB_CLOUD_RELAY.md). LAN-only statements below apply to LAN mode.
+
+Personal Hub Companion 0.3.0 adds optional phone location recording alongside steps.
+The phone saves timestamped fixes locally. Windows Personal Hub shows daily or Monday–Sunday
+routes under **Logging → Metrics → Travel history**. This is a separate opt-in extension
+to the former no-location boundary; installing the update does not start recording or
+enable location uploads. Saved Places and manually logged visits remain separate.
+
+## Record on Android
+
+Install `dist/android/PersonalHubCompanion-debug.apk` and open the companion. The package
+identity is unchanged, so it can update Personal Hub Steps when signed by the same key.
+Existing step histories, sources and pairings remain intact.
+For the matching Windows development build, quit the existing Hub process and launch
+`dist/travel-history/PersonalHub.exe`. Its new Travel history tab requires schema 20; the
+normal data migration preserves existing content. The source launch also uses this feature.
+
+Choose **Start travel recording** and grant location access. Precise access gives a more
+useful route; approximate access is also honored when a network location provider is
+available, with accuracy retained alongside each fix. Android's Location setting must be
+enabled. Recording starts only from the visible app, continues with its foreground service
+while the screen is off, and displays **Personal Hub is recording location** with a Pause
+action. The app's **Pause travel** also stops collection immediately. Notification permission
+can be enabled through the companion's notification button or Android settings; without it,
+Android may show the ongoing service only in its active-app controls.
+
+Default provider requests are about every two minutes. The optional more-frequent setting
+requests about one minute and takes effect on the next start. Movement must exceed 20 metres
+and the fixes' accuracy estimates; stationary heartbeats are saved about every ten minutes
+when fixes are available. The first usable fix is retained. Fixes older than two minutes,
+invalid coordinates and accuracy outside 0–10,000 metres are rejected. Provider updates,
+radio availability, indoors, battery restrictions and Android scheduling can produce gaps.
+No exact update cadence or continuous GPS coverage is promised. This is a travel diary,
+not a navigation or safety service. GPS sampling can increase battery use.
+
+After a reboot, force-stop, or service termination, open the app and start recording again.
+No background-location permission, boot-start recorder, covert collection, reverse geocoding,
+account, or AI is used. A new recording session receives its own ID so pausing cannot connect
+two trips with an invented line. Mock-provider fixes are marked in saved records and PC details.
+
+Phone data lives in a separate private Room database. It retains up to 90 days, pruned during
+collection and scheduled transfer checks, including untransferred readings. At 100,000 local
+samples, collection stops with a storage message rather than silently discarding queued data.
+Use **Delete travel history from this phone** to stop recording and delete the entire local
+queue/history after confirmation. Phone deletion does not delete already delivered PC data
+or exported files. Clearing Android app storage/uninstalling also removes its local history.
+Deleting phone history or forgetting its paired travel connection also disables travel
+uploads. Sharing permission is checked before each batch; an already in-flight request may finish.
+
+## Transfer to Personal Hub
+
+Travel uses the **phone sensor Source ID**, independently of the selected Health Connect
+source. Find **Travel connection, export and privacy → Travel Source ID**. Register that
+exact ID in PC **Metrics → Devices and transfer**, with `steps` permitted, even if you only
+intend to record travel. If this phone source was already registered for steps, reuse it.
+Do not create another ID for the same queue.
+
+### Paired local network
+
+1. Start the PC's existing LAN receiver on its specific private interface address.
+2. Create a five-minute pairing string for the phone source. Paste it into the companion's
+   general **Connect to Personal Hub / Settings** pairing field and pair. A pairing for this
+   phone source can be saved even while Health Connect is the selected step source.
+3. Choose **Paired local network** as transfer mode and explicitly enable **Send travel to
+   my paired PC on the local network** in travel settings. This switch defaults to off and
+   is separate from consent to send steps.
+4. On PC **Travel history**, select the registered phone, check **Allow this device to send
+   location history**, choose retention, then save and confirm. Step permission alone never
+   authorizes location ingestion.
+5. Tap **Sync travel with Personal Hub** on Android, or use **Auto sync on local network**
+   with a 15, 30 or 60 minute interval in connection settings (15 by default). Background
+   timing is best effort when Android permits it; auto-sync off and snapshot mode suppress
+   automatic uploads. Health Connect denial does
+   not prevent separately consented location transfer. The PC receiver must be reachable.
+
+The existing pinned HTTPS certificate, source-scoped credential, local-address checks,
+redirect rejection, response/request bounds and DPAPI/Keystore credential storage apply.
+Uploads have at most 1,000 records and 1 MiB. The receiver's pause/lock checks run before
+handling and again before transaction commit. Disabling location receipt rejects future
+location batches while retaining step permissions. Revoking the source rejects both.
+Unchecking the phone's travel-upload switch prevents later scheduled uploads; already in-flight
+requests may finish. Revoke or disable receipt on the PC to reject future accepted batches.
+
+Records keep their UUIDs across retries. The phone acknowledges them only after a committed
+server acknowledgment accounts for every submitted sample. Interrupted uploads retain the
+queue. A retry or a file containing previously received samples does not duplicate them.
+The companion's step and travel sync buttons operate separately.
+
+### Encrypted files
+
+Enter a passphrase of at least twelve characters in travel settings and choose **Export
+encrypted travel history**. Android's file picker writes numbered `.phlocations` files,
+at most 1,000 samples per part. Export preserves both pending and delivered phone history.
+Move the parts using USB or your chosen file transport. In PC **Travel history**, select
+the matching registered phone, separately enable location receipt, then import each file
+with its passphrase. Review the count before accepting. Missing parts never imply deletion.
+
+Encryption uses Scrypt (N=16384, r=8, p=1, 32 bytes), a random 16-byte salt, AES-256-GCM,
+a random 12-byte nonce and a 128-bit tag. The authenticated format metadata is
+`personal-hub-locations-encrypted-v1`, distinct from metrics files. Standard padded Base64
+encodes binary fields. Plaintext is bounded to 1 MiB; encrypted input to 2 MiB. A shared
+Python/Kotlin fixture verifies interoperability. Passphrases are not persisted by the apps.
+
+## View maps and manage history
+
+Select the source, **Day** or **Week (Monday–Sunday)**, and a date. Previous/next and Today
+controls navigate the corresponding period. Day boundaries use the displayed Hub timezone,
+including 23- and 25-hour DST days. Original UTC timestamps and phone reporting timezone
+remain in records; changing the display timezone does not alter the stored observations.
+
+The offline coordinate overview requires no network. **Load online street map** explicitly
+opens the existing isolated MapLibre/OpenFreeMap basemap; selected coordinates remain a local
+overlay. Tile requests reveal the viewed geographic area and your IP to the map provider.
+No routing or reverse-geocoding service receives the track. Credits remain visible.
+Closing the online map, changing pages/tabs, hiding the window, masking/lock, network pause,
+and shutdown stop the renderer. Network gating is checked before map resource requests.
+
+Each weekday has a distinct color. Lines join saved fixes only within the same session/day,
+with gaps no greater than fifteen minutes and accuracy at most 200 metres. Large impossible
+jumps and dateline crossings break the line. Poor-accuracy fixes remain isolated points.
+The distance is an approximate sum of connected observed movements beyond accuracy jitter;
+it is not a road distance, complete distance travelled or a reconstruction of missing paths.
+An empty period means no recorded data, not that the user stayed at home.
+
+Up to 20,000 samples are drawn per selected period; the exact table shows the first 200.
+The complete matching count is displayed and truncation is labeled. Select a narrower period
+when necessary. **Export displayed route as GeoJSON** explicitly warns that this file is
+plaintext and contains precise coordinates. It exports only the displayed projection;
+the general local JSON export contains full retained sample records and timestamps.
+
+PC retention defaults to 90 days per device, adjustable from 1–365. Lowering it deletes older
+payloads. Increasing retention cannot restore previously discarded history through replay.
+**Delete selected period's location history** previews the count before removing the data.
+Deleted rows retain only opaque source/record identities, with coordinates and timestamps
+cleared, to suppress retries of deleted records. Retention also advances a discard-before
+cutoff. At 500,000 total identities, ingestion refuses additional new records. Local suppression
+markers have no coordinates and are included in backups so retries remain suppressed.
+
+Location data/permissions are included in database backups and restore; explicit local JSON
+export includes retained coordinates. Restoring a backup restores its then-current historical
+state and deletion markers. Location history never enters shared-folder sync, provider relay,
+operational logs, diagnostic payloads or notifications. Masking/lock clears the native table,
+route preview and browser overlay. Exported files, older backups and phone copies have their
+own lifecycle and must be deleted separately.
+
+## Contracts, build and acceptance
+
+Schema 20 adds `hub_location_permissions` and `hub_location_samples`. Schema 19 backups are
+accepted and migrated additively. Saved Places, metrics and step queues are not converted.
+Public wire schema: `docs/locations-v1.schema.json`.
+
+`POST /v1/locations/batches` uses the existing Bearer credential and `X-Hub-Source` header.
+The body is `personal-hub-locations-v1`, `source_id`, and up to 1,000 records containing
+UUID `record_id`/`session_id`, offset-aware `recorded_at`, finite `latitude`, `longitude`,
+`accuracy_m`, IANA `timezone`, `provider` (`gps`, `network` or `fused`) and optional `mocked`.
+Records are immutable: equal retries are unchanged; conflicting content at the same identity
+rejects the whole batch. Future timestamps more than five minutes ahead are rejected. UUIDs
+from deleted history and samples before the retention cutoff are acknowledged as suppressed.
+Source mismatch or missing location approval returns 403; bad credentials/revocation 401;
+invalid content 400; oversized input 413; rate limits 429; paused handling 503.
+
+Build the Android companion with `scripts/build_android_steps.ps1`; it creates both
+`PersonalHubSteps-debug.apk` and `PersonalHubCompanion-debug.apk` aliases of the same APK.
+JVM tests and lint run before copying. Run `./gradlew.bat :app:connectedDebugAndroidTest`
+from `mobile/android` for device tests. Debug signing is for personal testing; a public
+release needs private release signing and the existing Windows release gates.
+Use a disposable emulator or an empty test-phone profile: instrumentation resets app queues
+and may uninstall the test APK. Do not run those clearing tests on a profile containing real history.
+The optional `LocationTransportTest` needs the private receiver-harness argument and is
+skipped during ordinary device runs; a configured run exercises Android certificate pinning,
+pairing, committed upload acknowledgment and encrypted-file interoperability against an
+ephemeral desktop receiver with synthetic coordinates.
+
+Automated acceptance covers validation, permissions, encrypted file interoperability,
+transaction rollback, duplicate suppression, retention/deletion, migration, backup/restore,
+sync exclusion, day/week/DST segmentation, native privacy and renderer lifecycle. Emulator
+tests inject explicitly marked synthetic GPS data to exercise visible foreground start,
+durable collection and pause. They do not prove real GPS accuracy or all-day battery behavior.
+
+Before real-device release, walk/drive with the screen off, compare approximate/precise grants,
+revoke permission while active, disable Location, pause/resume, force-stop/reboot, cross a
+day/week/timezone boundary, leave the PC offline and reconnect, deliver identical records by
+LAN and file, then verify deletion/retention and privacy masking. Record actual gaps and
+battery use without claiming unobserved travel.
+
+Android references: [foreground location](https://developer.android.com/develop/sensors-and-location/location/permissions/foreground),
+[location foreground services](https://developer.android.com/develop/background-work/services/fgs/service-types#location),
+and [LocationManager](https://developer.android.com/reference/android/location/LocationManager).

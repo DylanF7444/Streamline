@@ -285,3 +285,118 @@ def test_restoring_pre_metrics_backup_seeds_builtin_definition(tmp_path):
         root.controller.restore_database(backup)
         assert root.controller.metrics_repository.definitions() == [STEPS]
         assert root.controller.get_task(str(task.task_id)).title == "Preserved task"
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+def test_delete_device_erases_history_and_blocks_replay(repo, revoked):
+    from uuid import uuid4
+
+    from personal_hub.location_history.contracts import LocationBatch, LocationSample
+    from personal_hub.location_history.repository import LocationRepository
+    from personal_hub.storage.database import (
+        HubLocationSampleRow,
+        HubMeasurementRow,
+        HubMetricSourceRow,
+    )
+
+    record = steps()
+    repo.ingest(batch(record))
+    source = repo.source("phone")
+    repo.enroll(MetricSource(source_id="watch", name="Watch", metric_ids=("steps",)))
+    repo.ingest(batch(steps(200), source="watch"))
+    now = datetime(2026, 11, 26, 18, tzinfo=UTC)
+    locations = LocationRepository(repo.database, repo, clock=lambda: now)
+    locations.configure("phone", enabled=True)
+    location = LocationSample(
+        record_id=uuid4(),
+        session_id=uuid4(),
+        recorded_at=now,
+        latitude=41.88,
+        longitude=-87.63,
+        accuracy_m=10,
+        timezone="America/Chicago",
+    )
+    travel = LocationBatch(source_id="phone", records=(location,))
+    locations.ingest(travel)
+    if revoked:
+        repo.revoke("phone")
+    assert repo.delete_source("phone") == {"metrics": 1, "locations": 1}
+    assert len(repo.sources()) == 2 and len(repo.records(source_id="phone")) == 1
+    repo.delete_source("phone", apply=True)
+    assert [source.source_id for source in repo.sources()] == ["watch"]
+    assert repo.source("phone").name == "Deleted device"
+    assert repo.source("phone").revoked
+    assert repo.source("phone").last_received_at is None
+    assert repo.primary("steps") is None
+    assert not repo.records(source_id="phone") and not locations.records("phone")
+    assert len(repo.records(source_id="watch")) == 1
+    assert locations.permission("phone")[0] is False
+    with repo.database.session() as session:
+        assert session.get(HubMetricSourceRow, "phone").deleted
+        erased = session.get(HubMeasurementRow, ("phone", record.record_id))
+        assert erased.payload == "{}" and erased.suppressed and not erased.day
+        erased_location = session.get(HubLocationSampleRow, ("phone", str(location.record_id)))
+        assert erased_location.payload is None and erased_location.recorded_at is None
+    snapshot = Snapshot(source=source, definitions=(STEPS,), batches=(batch(record),))
+    with pytest.raises(ValueError):
+        import_snapshot(repo, snapshot)
+    with pytest.raises(ValueError):
+        repo.enroll(source)
+    with pytest.raises(ValueError):
+        repo.update_permissions("phone", ("steps",))
+    with pytest.raises(PermissionError):
+        locations.ingest(travel)
+    repo.enroll(source, replace_deleted=True)
+    assert repo.ingest(batch(steps(300, 2)))["suppressed"] == 1
+    locations.configure("phone", enabled=True)
+    assert locations.ingest(travel)["suppressed"] == 1
+
+
+def test_schema20_migration_and_deleted_device_backup(tmp_path):
+    import sqlite3
+
+    database = HubDatabase(tmp_path / "metrics.db")
+    database.migrate()
+    repo = MetricsRepository(database)
+    repo.enroll(MetricSource(source_id="phone", name="Phone", metric_ids=("steps",)))
+    repo.ingest(batch(steps()))
+    with sqlite3.connect(database.path) as connection:
+        connection.execute("ALTER TABLE hub_metric_sources DROP COLUMN deleted")
+        connection.execute("UPDATE hub_schema_migrations SET version=20")
+    connection.close()
+    assert database._validate_database_file(database.path) == 20
+    database.migrate()
+    database.migrate()
+    assert len(repo.sources()) == 1 and len(repo.records()) == 1
+    repo.delete_source("phone", apply=True)
+    backup = database.backup(tmp_path / "deleted.db")
+    repo.enroll(
+        MetricSource(source_id="phone", name="Phone", metric_ids=("steps",)), replace_deleted=True
+    )
+    assert len(repo.sources()) == 1
+    database.restore(backup)
+    assert database._validate_database_file(database.path) == 21
+    assert not repo.sources() and repo.source("phone").revoked
+    with pytest.raises(ValueError):
+        repo.ingest(batch(steps(300, 2)))
+    database.close()
+
+
+def test_device_deletion_rolls_back_all_changes_on_failure(repo):
+    from sqlalchemy.exc import IntegrityError
+
+    repo.ingest(batch(steps()))
+    with repo.database.engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TRIGGER fail_device_delete BEFORE DELETE ON hub_location_permissions "
+            "BEGIN SELECT RAISE(ABORT, 'test rollback'); END"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO hub_location_permissions(source_id, enabled, retention_days) VALUES('phone', 1, 90)"
+        )
+    with pytest.raises(IntegrityError):
+        repo.delete_source("phone", apply=True)
+    assert len(repo.sources()) == 1
+    assert not repo.source("phone").revoked
+    assert len(repo.records(source_id="phone")) == 1
+    assert repo.primary("steps") == "phone"

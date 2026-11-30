@@ -22,12 +22,19 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
+from personal_hub.screen_time.categories import usage_label
 from personal_hub.screen_time.collector import Observation, ScreenTimeRecorder, WindowsObserver
 from personal_hub.screen_time.contracts import AppRule, ScreenTimeSettings
 from personal_hub.screen_time.repository import bounds
 from personal_hub.ui.desktop.browser_time_panel import BrowserTimePanel
 from personal_hub.ui.desktop.controls import WheelSafeDateEdit, WheelSafeSpinBox
 from personal_hub.ui.desktop.recording_indicator import RecordingIndicator
+from personal_hub.ui.desktop.usage_categories import (
+    category_picker,
+    restore_usage_selection,
+    selected_identity,
+    set_usage_identities,
+)
 from personal_hub.ui.desktop.usage_icons import UsageIconCache
 
 
@@ -139,6 +146,12 @@ class ScreenTimePage(QScrollArea):
         self.apps = self.table(
             "Top apps and categories", ["App", "Category", "Tracked foreground time"]
         )
+        self.apps.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.apps.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.apps.cellActivated.connect(lambda *_: self.edit_selected_rule())
+        self.edit_category = QPushButton("Change selected app category")
+        self.edit_category.clicked.connect(self.edit_selected_rule)
+        self.layout_box.addWidget(self.edit_category)
         self.categories = self.table("Category totals", ["Category", "Tracked foreground time"])
         self.sessions = self.table("Session timeline", ["Started", "Ended", "App", "Duration"])
         self.limit = 200
@@ -152,20 +165,31 @@ class ScreenTimePage(QScrollArea):
             "Seven-day trend ending on selected date", ["Date", "Tracked foreground time"]
         )
         rules = QGroupBox("App display and category")
+        self.rules_group = rules
         rules.hide()
         self.settings_button.toggled.connect(rules.setVisible)
         rule_form = QFormLayout(rules)
-        self.rule_app, self.rule_name, self.rule_category = QLineEdit(), QLineEdit(), QLineEdit()
+        rule_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.rule_app, self.rule_name = QLineEdit(), QLineEdit()
+        self.rule_category = category_picker()
         for editor in (self.rule_app, self.rule_name):
             editor.setMaxLength(160)
-        self.rule_category.setMaxLength(64)
         rule_form.addRow("Executable name", self.rule_app)
         rule_form.addRow("Display name", self.rule_name)
         rule_form.addRow("Category", self.rule_category)
         self.rule_save = QPushButton("Save app rule")
         self.rule_save.clicked.connect(self.save_rule)
         rule_form.addRow(self.rule_save)
-        self.layout_box.addWidget(rules)
+        self.rule_reset = QPushButton("Use automatic app category")
+        self.rule_reset.clicked.connect(self.reset_rule_category)
+        rule_form.addRow(self.rule_reset)
+        self.rule_feedback = QLabel(
+            "Choose a category or type your own. Changes apply to all saved usage for this app."
+        )
+        self.rule_feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.rule_feedback.setWordWrap(True)
+        rule_form.addRow(self.rule_feedback)
+        self.layout_box.insertWidget(self.layout_box.indexOf(self.edit_category) + 1, rules)
         self.delete = QPushButton("Preview deletion for selected dates")
         self.delete.clicked.connect(self.delete_history)
         self.layout_box.addWidget(self.delete)
@@ -319,24 +343,54 @@ class ScreenTimePage(QScrollArea):
             self.status.setText("Could not save settings. Use executable names without paths.")
 
     def save_rule(self):
-        if self.private or not self.controller:
+        self.update_rule_category(self.rule_category.currentText().strip())
+
+    def reset_rule_category(self):
+        self.update_rule_category(None)
+
+    def edit_selected_rule(self):
+        if self.private or self.locked or not self.controller:
+            return
+        app = selected_identity(self.apps)
+        if app is None:
+            self.status.setText("Select an app in Top apps and categories first.")
+            return
+        rule = self.settings.rules.get(app.casefold(), AppRule())
+        self.rule_app.setText(app)
+        self.rule_name.setText(rule.name)
+        self.rule_category.setCurrentText(usage_label(app, self.settings.rules)[1])
+        self.rule_feedback.setText(
+            "Choose a category or type your own. Changes apply to all saved usage for this app."
+        )
+        self.rules_group.show()
+        self.ensureWidgetVisible(self.rules_group)
+        self.rule_category.setFocus()
+
+    def update_rule_category(self, category):
+        if self.private or self.locked or not self.controller:
             return
         try:
-            rules = dict(self.settings.rules)
-            rules[self.rule_app.text().strip().casefold()] = AppRule(
+            stored = ScreenTimeSettings.model_validate(
+                self.controller.settings_repository.get("screen_time.settings", {})
+            )
+            rules = dict(stored.rules)
+            app = self.rule_app.text().strip().casefold()
+            rules[app] = AppRule(
                 name=self.rule_name.text().strip(),
-                category=self.rule_category.text().strip() or "Uncategorized",
+                category=category,
             )
-            updated = ScreenTimeSettings.model_validate(
-                {**self.settings.model_dump(), "rules": rules}
-            )
+            updated = ScreenTimeSettings.model_validate({**stored.model_dump(), "rules": rules})
             self.controller.settings_repository.set(
                 "screen_time.settings", updated.model_dump(mode="json")
             )
             self.settings = self.recorder.settings = updated
             self.refresh()
+            self.rule_category.setCurrentText(usage_label(app, updated.rules)[1])
+            self.rule_feedback.setText("App category saved. Applied to past and future usage.")
         except (ValueError, SQLAlchemyError):
-            self.status.setText("Could not save app rule. Check the executable name and category.")
+            self.rule_feedback.setText(
+                "Could not save app rule. Check the executable name and category."
+            )
 
     def query_changed(self):
         self.limit = 200
@@ -375,6 +429,7 @@ class ScreenTimePage(QScrollArea):
             self.status.setText(
                 "Screen-time history is unavailable. Check local storage and retry."
             )
+            self.window.logging_workspace.daily.clear_usage()
 
     def _refresh(self):
         if not self.controller or self.controller.is_closed:
@@ -416,8 +471,7 @@ class ScreenTimePage(QScrollArea):
         summary = repo.summary(start, end, zone_name)
 
         def label(app):
-            rule = self.settings.rules.get(app, AppRule())
-            return rule.name or app, rule.category
+            return usage_label(app, self.settings.rules)
 
         query = self.filter.text().casefold()
 
@@ -432,14 +486,14 @@ class ScreenTimePage(QScrollArea):
             else "This PC · No recorded usage in the selected range."
         )
         top_apps = sorted(summary.items(), key=lambda item: -item[1])
+        selected_app = selected_identity(self.apps)
         self.fill(
             self.apps,
-            [
-                (*label(app), duration(seconds))
-                for app, seconds in top_apps
-            ],
+            [(*label(app), duration(seconds)) for app, seconds in top_apps],
             icons=[self.icon_cache.application_icon(app) for app, _ in top_apps],
         )
+        set_usage_identities(self.apps, [app for app, _ in top_apps])
+        restore_usage_selection(self.apps, selected_app)
         lower, upper = bounds(start, end, zone_name)
         records = repo.records(start, end, zone_name, limit=self.limit)
         selected = [record for record in records if matches(record.app)]
@@ -513,9 +567,11 @@ class ScreenTimePage(QScrollArea):
         site_usage = self.controller.browser_time_repository.summary(
             daily.day, daily.day, zone_name
         )
-        daily.set_usage(
-            sum(daily_usage.values()) if daily_usage else None,
-            sum(site_usage.values()) if site_usage else None,
+        daily.set_usage_details(
+            daily_usage,
+            site_usage,
+            self.settings.rules,
+            self.browser.settings.rules,
             visible=self.settings.overview_card,
         )
 
@@ -536,7 +592,8 @@ class ScreenTimePage(QScrollArea):
         self.timeline.update()
         self.rule_app.clear()
         self.rule_name.clear()
-        self.rule_category.clear()
+        self.rule_category.setCurrentText("")
+        self.rule_feedback.clear()
         self.filter.clear()
         self.exclusions.setText(
             ""
@@ -550,13 +607,15 @@ class ScreenTimePage(QScrollArea):
             self.exclusions,
             self.save,
             self.rule_save,
+            self.rule_reset,
+            self.edit_category,
             self.rule_app,
             self.rule_name,
             self.rule_category,
             self.delete,
             self.filter,
         ):
-            control.setEnabled(not private)
+            control.setEnabled(not private and not locked)
         self.toggle.setEnabled(not locked)
         if hasattr(self, "daily_label"):
             self.window.logging_workspace.daily.clear_usage()

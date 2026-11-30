@@ -147,6 +147,61 @@ new cloud service.
 
 ## Information Architecture
 
+November 28, 2026: companion 0.5.0 and Metrics → Devices and transfer add opt-in encrypted
+cloud delivery for Android steps and separately approved travel across internet networks.
+This explicitly extends the LAN-only companion boundary through a user-hosted HTTPS server;
+the desktop uses outbound polling and never exposes its LAN receiver publicly. Authenticated
+PC import receipts, per-source vault keys, cellular/VPN consent, bounded queues, expiry and
+revocation retain local-first behavior. Phone screen time, shared-state sync and provider
+relay are unchanged. See `PERSONAL_HUB_CLOUD_RELAY.md` for deployment and acceptance.
+
+November 27, 2026: Companion 0.4.2 adds saved 15/30/60 minute LAN auto-sync intervals and
+pause, separate from local collection. Pairing persists across restarts. Windows offers an
+initially off receiver startup preference, retaining lock/network-pause gating. Existing
+certificate pins, source permissions, separate travel consent and private-address checks
+remain required; no discovery or hosted service is added. See `PERSONAL_HUB_METRICS.md`.
+
+November 27, 2026: Android companion 0.4.1 shows pairing progress and specific, safe error
+feedback beside the pairing button, with automatic scrolling and complete enrollment/source
+validation before connecting. Existing pinned LAN transport and separate source credentials
+remain unchanged; see `PERSONAL_HUB_METRICS.md` for setup and boundaries.
+
+November 26, 2026: Metrics → Devices and transfer lists registered sources in a searchable
+table with unique IDs and separate metric/travel permissions. Confirmed device deletion
+erases its PC metric/travel history and credential, clears primary assignments, and hides
+the source. Schema 21 retains a generic revoked source and record suppression markers to
+prevent replay; reuse requires explicit registration and pairing. Revocation retains history.
+
+November 26, 2026: Android companion 0.4.0 adds separately enabled, phone-local app screen
+time through Android Usage access. Daily app totals, 30-day review, pause and confirmed
+deletion are independent of steps/travel. No phone screen-time transfer or Windows merge
+is added. This supersedes the earlier Android collection deferral; iOS remains deferred.
+See `PERSONAL_HUB_ANDROID_SCREEN_TIME.md` for privacy and accuracy boundaries.
+
+November 24, 2026: the opt-in Location history extension adds Android foreground travel
+recording and daily/weekly route review in Logging → Metrics → Travel history. Schema 20
+keeps GPS samples separate from numeric metrics and saved Places, with separate device
+approval, retention/deletion and the existing pinned LAN transport plus encrypted files.
+This explicitly extends the earlier no-location boundary. See `PERSONAL_HUB_LOCATION_HISTORY.md`.
+
+November 23, 2026: Personal Hub Steps 0.2.0 adds optional Android phone sensor counting,
+today/recent-day values and queued delivery through the existing metrics receiver or encrypted
+snapshots. Health Connect remains available with separate source identity and history to avoid
+double counting. See `PERSONAL_HUB_ANDROID_STEPS.md` for setup, accuracy and device acceptance.
+
+November 22, 2026: Daily overview and Weekly review include separate native pie/bar charts
+of complete app and website foreground-time summaries for their selected day or Monday–Sunday
+week. Item/category grouping uses saved overrides; duration/share legends and a remainder
+segment preserve complete totals. Charts clear under privacy/lock and require no new network,
+collection scope, database schema or runtime dependency. See `PERSONAL_HUB_WEEKLY_REVIEW.md`.
+
+November 22, 2026: Screen time assigns bundled local categories to common apps and websites.
+Users can select a usage row to edit its category, enter custom categories, or restore the
+automatic suggestion while preserving its alias. Exact executable/hostname overrides apply
+to historical and future review. Categories require no AI, network requests, new collection
+scope or database migration; they remain in existing device-local recording settings.
+See `PERSONAL_HUB_SCREEN_TIME.md` and `PERSONAL_HUB_BROWSER_TIME.md`.
+
 November 15, 2026: browser extension 0.1.6 adds a daily site distribution bar and
 focused-site saved time in its popup, with compact daily time in the toolbar badge.
 It uses bounded Hub-owned daily totals and the configured timezone; privacy masking

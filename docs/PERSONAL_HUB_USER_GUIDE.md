@@ -61,6 +61,22 @@ screenshots and website addresses are excluded from app recording. Use **Preview
 dates** to review and confirm removal of complete overlapping screen-time sessions.
 See `PERSONAL_HUB_SCREEN_TIME.md` for precision, privacy, backup and restore behavior.
 
+Common apps and websites receive suggested categories automatically. To change one, select
+its row and choose **Change selected app category** or **Change selected website category**.
+Choose a category or type your own, optionally edit the display name, then choose **Save app
+rule** or **Save site rule**. Changes update all saved dates and future usage. Website overrides
+apply to the exact hostname across browsers. **Use automatic app category** / **Use automatic
+website category** restores the suggestion while keeping the display name. Saving
+**Uncategorized** explicitly keeps an item uncategorized. Unknown items start uncategorized.
+
+**Daily overview** and **Weekly review** include separate app screen-time and website-time
+charts. Choose **Pie** or **Bar** under **Chart type**, then group by **Apps and websites**
+or **Categories**. Legends show each segment's duration and percentage; **Other** includes
+remaining entries so the full recorded total is represented. Daily charts follow the selected
+day; weekly charts cover Monday–Sunday in your configured timezone. Category overrides apply
+here too. App and website time can overlap and should not be added together. The Daily overview
+time-card preference also controls its charts; Weekly review always includes usage review.
+
 ## Places and visit history
 
 Select **Logging → Places** to browse the online world map. No account or API key is needed.
@@ -283,6 +299,9 @@ link leaves its history intact.
 
 Filter by Today, Last 7 days, a custom range, or All dates. Search descriptions and notes,
 or filter by type, list, and tag. **Include corrected history** reveals Undone completions.
+On Activity or Reflection, **Clear filters · all dates** clears the search and other filters
+and shows all dates. This does not change saved entries. A reflection that cannot save stays
+in the editor until you correct it; clearing filters does not discard that draft.
 Use **Load more** for additional matching results. **Open linked task** switches to Tracking;
 the Logging selector returns to your prior page. **Reflect on this day** starts dated writing.
 
@@ -418,6 +437,10 @@ current state. The pause lasts for the current session. Database backup, integri
 restore, and credential-free JSON export are user-facing actions. Restore is refused while
 refresh or maintenance work is active.
 
+While network refresh is paused, Sources also offers **Resume network refresh** directly.
+This uses the same session pause control as the tray; connecting and refreshing individual
+sources remain separate actions. Source and shared-folder sync actions stack in narrow windows.
+
 The connection composition and setup UI are present. Publishing a release still requires a
 rotated non-production Canvas feed, project-owned Google and Microsoft OAuth registrations, and
 live Canvas, Google, Microsoft, and Slack acceptance connections; deterministic tests are not
@@ -490,6 +513,13 @@ calendar snapshots. It includes local tasks and explicitly imported calendar ite
 export as sensitive because it intentionally contains your visible local content.
 
 ## Sync across devices
+
+For Android steps and separately approved travel across different Wi-Fi networks or cellular,
+use **Logging → Metrics → Devices and transfer → Encrypted cloud relay**. Deploy a private
+HTTPS server, connect the selected source on Windows, then select encrypted cloud mode and
+paste its pairing string into Android. Enable cellular/VPN separately if wanted. The phone
+waits for PC confirmation before clearing queued updates. This is separate from the desktop
+shared-folder sync described below. See [cloud relay setup](PERSONAL_HUB_CLOUD_RELAY.md).
 
 Personal Hub can share local Hub data through a folder that you control. In **Settings**, open
 **Sync across devices**, select **Browse…** to choose the shared folder on each device, then
@@ -568,12 +598,48 @@ The Overview tab separates **Daily values** from **Measurement records** in labe
 The records table includes timestamps, values, units, timezones, record IDs, and revisions;
 it shows up to 200 records. Selected daily metrics appear as cards in Daily overview.
 Devices and transfer groups source permissions, network pairing, and snapshot files separately.
+Metrics keeps section navigation and action results above each section's scrolling content.
+In narrow windows, use **Metrics section** to choose Overview, Devices and transfer, Custom
+metrics and files, or Travel history. Wider windows show the same destinations as tabs.
+Measurement deletion and re-import controls are under **Measurement history controls**.
+In Travel history, review controls come first; expand **Location permission and retention**
+to change receipt settings or **Location files and deletion** to import, export or delete.
+Empty travel periods explain whether a source is missing, revoked, not approved for location
+receipt, or has no samples for the selected dates. Changing sections does not start an online map.
 
 Open Logging > Metrics to define measurements, review trends and daily totals, choose primary
 sources, and manage devices. Both manual encrypted files and paired local-network transfer
-are available. The Android companion collects permitted Health Connect steps; sleep/ring
-connections are deferred. Sources and Settings include a link to device and privacy controls.
+are available. Personal Hub Steps for Android counts directly on the phone after **Start
+counting** and physical activity consent, or reads permitted Health Connect phone/watch
+totals. Each mode keeps its own history and Source ID; choose one primary source in Hub.
+Sleep/ring connections are deferred. Sources and Settings include a link to device and privacy controls.
 See PERSONAL_HUB_METRICS.md for complete setup, custom CSV/JSON imports and sender examples.
+See [Android Steps setup](PERSONAL_HUB_ANDROID_STEPS.md) to install the APK, pair your phone
+and PC, or import an encrypted step snapshot.
+
+Pair each source once; saved pairing survives app/device restarts and companion upgrades.
+Enable **Start LAN receiver automatically when Hub opens** on Windows to restore its saved
+listener after launch. In the phone's connection settings, **Auto sync on local network**
+uses a saved 15, 30 or 60 minute interval (15 by default). Keep the devices on reachable
+Wi-Fi/Ethernet with Hub running, including in its tray. Android may delay background runs.
+Manual Sync remains available; queued readings wait when the PC is unavailable. Snapshot
+mode or auto-sync off stops automatic uploads. Address/port changes or cleared/revoked
+connections need pairing again. Travel uploads retain their separate consent.
+
+The companion also offers **Screen time → Allow Usage access → Enable screen time**.
+Open **Review screen time and privacy** for daily totals and per-app durations over the
+last 30 days. Pause and confirmed deletion are independent of steps and travel. This
+history stays on the phone; it is not merged into Windows Screen time.
+See [Android screen-time setup](PERSONAL_HUB_ANDROID_SCREEN_TIME.md) for permissions,
+background refresh, retention and accuracy limits.
+
+The Android companion can also record travel when you explicitly start it and grant location
+access. Open **Logging → Metrics → Travel history** to review a **Day** or **Week** on an
+offline route overview or optional street map. Phone travel uploads and PC location receipt
+have separate opt-ins, independent of steps. You can import encrypted `.phlocations` files,
+choose retention and delete selected periods. [Location history setup](PERSONAL_HUB_LOCATION_HISTORY.md)
+explains the source ID, pairing, permissions and gaps; real-phone battery/accuracy checks
+remain necessary.
 
 
 ## Background recording indicators — November 15, 2026

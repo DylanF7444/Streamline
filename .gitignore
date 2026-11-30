@@ -15,3 +15,5 @@ dist/
 *.db-shm
 *.db-wal
 diagnostics*.zip
+packaging/cloud-relay/.env
+relay-data/

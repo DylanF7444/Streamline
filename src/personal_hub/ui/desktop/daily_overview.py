@@ -23,6 +23,7 @@ from personal_hub.logging.contracts import ActivityEntry, LogFilter, ReflectionE
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
 from personal_hub.ui.desktop.readable import ReadableList, SummaryCards, present_item
 from personal_hub.ui.desktop.status_label import StatusLabel
+from personal_hub.ui.desktop.usage_charts import UsageCharts
 
 
 def seconds_text(seconds):
@@ -88,6 +89,8 @@ class DailyOverview(QWidget):
         self.daily_usage_help.setWordWrap(True)
         self.daily_usage_help.setAccessibleName("Daily usage totals explanation")
         layout.addWidget(self.daily_usage_help)
+        self.usage_charts = UsageCharts(self)
+        layout.addWidget(self.usage_charts)
         self.set_usage(None, None)
         self.completed = self._section(
             "Tasks completed", layout, "dailyOverviewCompleted", "Tasks completed"
@@ -188,6 +191,27 @@ class DailyOverview(QWidget):
         self.daily_usage_facts.hide()
         self.daily_usage_help.clear()
         self.daily_usage_help.hide()
+        self.usage_charts.clear()
+
+    def set_usage_details(self, apps, sites, app_rules, site_rules, *, visible=True):
+        if self.masked or not visible:
+            self.clear_usage()
+            return
+        if self.route == "Summary":
+            self.set_usage(
+                sum(apps.values()) if apps else None, sum(sites.values()) if sites else None
+            )
+        options = self.options()
+        period = options.start.isoformat()
+        if options.end != options.start:
+            period += f" – {options.end.isoformat()}"
+        self.usage_charts.set_usage(
+            apps,
+            sites,
+            app_rules,
+            site_rules,
+            caption=f"Recorded usage · {period} · {self.timezone}",
+        )
 
     def options(self):
         return LogFilter(start=self.day, end=self.day, timezone=self.timezone, limit=self.limit)
@@ -207,6 +231,7 @@ class DailyOverview(QWidget):
         self.follow_today = follow_today
         if self.date.date().toPython() != self.day:
             self.day = self.date.date().toPython()
+            self.clear_usage()
             self.limit = 200
             self.reflection = None
             self.loaded_day = None

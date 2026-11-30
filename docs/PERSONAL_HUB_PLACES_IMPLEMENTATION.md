@@ -43,6 +43,9 @@ The map requests only resources needed by interactive browsing. Network refresh 
 consumer mode, privacy masking/lock, leaving Places, hiding the window and shutdown stop the
 renderer and prevent further requests. Local saved records remain usable without connectivity.
 There is no background location tracking, geocoder, route service or offline-area download.
+The separate November 24 travel-history extension adds explicitly enabled Android location
+recording and route review under Metrics; it does not auto-create Places or visits. See
+`PERSONAL_HUB_LOCATION_HISTORY.md` for its independent permissions and retention.
 Provider failures and unsupported graphics retain the native controls and offer Reload map.
 
 MapLibre is BSD-3-Clause with bundled dependency notices in `map_assets/LICENSE.txt`.

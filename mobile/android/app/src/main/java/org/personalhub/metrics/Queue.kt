@@ -2,6 +2,11 @@ package org.personalhub.metrics
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.Flow
 import org.json.JSONObject
 
 @Entity(tableName = "readings")
@@ -14,18 +19,51 @@ data class Reading(
 
 @Dao
 abstract class ReadingDao {
+    @Query("SELECT * FROM readings ORDER BY recordId DESC LIMIT 7")
+    abstract fun recent(): Flow<List<Reading>>
+
+    @Query("SELECT count(*) FROM readings WHERE pending = 1")
+    abstract fun observePending(): Flow<Int>
+
+    @Query("SELECT * FROM counter_checkpoint WHERE id = 1")
+    abstract suspend fun checkpoint(): CounterCheckpoint?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun checkpoint(sample: CounterCheckpoint)
+
+    @Transaction
+    open suspend fun recordCounter(
+        sample: CounterCheckpoint,
+        day: LocalDate,
+        zone: ZoneId,
+        freshStart: Boolean = false,
+    ) {
+        val delta = CounterMath.delta(if (freshStart) null else checkpoint(), sample) ?: return
+        val payload = Wire.steps(day, zone, 0)
+        val old =
+            get(payload.getString("record_id"))?.let { JSONObject(it.payload).getLong("value") }
+                ?: 0
+        record(Wire.steps(day, zone, old + delta))
+        checkpoint(sample)
+    }
+
     @Query("SELECT * FROM readings WHERE recordId = :id")
     abstract suspend fun get(id: String): Reading?
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    abstract suspend fun put(reading: Reading)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) abstract suspend fun put(reading: Reading)
+
     @Query("SELECT * FROM readings WHERE pending = 1 ORDER BY recordId LIMIT 1000")
     abstract suspend fun pending(): List<Reading>
+
     @Query("SELECT * FROM readings ORDER BY recordId LIMIT :limit OFFSET :offset")
     abstract suspend fun page(limit: Int, offset: Int): List<Reading>
+
     @Query("SELECT count(*) FROM readings WHERE pending = 1")
     abstract suspend fun pendingCount(): Int
+
     @Query("UPDATE readings SET pending = 0 WHERE recordId = :id AND revision = :revision")
     abstract suspend fun acknowledge(id: String, revision: Long)
+
     @Transaction
     open suspend fun record(payload: JSONObject) {
         val id = payload.getString("record_id")
@@ -40,14 +78,48 @@ abstract class ReadingDao {
     }
 }
 
-@Database(entities = [Reading::class], version = 1, exportSchema = false)
+@Database(entities = [Reading::class, CounterCheckpoint::class], version = 2, exportSchema = false)
 abstract class QueueDatabase : RoomDatabase() {
     abstract fun readings(): ReadingDao
+
     companion object {
         @Volatile private var instance: QueueDatabase? = null
-        fun get(context: Context): QueueDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, QueueDatabase::class.java,
-                "personal-hub-metrics.db").build().also { instance = it }
-        }
+        @Volatile private var phoneInstance: QueueDatabase? = null
+        val migration =
+            object : Migration(1, 2) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS counter_checkpoint (id INTEGER NOT NULL, counter INTEGER NOT NULL, boot INTEGER NOT NULL, elapsedNanos INTEGER NOT NULL, PRIMARY KEY(id))"
+                    )
+                }
+            }
+
+        fun phone(context: Context): QueueDatabase =
+            phoneInstance
+                ?: synchronized(this) {
+                    phoneInstance
+                        ?: Room.databaseBuilder(
+                                context.applicationContext,
+                                QueueDatabase::class.java,
+                                "personal-hub-phone-steps.db",
+                            )
+                            .addMigrations(migration)
+                            .build()
+                            .also { phoneInstance = it }
+                }
+
+        fun get(context: Context): QueueDatabase =
+            instance
+                ?: synchronized(this) {
+                    instance
+                        ?: Room.databaseBuilder(
+                                context.applicationContext,
+                                QueueDatabase::class.java,
+                                "personal-hub-metrics.db",
+                            )
+                            .addMigrations(migration)
+                            .build()
+                            .also { instance = it }
+                }
     }
 }

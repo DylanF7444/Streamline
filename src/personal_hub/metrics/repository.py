@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, date, datetime
 from threading import RLock
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 
 from personal_hub.metrics.contracts import (
     STEPS,
@@ -17,10 +18,29 @@ from personal_hub.metrics.contracts import (
     MetricSummary,
 )
 from personal_hub.storage.database import (
+    HubLocationPermissionRow,
+    HubLocationSampleRow,
     HubMeasurementRow,
     HubMetricDefinitionRow,
     HubMetricSourceRow,
+    HubSettingRow,
 )
+
+
+def cloud_revocation_key(source_id):
+    return "cloud_relay.revoked." + hashlib.sha256(source_id.encode()).hexdigest()[:48]
+
+
+def _invalidate_cloud_pairing(session, source_id):
+    # Persist in the same transaction as revocation/deletion. Re-registering a
+    # deleted source must never reactivate its previous cloud credentials.
+    key = cloud_revocation_key(source_id)
+    row = session.get(HubSettingRow, key)
+    if row is None:
+        row = HubSettingRow(key=key)
+        session.add(row)
+    row.value_json = "true"
+    row.updated_at = datetime.now(UTC)
 
 
 class MetricsRepository:
@@ -55,16 +75,24 @@ class MetricsRepository:
             return [
                 MetricSource.model_validate_json(row.payload)
                 for row in session.scalars(
-                    select(HubMetricSourceRow).order_by(HubMetricSourceRow.source_id)
+                    select(HubMetricSourceRow)
+                    .where(HubMetricSourceRow.deleted.is_(False))
+                    .order_by(HubMetricSourceRow.source_id)
                 )
             ]
 
     def source(self, source_id):
-        return next((s for s in self.sources() if s.source_id == source_id), None)
+        # Deleted identities stay revoked so stale snapshots cannot trigger enrollment.
+        if not source_id:
+            return None
+        with self.database.session() as session:
+            row = session.get(HubMetricSourceRow, source_id)
+            return MetricSource.model_validate_json(row.payload) if row else None
 
-    def enroll(self, source: MetricSource):
+    def enroll(self, source: MetricSource, *, replace_deleted=False):
         with self.lock, self.database.session() as session:
-            if session.get(HubMetricSourceRow, source.source_id):
+            row = session.get(HubMetricSourceRow, source.source_id)
+            if row and not (row.deleted and replace_deleted):
                 raise ValueError("source already exists; use its existing identity")
             for metric_id in set(source.metric_ids):
                 metric = session.get(HubMetricDefinitionRow, metric_id)
@@ -72,26 +100,72 @@ class MetricsRepository:
                     raise ValueError("define each allowed metric first")
                 if metric.primary_source is None:
                     metric.primary_source = source.source_id
-            session.add(
-                HubMetricSourceRow(
-                    source_id=source.source_id,
-                    payload=source.model_copy(
-                        update={"revoked": False, "last_received_at": None}
-                    ).model_dump_json(),
+            payload = source.model_copy(
+                update={"revoked": False, "last_received_at": None}
+            ).model_dump_json()
+            if row:
+                row.payload, row.deleted = payload, False
+            else:
+                session.add(HubMetricSourceRow(source_id=source.source_id, payload=payload))
+
+    def delete_source(self, source_id, *, apply=False):
+        """Preview or erase one device, retaining only revoked/replay-blocking identities."""
+        with self.lock, self.database.session() as session:
+            row = session.get(HubMetricSourceRow, source_id)
+            if row is None or row.deleted:
+                raise ValueError("select a registered source")
+            counts = {}
+            for key, model in (("metrics", HubMeasurementRow), ("locations", HubLocationSampleRow)):
+                counts[key] = session.scalar(
+                    select(func.count())
+                    .select_from(model)
+                    .where(model.source_id == source_id, model.suppressed.is_(False))
+                )
+            if not apply:
+                return counts
+            _invalidate_cloud_pairing(session, source_id)
+            source = MetricSource.model_validate_json(row.payload)
+            row.deleted = True
+            row.payload = MetricSource(
+                source_id=source_id,
+                name="Deleted device",
+                metric_ids=source.metric_ids,
+                revoked=True,
+            ).model_dump_json()
+            session.execute(
+                update(HubMeasurementRow)
+                .where(HubMeasurementRow.source_id == source_id)
+                .values(suppressed=True, payload="{}", day="", metric_id="")
+            )
+            session.execute(
+                update(HubLocationSampleRow)
+                .where(HubLocationSampleRow.source_id == source_id)
+                .values(suppressed=True, payload=None, recorded_at=None)
+            )
+            session.execute(
+                delete(HubLocationPermissionRow).where(
+                    HubLocationPermissionRow.source_id == source_id
                 )
             )
+            session.execute(
+                update(HubMetricDefinitionRow)
+                .where(HubMetricDefinitionRow.primary_source == source_id)
+                .values(primary_source=None)
+            )
+            return counts
 
     def revoke(self, source_id):
         with self.lock, self.database.session() as session:
             row = session.get(HubMetricSourceRow, source_id)
             if row:
+                _invalidate_cloud_pairing(session, source_id)
                 source = MetricSource.model_validate_json(row.payload)
                 row.payload = source.model_copy(update={"revoked": True}).model_dump_json()
 
     def update_permissions(self, source_id, metric_ids):
         with self.lock, self.database.session() as session:
             row = session.get(HubMetricSourceRow, source_id)
-            if row is None:
+            if row is None or row.deleted:
                 raise ValueError("unknown source")
             source = MetricSource.model_validate_json(row.payload)
             updated = MetricSource.model_validate(source.model_dump() | {"metric_ids": metric_ids})

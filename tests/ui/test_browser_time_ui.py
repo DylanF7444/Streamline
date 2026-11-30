@@ -44,7 +44,7 @@ def test_browser_consent_review_mask_lock_and_delete(screen_ui, monkeypatch, qtb
     assert "10m" in panel.total.text()
     panel.domain.setText("example.com")
     panel.alias.setText("My site")
-    panel.category.setText("Reading")
+    panel.category.setCurrentText("Reading")
     panel.rule_save.click()
     assert panel.sites.item(0, 0).text() == "My site"
     window.set_privacy_masked(True)

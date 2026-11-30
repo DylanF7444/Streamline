@@ -1,0 +1,11 @@
+{
+  "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "mailbox": "abababababababababababababababab",
+  "plaintext": "{\"kind\":\"metrics\",\"batch\":{\"format\":\"personal-hub-metrics-v1\",\"source_id\":\"fixture-phone\",\"records\":[]}}",
+  "envelope": {
+    "v": 1,
+    "id": "497bef3589c5447d23eb8cb34fe1c5174194ea2b0f478050e5f90a7f064d454a",
+    "nonce": "AAECAwQFBgcICQoL",
+    "body": "PCC9cquB4CGvLPL/w4AbHqH6pVaRDzwUGl2ep3sGct9gZIzGjbF36gfLEYzkqkBNjHQN6C6kyrlMulwoOs/XnZ9JtBm2jk8FPm6ICIb3ep1K7+QSHgw9Dd/RvL4dk9b/r4t73P8ctWeSZ8pejLXaQ4wWZBsFIMVn"
+  }
+}

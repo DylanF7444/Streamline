@@ -1,0 +1,15 @@
+.git
+.venv
+dist
+build
+.benchmark-data
+mobile
+tests
+**/__pycache__
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.log
+**/.env
+**/*secret*
+!src/personal_hub/storage/secrets.py

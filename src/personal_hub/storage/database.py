@@ -657,6 +657,9 @@ class HubMetricSourceRow(HubBase):
     __tablename__ = "hub_metric_sources"
     source_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     payload: Mapped[str] = mapped_column(Text)
+    deleted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
 
 
 class HubMeasurementRow(HubBase):
@@ -667,6 +670,24 @@ class HubMeasurementRow(HubBase):
     day: Mapped[str] = mapped_column(String(10), index=True)
     payload: Mapped[str] = mapped_column(Text)
     suppressed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class HubLocationPermissionRow(HubBase):
+    __tablename__ = "hub_location_permissions"
+    source_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=90)
+    discard_before: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class HubLocationSampleRow(HubBase):
+    __tablename__ = "hub_location_samples"
+    source_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suppressed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    __table_args__ = (Index("ix_hub_location_source_time", "source_id", "recorded_at"),)
 
 
 class HubDatabase:
@@ -691,7 +712,8 @@ class HubDatabase:
     # Version 14 adds Logging; version 15 adds local places and visit history.
     # Version 16 adds personal metric definitions, sources and measurements.
     # Version 17 adds focus sessions; version 18 adds local screen-time intervals.
-    CURRENT_SCHEMA_VERSION: ClassVar[int] = 19
+    # Version 21 adds hidden device deletion markers without changing the wire contract.
+    CURRENT_SCHEMA_VERSION: ClassVar[int] = 21
     REQUIRED_TABLES: ClassVar[frozenset[str]] = frozenset(
         {
             "hub_schema_migrations",
@@ -825,7 +847,12 @@ class HubDatabase:
     REQUIRED_TABLES_BY_VERSION[17] = REQUIRED_TABLES_BY_VERSION[16] | {"hub_focus_sessions"}
     REQUIRED_TABLES_BY_VERSION[18] = REQUIRED_TABLES_BY_VERSION[17] | {"hub_screen_time_sessions"}
     REQUIRED_TABLES_BY_VERSION[19] = REQUIRED_TABLES_BY_VERSION[18] | {"hub_browser_time_sessions"}
-    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[19]
+    REQUIRED_TABLES_BY_VERSION[20] = REQUIRED_TABLES_BY_VERSION[19] | {
+        "hub_location_permissions",
+        "hub_location_samples",
+    }
+    REQUIRED_TABLES_BY_VERSION[21] = REQUIRED_TABLES_BY_VERSION[20]
+    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[21]
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path).expanduser().resolve(strict=False)
@@ -888,6 +915,7 @@ class HubDatabase:
         self._ensure_feed_subscription_columns()
         self._ensure_message_summary_columns()
         self._ensure_task_columns()
+        self._ensure_metric_source_columns()
 
         with self.session() as session:
             row = session.get(HubSchemaVersionRow, 1)
@@ -956,6 +984,15 @@ class HubDatabase:
                         f"ALTER TABLE hub_tasks ADD COLUMN {name} {definition}"
                     )
 
+    def _ensure_metric_source_columns(self) -> None:
+        inspector = sqlalchemy_inspect(self.engine)
+        existing = {column["name"] for column in inspector.get_columns("hub_metric_sources")}
+        if "deleted" not in existing:
+            with self.engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "ALTER TABLE hub_metric_sources ADD COLUMN deleted BOOLEAN NOT NULL DEFAULT 0"
+                )
+
     def _run_migrations(self, session: Session, from_version: int) -> None:
         # All Hub tables are declaratively created above. Keeping the version
         # loop explicit makes later migrations additive and idempotent.
@@ -1023,6 +1060,10 @@ class HubDatabase:
                 raise ValueError(
                     "Hub database is missing required tables: " + ", ".join(sorted(missing))
                 )
+            if version >= 21:
+                columns = connection.execute("PRAGMA table_info(hub_metric_sources)").fetchall()
+                if "deleted" not in {column[1] for column in columns}:
+                    raise ValueError("Hub database is missing device deletion markers")
             return version
         except (OSError, sqlite3.DatabaseError) as error:
             raise ValueError("Hub database validation failed") from error

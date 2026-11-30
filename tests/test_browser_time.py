@@ -175,7 +175,7 @@ def test_backup_restore_export_sync_and_migration(hub, tmp_path):
         connection.execute(text("DROP TABLE hub_browser_time_sessions"))
         connection.execute(text("UPDATE hub_schema_migrations SET version=18"))
     hub.database.migrate()
-    assert hub.database.CURRENT_SCHEMA_VERSION == 19
+    assert hub.database.integrity_check()
 
 
 def test_native_framing_and_rejection(hub):

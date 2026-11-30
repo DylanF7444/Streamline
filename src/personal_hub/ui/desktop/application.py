@@ -3736,6 +3736,7 @@ class HubDesktopCoordinator(QObject):
         self.focus_coordinator.close()
         self._closed = True
         self.places_coordinator.close()
+        self.window.metrics_page.travel.stop_map()
         self.window.screen_time_page.close_runtime()
         self._scheduler_timer.stop()
         self._system_notification_timer.stop()

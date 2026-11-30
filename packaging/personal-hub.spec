@@ -9,7 +9,10 @@ from PyInstaller.utils.hooks.qt import pyside6_library_info
 
 hub_source = Path(SPECPATH).parent / "src"
 sys.path.insert(0, str(hub_source))
-hub_hiddenimports = collect_submodules("personal_hub")
+hub_hiddenimports = [
+    name for name in collect_submodules("personal_hub")
+    if name != "personal_hub.cloud_relay.server"
+]
 qt_plugin_binaries = []
 for plugin_type in ("imageformats", "platforms", "styles", "tls"):
     qt_plugin_binaries += pyside6_library_info.collect_plugins(plugin_type)
@@ -37,6 +40,7 @@ a = Analysis(
     hookspath=[],
     runtime_hooks=[],
     excludes=[
+        "personal_hub.cloud_relay.server",
         "assistant",
         "assistant.audio",
         "assistant.language",

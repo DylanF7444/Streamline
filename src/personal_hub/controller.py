@@ -82,6 +82,7 @@ from personal_hub.imports import (
     parse_import,
     read_import_file,
 )
+from personal_hub.location_history.repository import LocationRepository
 from personal_hub.logging.contracts import ActivityEntry, LogFilter, ReflectionEntry
 from personal_hub.logging.repository import ActivityRepository, ReflectionRepository, save_activity
 from personal_hub.messages import (
@@ -311,7 +312,9 @@ class HubController:
         self.browser_time_repository = BrowserTimeRepository(selected_database)
         self.browser_time_runtime = None
         self.metrics_repository = MetricsRepository(selected_database)
+        self.location_repository = LocationRepository(selected_database, self.metrics_repository)
         self.metrics_receiver = None
+        self.metrics_cloud_relay = None
         self.metrics_locked = False
         self._owns_database = owns_database
         self.settings_repository = settings_repository or SettingsRepository(selected_database)
@@ -462,6 +465,8 @@ class HubController:
         self._network_paused = bool(paused)
         if paused and self.metrics_receiver:
             self.metrics_receiver.stop()
+        if paused and self.metrics_cloud_relay:
+            self.metrics_cloud_relay.pause()
 
     @property
     def is_closed(self) -> bool:
@@ -681,6 +686,7 @@ class HubController:
             "watches": self.watch_repository.cleanup(now=timestamp),
             "messages": self.message_repository.cleanup(now=timestamp),
             "notifications": self.notification_repository.cleanup(now=timestamp),
+            "location_history": self.location_repository.cleanup(now=timestamp),
         }
         self.audit_repository.add(
             AuditEvent(
@@ -3485,6 +3491,20 @@ class HubController:
             "sources": [s.model_dump(mode="json") for s in self.metrics_repository.sources()],
             "records": [],
         }
+        payload["location_history"] = []
+        for source in self.metrics_repository.sources():
+            location_offset = 0
+            while True:
+                locations = self.location_repository.records(
+                    source.source_id, limit=1000, offset=location_offset
+                )
+                if not locations:
+                    break
+                payload["location_history"].extend(
+                    {"source_id": source.source_id, **record.model_dump(mode="json")}
+                    for record in locations
+                )
+                location_offset += len(locations)
         offset = 0
         while True:
             page = self.metrics_repository.records(limit=1000, offset=offset)
@@ -3534,6 +3554,8 @@ class HubController:
         destination: Path | str | None = None,
     ) -> Path:
         self._ensure_open()
+        if self.metrics_cloud_relay:
+            self.metrics_cloud_relay.close()
         if self.metrics_receiver:
             self.metrics_receiver.stop()
         if self.browser_time_runtime:
@@ -3575,6 +3597,8 @@ class HubController:
     async def shutdown(self, *, close_database: bool | None = None) -> None:
         """Stop refresh work and optionally close a database owned by this controller."""
 
+        if self.metrics_cloud_relay:
+            self.metrics_cloud_relay.close()
         if self.browser_time_runtime:
             self.browser_time_runtime.pause()
         if self.screen_time_runtime:
@@ -3600,6 +3624,8 @@ class HubController:
         :meth:`shutdown`, which waits until cancelled source work has unwound.
         """
 
+        if self.metrics_cloud_relay:
+            self.metrics_cloud_relay.close()
         if self.browser_time_runtime:
             self.browser_time_runtime.pause()
         if self.screen_time_runtime:

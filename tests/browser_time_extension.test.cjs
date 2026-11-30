@@ -33,7 +33,7 @@ async function harness(enabled = true, options = {}) {
     action: {setIcon: v => Object.assign(badge, v), setBadgeText: v => Object.assign(badge, v), setBadgeBackgroundColor: v => Object.assign(badge, v), setTitle: v => Object.assign(badge, v)},
     storage: {local: {get: async () => state, set: async value => Object.assign(state, value)}, onChanged: event()},
     permissions: {contains: async () => true, onRemoved: event()},
-    runtime: {connectNative: () => native, onStartup: event(), onInstalled: event(), onMessage: event()},
+    runtime: {connectNative: () => native, onStartup: event(), onInstalled: event(), onMessage: event(), onConnect: event()},
     alarms: {create() {}, onAlarm: event()},
     windows: {getLastFocused: async () => ({id: 1, focused: true, incognito: false, type: 'normal'}), onFocusChanged: event()},
     tabs: {query: async () => {reads++; return [{url: 'https://example.com/private?q=secret'}];}, onActivated: event(), onUpdated: event(), onRemoved: event()},
@@ -85,6 +85,7 @@ test('popup requests permission directly from the click gesture', async () => {
   let click, requested = false;
   const elements = {browser: {addEventListener() {}}, toggle: {addEventListener: (_name, f) => {click = f;}}, status: {}};
   const chrome = {
+    runtime: {connect: () => ({})},
     storage: {local: {get: async () => ({enabled: false}), set: async () => {}}, onChanged: event()},
     permissions: {request: () => {requested = true; return Promise.resolve(true);}},
   };
@@ -124,7 +125,7 @@ test('popup saves the explicit Brave choice when automatic detection is unavaila
   let change;
   const state = {enabled: false};
   const elements = {browser: {value: '', addEventListener: (_name, f) => {change = f;}}, toggle: {addEventListener() {}}, status: {}};
-  const chrome = {storage: {local: {get: async () => state, set: async value => Object.assign(state, value)}, onChanged: event()}, permissions: {request: async () => true}};
+  const chrome = {runtime: {connect: () => ({})}, storage: {local: {get: async () => state, set: async value => Object.assign(state, value)}, onChanged: event()}, permissions: {request: async () => true}};
   const popup = fs.readFileSync(path.join(__dirname, '../src/personal_hub/browser_time/extension/popup.js'), 'utf8');
   vm.runInNewContext(popup, {chrome, document: popupDocument(elements), setInterval() {}});
   await new Promise(resolve => setImmediate(resolve));
@@ -304,7 +305,7 @@ test('popup renders proportional bar, accessible legend, focused time and empty/
   let usage = dailyUsage();
   const chrome = {
     storage: {local: {get: async () => state}, onChanged: event()},
-    runtime: {sendMessage: async () => ({usage})},
+    runtime: {connect: () => ({}), sendMessage: async () => ({usage})},
   };
   const popup = fs.readFileSync(path.join(__dirname, '../src/personal_hub/browser_time/extension/popup.js'), 'utf8');
   vm.runInNewContext(popup, {chrome, document: popupDocument(elements), setInterval(f) {intervals.push(f);}});

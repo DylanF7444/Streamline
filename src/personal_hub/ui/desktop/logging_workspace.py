@@ -75,6 +75,7 @@ class LogFilters(QWidget):
             "Search descriptions and notes" if activity else "Search titles and writing"
         )
         self.search.setAccessibleName("Search Logging")
+        self.search.setClearButtonEnabled(True)
         grid.addWidget(self.period, 0, 0)
         self.from_label = _label("From")
         self.from_label.setBuddy(self.start)
@@ -97,6 +98,7 @@ class LogFilters(QWidget):
         self.tag.setMaxLength(32)
         self.tag.setPlaceholderText("Filter by tag")
         self.tag.setAccessibleName("Activity tag")
+        self.tag.setClearButtonEnabled(True)
         self.undone = QCheckBox("Include corrected history (Undone)")
         self.undone.setAccessibleName("Include undone task completions")
         if activity:
@@ -104,6 +106,9 @@ class LogFilters(QWidget):
             grid.addWidget(self.task_list, 4, 1)
             grid.addWidget(self.tag, 4, 2)
             grid.addWidget(self.undone, 5, 0, 1, 3)
+        self.clear_button = QPushButton("Clear filters · all dates")
+        self.clear_button.setAccessibleName("Clear Logging filters and show all dates")
+        grid.addWidget(self.clear_button, 8, 0, 1, 3)
         self.period.currentIndexChanged.connect(self._period_changed)
         self.start.dateChanged.connect(self.changed)
         self.end.dateChanged.connect(self.changed)
@@ -112,6 +117,18 @@ class LogFilters(QWidget):
         self.task_list.currentIndexChanged.connect(self.changed)
         self.tag.textChanged.connect(self.changed)
         self.undone.toggled.connect(self.changed)
+        self._period_changed()
+
+    def clear(self) -> None:
+        controls = (self.period, self.search, self.kind, self.task_list, self.tag, self.undone)
+        blockers = [QSignalBlocker(control) for control in controls]
+        self.period.setCurrentIndex(3)
+        self.search.clear()
+        self.kind.setCurrentIndex(0)
+        self.task_list.setCurrentIndex(0)
+        self.tag.clear()
+        self.undone.setChecked(False)
+        del blockers
         self._period_changed()
 
     def _period_changed(self, *_):
@@ -340,9 +357,12 @@ class LoggingWorkspace(QObject):
             if name not in ("Summary", "Weekly review"):
                 filters = LogFilters(activity=name != "Reflection")
                 filters.changed.connect(lambda n=name: self.reload(n))
+                filters.clear_button.clicked.connect(
+                    lambda _checked=False, n=name: self.clear_filters(n)
+                )
                 self.filters[name] = filters
                 layout.addWidget(filters)
-            status = _label("")
+            status = StatusLabel()
             status.setAccessibleName(f"{name} status")
             self.statuses[name] = status
             if name == "Summary":
@@ -491,6 +511,12 @@ class LoggingWorkspace(QObject):
         if not self.masked:
             self.requested.emit("query", name)
 
+    def clear_filters(self, name: str) -> None:
+        if self.masked or (name == "Reflection" and not self.flush()):
+            return
+        self.limits[name] = 200
+        self.filters[name].clear()
+
     def more(self, name: str):
         self.limits[name] = min(10_000, self.limits[name] + 200)
         self.reload(name)
@@ -584,7 +610,8 @@ class LoggingWorkspace(QObject):
         self.statuses["Activity"].setText(
             f"{len(entries)} entries shown."
             if entries
-            else "No activity in this view. Complete a task or choose Log progress."
+            else "No activity matches this date range or filters. Clear filters to review all dates, "
+            "complete a task, or choose Log progress."
         )
         self._activity_selected()
 
@@ -699,7 +726,10 @@ class LoggingWorkspace(QObject):
             len(entries) >= self.limits["Reflection"] and self.limits["Reflection"] < 10_000
         )
         self.statuses["Reflection"].setText(
-            f"{len(entries)} reflections shown." if entries else "No reflections in this view."
+            f"{len(entries)} reflections shown."
+            if entries
+            else "No reflections match this date range or search. Clear filters to review all dates, "
+            "or choose Write a reflection."
         )
 
     def delete_reflection(self):

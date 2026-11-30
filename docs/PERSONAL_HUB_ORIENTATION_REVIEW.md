@@ -1,5 +1,30 @@
 # Personal Hub orientation and recovery review
 
+## History recovery and compact management — November 27, 2026
+
+Reviewed the dirty working tree and current Tracking/Logging routes against the plan, handoff,
+implementation status, usability/accessibility reviews and user guide. Existing work was retained.
+Earlier fixes remain present: Home capture, visible mode/page guidance, task-filter recovery,
+Calendar authoring/inspection, conditional watch fields, Inbox category/health guidance,
+Sources health counts and top Settings save feedback. This follow-up addresses remaining friction:
+
+| Journey | Confirmed friction | Result |
+| --- | --- | --- |
+| Activity and Reflection | A date range or combined filters can conceal older history without a single recovery action. | Clear filters · all dates resets only the view, with an explicit empty-state next step. Reflection save guards preserve invalid drafts. |
+| Metrics | Long tab contents scroll section navigation and outcomes out of view; tab labels overflow at 720×460/175% text. | Each section scrolls independently. Navigation and plain-text, announced action results stay above it. A compact section selector exposes all four destinations; wider windows retain tabs. |
+| Travel | Review competes with permission, retention and file controls; switching into the section can wait for its timer before showing a newly registered device. | Refresh the local view immediately on section entry. Put review first and disclose permission/retention and file/deletion controls separately. Explain missing source, revoked source, location receipt off and empty periods. Report import, export, deletion and nothing-to-delete outcomes. |
+| Sources | Paused-state guidance requires leaving the page for the tray. Compact action rows can compete for width. | Resume network refresh uses the existing session pause signal directly; compact action groups stack. Lock still disables the control. |
+| Settings | Shared-folder and Logging-history controls overflow at large text sizes. | Stack form labels, sync actions, relay categories and Logging deletion controls; keep every existing option and deletion preview. |
+
+No data schemas, collection scopes, provider permissions, external-write capabilities,
+retention/privacy rules or network gates changed. Existing mode memory, drafts, map lifecycle,
+freshness indicators, appearance preferences, privacy masking and lock remain in place.
+No Android source or APK was changed by this follow-up.
+
+Validation and evidence limits are recorded in the November 27 UX entry in
+`PERSONAL_HUB_IMPLEMENTATION_STATUS.md`. Screenshots use synthetic/offscreen Qt content;
+native Windows accessibility and first-time-user acceptance remain unperformed.
+
 November 13, 2026. Reviewed the current product references, desktop code, UI tests and
 synthetic offscreen Qt previews before implementing this focused follow-up to the earlier
 usability review. Existing working-tree changes were retained.

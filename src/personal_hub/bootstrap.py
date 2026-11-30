@@ -220,12 +220,30 @@ def build_hub_container(
             controller.metrics_repository,
             secret_vault,
             settings_repository,
+            locations=controller.location_repository,
             blocked=lambda: (
                 controller.is_closed
-                or controller.network_requests_paused
+                # The relay consumer role blocks provider requests, not
+                # separately approved inbound phone transfers.
+                or controller.network_refresh_paused
                 or controller.metrics_locked
             ),
         )
+        from personal_hub.cloud_relay.service import CloudRelayService
+
+        controller.metrics_cloud_relay = CloudRelayService(
+            controller.metrics_repository,
+            controller.location_repository,
+            secret_vault,
+            settings_repository,
+            blocked=lambda: (
+                controller.is_closed
+                or controller.network_refresh_paused
+                or controller.metrics_locked
+            ),
+        )
+        if settings_repository.get("cloud_relay.automatic", False) is True:
+            controller.metrics_cloud_relay.start()
         return HubContainer(
             settings=persisted_settings,
             database=database,

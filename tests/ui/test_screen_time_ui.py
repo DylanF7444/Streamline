@@ -51,7 +51,7 @@ def test_navigation_consent_settings_rules_and_mask(ui):
     assert view.recorder.settings.excluded_apps == ("secret.exe",)
     view.rule_app.setText("editor.exe")
     view.rule_name.setText("My editor")
-    view.rule_category.setText("Writing")
+    view.rule_category.setCurrentText("Writing")
     view.rule_save.click()
     assert (
         hub.settings_repository.get("screen_time.settings")["rules"]["editor.exe"]["category"]

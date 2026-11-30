@@ -1,5 +1,422 @@
 # Personal Hub implementation status
 
+## Encrypted companion cloud relay — November 28, 2026
+
+Implemented the self-hosted HTTPS relay requested for Android-to-PC delivery across different
+networks. `PERSONAL_HUB_CLOUD_RELAY.md` is the setup, protocol, privacy and operational guide.
+The deployable server stores bounded ciphertext mailboxes, independent hashed upload/read
+credentials and encrypted PC receipts. PC-generated mailbox authority is saved before provisioning
+so cancellation or a lost response cannot strand an inaccessible mailbox. A per-source content
+key stays in Windows DPAPI/Android Keystore-protected storage and never reaches the relay.
+
+The desktop provides source-specific setup/disconnect, expiring private pairing strings, manual
+checking and optional background polling. Android companion 0.5.0 (versionCode 8) adds encrypted
+cloud mode, optional cellular/VPN permission, durable immutable in-flight batches, retries, and
+revision-specific queue acknowledgements only after an authenticated PC import receipt. Steps
+and travel keep their separate permissions; phone screen time stays local. Revocation/deletion
+transactionally invalidates cloud pairing, so re-registering the same source cannot reactivate
+old credentials before pending remote cleanup. Network pause/lock stop cloud work before further
+credentials/DNS/network access. Existing shared-folder/provider sync and LAN modes are preserved.
+
+Added schema/fixture, offline server/transport/crypto/delivery/security tests, desktop setup/privacy
+tests, Docker/Caddy deployment files, and `scripts/build_cloud_relay.py` for a source-only ZIP.
+The desktop package includes the cloud client and excludes the hosted server module. The full
+UI gate uncovered a pre-existing queued status-layout callback after widget destruction; a
+widget-owned timer now cancels that callback. New cloud labels also fit the minimum-size,
+1.75-scale accessibility layout without horizontal scrolling.
+
+Verified evidence:
+
+- All 469 non-UI tests pass, including relay contracts, real loopback backend requests, fake
+  public transport, credential separation, tampering, receipt ordering, lost provisioning/import
+  responses, revision/deletion replay, source re-registration, persistence, expiry, quotas and
+  poison-page progress. Tests remain offline with temporary roots and synthetic content.
+- All 36 Android JVM tests pass, including shared Python/Android AES-GCM/HMAC fixture and
+  interrupted delivery/forged receipt tests. Android lint has zero errors (51 warnings); debug
+  app and instrumentation APKs compile. No Android device/emulator is attached, so physical
+  cross-network/battery acceptance is not claimed.
+- All 173 distinct UI cases pass across isolated processes, for 642 total Python/core/UI cases.
+  The first module sweep found one minimum-size/large-text layout failure; after shortening
+  visible cloud labels, all six navigation cases and three relay UI cases passed together.
+  Application/relay checks also passed 18 cases. Reruns are counted once. Isolation avoids
+  the documented Qt accumulated-window styling slowdown. Final summaries and per-module JUnit
+  evidence are under `.benchmark-data/cloud-relay-validation.json` and `cloud-relay-ui/`.
+- Desktop executable and a separate browser-host candidate build; package inspection and the
+  pre-desktop import/Assistant boundary pass. The existing browser-host output was in use, so
+  its rebuild uses `dist/personal-hub-candidate` without stopping the user's running helper.
+- Accelerated 168-hour bounded-growth test with six restarts passes; this is not a real-hour soak.
+  Ruff, formatting, documentation paths and Git whitespace checks pass.
+- APK build 8 was replaced in the configured stable private Drive file using the verified
+  `dafuh@illinois.edu` connector. Name, parent, size and owner-only permissions were read back;
+  `dist/android/drive-upload.json` records uploaded status, SHA-256 and verification time.
+
+Local outputs: `dist/PersonalHub.exe`, `dist/personal-hub-candidate/`,
+`dist/cloud-relay/PersonalHubRelay-source.zip` with its file/checksum manifest, and the companion
+APK. Docker Compose configuration validates. The local Docker Linux engine is not running,
+and Inno Setup is unavailable; container execution and installer compilation are not claimed.
+The self-hosted server still needs a public hostname/server and live acceptance. No hosted
+resources, fees, health-data uploads, public sharing or release signatures were created.
+
+## History recovery and compact management UX — November 27, 2026
+
+Reviewed the current working tree, plan, handoff, implementation status, usability and
+orientation reviews, accessibility review, user guide and current desktop routes before
+editing. Existing user changes were preserved. Previously completed orientation, Home capture,
+task recovery, Calendar, watch and message improvements were verified rather than repeated.
+
+Activity and Reflection now offer **Clear filters · all dates** with useful filtered-empty
+guidance. This changes the view only; invalid reflection drafts still block filter recovery
+until corrected. Metrics sections scroll independently with persistent navigation and action
+results above them. Narrow windows use an accessible section selector; wider windows retain
+tabs. Long outcome details can scroll without pushing section navigation away. Travel opens
+with local review, refreshes immediately on entry, and groups permission/retention and file/
+deletion actions under separate disclosures. Missing-source, revoked, permission-off and empty
+period guidance explains the next step. Metric imports and local travel/file/deletion actions
+report readable results, including nothing-to-delete outcomes.
+
+Sources provides **Resume network refresh** through the existing session pause signal and
+retains lock gating. Source actions and Settings sync actions stack in compact/large-text
+layouts. Settings forms, relay categories and Logging deletion controls fit narrow windows.
+No schema, provider permission, collection, external-write, privacy, retention or network
+boundary changed. Android source and distribution were not changed in this UX work.
+
+Validation:
+
+- `python -m pytest tests --ignore=tests/ui -q`: **438 passed**.
+- **57 distinct relevant UI cases passed**, each in a fresh process: the six new recovery
+  cases and existing Metrics, Travel, Logging/Daily overview, usability, orientation, sync,
+  accessibility and window coverage. The final run's collection, per-case logs and result
+  manifest are under ignored `.benchmark-data/ux-followup/`. Earlier failing iterations were
+  corrected: device-status wrapping, Settings overflow and immediate Travel refresh; synthetic
+  test fixtures were also corrected to start the isolated lifecycle and use valid records.
+  The compact keyboard case passed again after adding the shared visible-focus treatment
+  for scrollable action details, including Page Down access to long outcomes.
+- `python -m ruff format --check .`: **244 files already formatted**;
+  `python -m ruff check .`, documentation consistency and `git diff --check`: passed.
+- Import probe passed with **no Assistant modules and no Qt before desktop launch**.
+- Synthetic offscreen previews were inspected at **1100×760** and **720×460 / 175% text /
+  high contrast**, including long feedback, source resume, Travel and Settings. Keyboard
+  regressions verify section selection, scroll reveal, expanded controls, privacy and lock.
+
+Files changed in this follow-up: `ui/desktop/main_window.py`, `logging_workspace.py`,
+`logging_coordinator.py`, `metrics_page.py`, `travel_panel.py` and `appearance.py` under
+`src/personal_hub/`; new `tests/ui/test_navigation_recovery_ui.py`; and the user guide,
+orientation review and this implementation status. Checks used Python **3.13.13** in the
+available environment; Python 3.12 was not separately tested.
+
+This is focused UI coverage, not the full UI/release lane. Native Windows DPI/high-contrast
+acceptance, Narrator/another screen reader, first-time-user sessions, live providers, installed
+build/installer and clean-VM validation were not performed for this update. The older release
+gates remain separate. See `PERSONAL_HUB_ORIENTATION_REVIEW.md` for the journey findings and
+`PERSONAL_HUB_USER_GUIDE.md` for the updated controls.
+
+## Persistent pairing and interval LAN sync — November 27, 2026
+
+Companion **0.4.2 (versionCode 6)** saves a 15/30/60 minute automatic transfer interval
+(15 by default) and a separate auto-sync pause. Pairing now selects LAN mode; existing
+encrypted, source-specific credentials and certificate pins survive restarts/upgrades.
+Snapshot mode and auto-sync off gate automatic transfer before credentials/network access.
+Wi-Fi/Ethernet is checked before DNS and each automatic batch; cellular/VPN is skipped.
+No internet validation is required for a local-only LAN. Independent WorkManager transfer
+and local collection preserve upload of existing queues without Health Connect read access.
+Steps and separately consented travel are attempted independently with bounded batches,
+serialized queue delivery and saved attempt times to avoid duplicate foreground/worker runs.
+Failures retain pending readings and retry at the selected interval; Android timing is best effort.
+
+Windows adds an initially off **Start LAN receiver automatically when Hub opens** preference.
+It restores the saved address/port, respects network pause/lock, and is disabled by Stop.
+The existing receiver timer restores it while Hub runs, including its tray lifetime.
+Startup readiness now waits for the serving loop, or completed failed-start cleanup, fixing
+a closing-loop race exposed by occupied-port recovery testing. Address/port changes still
+require updating the phone pairing; no network discovery or hosted sync is added.
+
+Validation:
+
+- Metrics, receiver and desktop UI: **59 passed**, including encrypted identity/credential
+  survival across container restart, startup restoration, lock/pause/resume and Stop.
+- `scripts/build_android_steps.ps1`: **31 JVM tests passed**, lint (**0 errors / 46 advisory
+  warnings**) and APK assembly passed. APK signature verification passed.
+- Focused emulator suite: **15 passed** (six auto-sync policy/scheduling/storage cases,
+  one real settings/recreation case, five collection/queue cases, three pairing UI cases).
+  The first 2 GB run crashed; a 4 GB run exposed a synthetic IME/tap race. The progress
+  test now invokes the accessible button action while the real-settings test retains touch
+  and scroll coverage; the final complete focused run passed.
+- The broad desktop lane was started but stopped during unrelated UI checks after its
+  browser harness failed on missing existing runtime APIs. Added only those mock APIs;
+  **18 Node cases** and the Python wrapper rerun pass. This is not a complete Hub-suite pass.
+- Ruff format/lint, documentation consistency, whitespace and startup import-boundary checks
+  pass. Rebuilt `dist/lan-auto-sync/PersonalHub.exe`; package archive/analysis isolation and
+  packaged `--help` smoke pass. No signed installer or physical-phone battery/reboot test is claimed.
+  An additional ephemeral-port restart regression passed after keeping the receiver's displayed
+  port aligned with its bound port, so lock/resume restores the same endpoint.
+
+APK delivery was verified in **dafuh@illinois.edu**, replacing the existing private file
+without changing its ID/name/folder or owner-only sharing. Size: **38,562,261 bytes**;
+SHA-256: `d4d4b3b7cb4a9128f667c67fd2f4d70026be6bccbe19f8f4e221b7c96a8d93f8`.
+The local upload manifest is marked uploaded with verification time. See
+`PERSONAL_HUB_ANDROID_DISTRIBUTION.md` for the unchanged download link.
+
+## Android pairing feedback — November 27, 2026
+
+Companion 0.4.1 (versionCode 5) adds a dedicated pairing card with nearby instructions,
+immediate progress, a specific result and accessible live announcements. Pairing hides the
+keyboard and brings feedback into view. Errors remain beside the button for retry instead
+of relying on the general status above the long history/settings page. Other operations
+and source changes are disabled while pairing. Pasting alone does not start a connection.
+
+The full bounded enrollment, HTTPS origin, fingerprint/token formats and source identity
+are validated before pairing. Feedback distinguishes malformed input, another source,
+PC loopback addresses, expired/used tokens, rate limits, pause, TLS verification, timeout
+and reachability without displaying raw exceptions or secrets. Pinned TLS, private-network
+validation, response limits and encrypted source-specific credential storage remain in place.
+Successful pairing does not enable transfers automatically or modify queued readings.
+
+Build validation: `scripts/build_android_steps.ps1` passed **29 JVM tests**, lint with
+**0 errors / 41 advisory warnings**, APK assembly and signature verification. The first
+full emulator run stalled in the existing travel service test after five passing cases;
+it was stopped rather than treated as successful. A subsequent 2 GB emulator run passed
+the real settings/error case before Android's low-memory killer stopped its process. With
+a 4 GB read-only test emulator, **all 3 focused pairing UI tests passed**, covering explicit
+submission, visible progress/success, visible connection failure, retry and actual malformed
+input handling. The synthetic Compose preview was rendered and inspected. The broader
+travel/device suite remains incomplete for this update; physical phone delivery remains a
+separate manual check.
+
+An additional **real pinned-TLS emulator/desktop pairing test passed** against a temporary
+Hub root: a changed certificate pin was rejected before enrollment, valid pairing saved an
+encrypted source-scoped credential, an authenticated batch succeeded, and reuse of the
+single-use token returned the specific expired/used feedback without replacing the saved
+connection. No real phone readings, sources or credentials were used.
+
+APK publication was verified in `dafuh@illinois.edu`: the existing file ID/name/folder and
+owner-only sharing were preserved, with a read-back size of **38,529,489 bytes** and local
+SHA-256 `e8760c61dc45243919b8bd34763777faebe16fc3bfb13ac529d1edaa6b4b9024`.
+`dist/android/drive-upload.json` is marked uploaded with its verification time. See
+`PERSONAL_HUB_ANDROID_DISTRIBUTION.md` for the stable download link. Repository Ruff,
+documentation consistency and `git diff --check` passed.
+
+## Snapshot consumer LAN receiver correction — November 26, 2026
+
+Follow-up diagnosis reproduced the misleading pause/unlock error with an unlocked Hub,
+active network refresh and the Snapshot consumer role. Receiver gating incorrectly reused
+the provider-request pause, which includes the consumer role's outbound provider restriction.
+The LAN receiver now uses the explicit network-refresh pause plus lock/closed state. Consumer
+provider access remains blocked; separately approved incoming phone metrics can be received
+without changing the sync role. Network pause and lock retain their receiver restrictions.
+
+The regression first failed on receiver startup with the reported message, then passed
+with real TLS pairing and a committed step record in consumer mode. It also checks pause,
+lock and restart while retaining the consumer role and provider restriction. No Windows
+network profile, firewall rule, sync setting or Android code was changed.
+Receiver, sync and Metrics UI regressions passed **42 tests**. Repository Ruff formatting
+and lint, documentation consistency and `git diff --check` passed.
+
+## LAN receiver setup guidance — November 26, 2026
+
+Metrics now lists active private IPv4 interfaces by name, supports explicit address selection
+and local address refresh, and explains that loopback pairing cannot reach a phone. The
+receiver still starts only on explicit request, with manual IP entry available. Restarting
+clears the displayed pairing string; failed starts do not retry every five seconds.
+Startup errors safely distinguish occupied ports, unavailable addresses, denied port access,
+missing network components and secure identity/vault failures. Existing permissions, pinned
+TLS, token expiry, private binding rules and pause/lock behavior are preserved.
+
+Validation: receiver and Metrics UI regressions passed **26 tests**; metric repository and
+architecture/isolation checks passed **39 tests**. Repository Ruff formatting/lint,
+documentation consistency and `git diff --check` passed. An isolated Windows production
+DPAPI/TLS startup also reached Receiving. The screenshot's generic failure did not reveal
+its original cause; actual phone-to-PC delivery still requires both devices on the same LAN
+and a fresh pairing string using the PC's LAN address. No Android changes were made.
+
+## Android app screen time — November 26, 2026
+
+Personal Hub Companion 0.4.0 (versionCode 4) adds separate opt-in app usage recording
+through Android Usage access. The phone shows daily totals, per-app durations and the
+last 30 days, with independent pause/resume and confirmed deletion. A private Room
+database commits daily totals and the collector checkpoint together; permission loss,
+screen-off/lock, app/activity changes, shutdown, clock reversal and stale event history
+have explicit handling. The existing periodic worker collects without adding a service.
+Phone screen time remains local, excluded from steps/travel transfer, Windows screen
+time, Drive, shared sync and Android backup. See `PERSONAL_HUB_ANDROID_SCREEN_TIME.md`.
+
+Validation: `scripts/build_android_steps.ps1` passed **23 Kotlin JVM tests**, lint
+(0 errors, 41 advisory warnings) and APK assembly. The final `:app:connectedDebugAndroidTest`
+run passed **21 emulator cases**, with the existing optional paired LAN transport case
+skipped. New cases cover consent, revocation, pause/resume, database reopening, atomic
+retry, failed-query pause, deletion, retention and rendered day navigation. **9 desktop
+isolation/boundary tests**, Ruff format/lint, documentation consistency, import isolation
+and whitespace checks passed. APK signature verification passed. No full desktop suite,
+physical-phone battery/accuracy, real Usage access consent workflow or Windows rebuild
+is claimed for this Android change.
+
+Published the 38,904,288-byte APK by replacing the existing private school Drive file.
+Readback verified the stable name, ID, parent folder and byte size, with owner-only
+permissions preserved. `dist/android/drive-upload.json` is marked `uploaded` with a
+verification timestamp. Local APK SHA-256:
+`1d566ca88bd5811466f060b01d5519f92d4a8b04c8a4cb0ca250297e3eb844c0`.
+The [existing download link](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk)
+is unchanged.
+
+## APK download folder — November 24, 2026
+
+Created the private **Personal Hub APK Updates** Drive folder under the verified
+`dafuh@illinois.edu` account and uploaded `PersonalHubCompanion-latest.apk` (0.3.0,
+versionCode 3). Folder/file readback confirms the school account owns the folder, the APK
+is inside it, it is downloadable and not shared, and its size matches 38,652,032 local bytes.
+The local SHA-256 is recorded in `PERSONAL_HUB_ANDROID_DISTRIBUTION.md`.
+
+The stable destination is in `packaging/android-drive-publication.json`. The Android build
+now generates an upload manifest with actual version, size and SHA-256. `AGENTS.md` requires
+future Codex Android updates to replace this same Drive file through the verified account
+and check metadata before completion, preserving the download link and private sharing.
+No Drive credential, scheduled watcher or app runtime dependency was added. The build script
+prepares publication; the connected Drive tool performs the upload during the Codex task.
+
+Validation: the updated build script completed with JVM tests, lint and APK assembly passing;
+its generated manifest matches the uploaded file. Documentation and whitespace checks passed.
+
+## Android location recording and daily/weekly maps — November 24, 2026
+
+Personal Hub Companion 0.3.0 adds separately enabled location recording alongside steps.
+A visible-start location foreground service saves bounded, timestamped fixes to a private
+Room queue, with pause, approximate/precise permission handling, accuracy/jitter filtering,
+phone-history deletion, and a separate upload consent switch. Recording never starts at boot.
+Sharing is checked before each batch; deleting phone travel or forgetting the connection
+also disables travel uploads. Existing step/Health Connect histories and identities remain.
+
+Windows **Logging → Metrics → Travel history** offers day and Monday–Sunday review,
+an offline coordinate preview, explicitly loaded MapLibre/OpenFreeMap street maps, exact
+sample details and explicit GeoJSON export. Gaps, session changes, midnight, poor accuracy,
+implausible jumps and dateline crossings break route lines. Display timezone/DST boundaries
+do not rewrite stored UTC samples. Schema 20 adds separate permission/history tables with
+90-day default retention, explicit period deletion and opaque replay suppression. Location
+history is in private backups/local JSON export and excluded from shared sync and relay.
+Mask/lock clears coordinates and maps; network pause and shutdown stop map requests.
+
+The existing pinned HTTPS receiver adds `/v1/locations/batches` with separate device
+approval. Android `.phlocations` encryption uses domain-separated Scrypt/AES-GCM and a
+shared Python/Kotlin fixture. An emulator paired with a temporary PC receiver, uploaded a
+synthetic location through the production Android TLS client, then exported it encrypted;
+PC decryption/re-import reported unchanged rather than duplicating that sample.
+
+Validation: **414 fast core tests passed**, excluding the already documented browser
+extension JavaScript wrapper and ten normal slow tests (11 deselected). Its unrelated
+missing connection mocks still fail when included; no full-suite pass is claimed. The
+browser migration test now checks actual database integrity after schema migration instead
+of hard-coding schema 19. **8 distinct relevant desktop UI cases**, **3 route-renderer Node
+tests**, **13 Kotlin JVM tests**, and **14 regular Android emulator cases** passed, plus
+the separately configured Android-to-PC transport case. The optional transport test is
+skipped in ordinary device runs without its private receiver fixture. An initial emulator
+runner process exited before completing; the isolated recorder check and complete rerun
+passed. New privacy/shutdown paths and rendered screens were checked again after changes.
+
+Android lint passed with no errors (advisory style/dependency/deprecation warnings remain).
+Ruff, documentation consistency, import isolation and whitespace checks passed. Synthetic
+phone controls, native offline review and online two-day street-map overlays were rendered
+and visually inspected. A new Windows executable was built, passed packaged import-boundary
+inspection and its `--help` entry-point smoke; archive inspection confirms the current map
+script and location modules. Android debug APK signature verification passed.
+
+Artifacts: `dist/android/PersonalHubCompanion-debug.apk` (also the Steps alias) and
+`dist/travel-history/PersonalHub.exe`. Setup, wire bounds and detailed acceptance are in
+`PERSONAL_HUB_LOCATION_HISTORY.md`. These are development builds. Physical GPS accuracy,
+screen-off/all-day battery behavior, actual permission revocation and a signed installer
+release remain manual gates. No real phone route, installed-profile migration, Authenticode
+release, full Windows UI suite or new installer lifecycle acceptance is claimed.
+
+## Android phone step counter — November 23, 2026
+
+Personal Hub Steps 0.2.0 extends the existing Android companion with opt-in direct phone
+step counting, an ongoing health foreground service, today's count, recent recorded days
+and pending transfer status. The cumulative sensor baseline and daily revisions commit
+together in Room; retries, resets, reboots and pause/resume cannot import a pre-session
+counter as new steps. Phone and Health Connect retain separate histories, identities and
+paired credentials. The version 1 database migration preserves existing Health Connect
+records. Android totals use the existing Windows Metrics receiver and encrypted snapshot
+imports, including primary-source summaries and duplicate-safe daily replacements.
+
+Added a checksum-pinned Gradle wrapper, `scripts/build_android_steps.ps1`, and
+`PERSONAL_HUB_ANDROID_STEPS.md` with installation, transfer and accuracy instructions.
+Build outputs and SDK/signing configuration remain outside version control.
+
+Validation: **9 JVM tests passed**, **11 Android instrumentation tests passed** on the
+Pixel 10 Android 17 emulator, and **42 desktop tests passed** (metrics, receiver, isolation,
+boundaries and Metrics UI). Android cases cover durable revisions/checkpoints, midnight,
+pause/reboot, migration, source separation, permission denial, offline queues, late
+acknowledgments and rendered dashboard/settings. Corrected a legacy instrumentation setup
+method's non-Unit return and updated Android test dependencies for emulator compatibility.
+Android lint passed with **0 errors and 25 advisory warnings**; Ruff format/lint,
+documentation consistency, import isolation and whitespace checks passed. APK debug
+signature verification passed. The dashboard was rendered with synthetic step values
+and visually inspected; both screen tests also passed in a separate preview capture run.
+
+These are synthetic sensor/emulator and deterministic receiver checks. Physical walking,
+screen-off/manufacturer battery behavior, real Health Connect consent and phone-to-PC LAN
+acceptance remain manual checks. A public release still needs private release signing.
+No full desktop suite, Windows installer rebuild or physical-device accuracy claim is made.
+
+## Daily and weekly usage charts — November 22, 2026
+
+Daily overview and Weekly review now include separate native app screen-time and website-time
+charts with **Pie** / **Bar** display choices and individual-item / category grouping. Full
+summaries are grouped before choosing up to eight displayed segments; when needed, seven
+largest groups and an Other remainder account for every recorded second. Legends include
+full names, exact durations and percentage shares. Aliases and category overrides apply.
+Bar lengths use the largest segment as their scale; displayed shares use the separate total.
+
+Daily charts follow the selected local day and its existing usage-card visibility preference.
+Weekly charts follow Monday–Sunday review dates and the existing local review refresh policy.
+App/site durations remain separate. Date changes clear the previous chart before loading;
+masking, lock and load failures clear the charts, raw presentation data and accessible legends.
+Empty periods show No recorded usage. Cards stack on narrow/large-text layouts; pie/bar and
+grouping choices survive date navigation. Native painting needs no new dependency, schema,
+network request, persisted chart data or recording permission.
+
+Validation: **390 fast core tests passed**, including five new chart-projection cases. The
+existing browser extension JavaScript wrapper was excluded along with the ten normal slow
+cases (**11 deselected**); its previously documented missing connection mocks remain outside
+this change. **11 distinct relevant UI cases passed**: three new chart/rendering/integration
+cases, four existing Weekly review cases and four existing Daily overview cases. The chart
+widget case was rerun after adding font-change handling and layout geometry checks. Coverage
+includes remainder totals, category grouping before truncation, aliases, selected daily/weekly
+dates, DST clipping, empty periods, visibility settings, storage failure, mask/lock clearing,
+both paint styles and 175% text/narrow layouts. Synthetic daily pie and weekly bar views were
+rendered and visually inspected. Ruff format/lint, documentation consistency, import isolation
+and whitespace checks passed. No full-suite, installer rebuild or native Narrator/DPI acceptance
+is claimed; those remain release checks.
+
+## App and website categories — November 22, 2026
+
+Screen time now assigns bundled local categories to common executable basenames and
+hostnames, leaving unknown items Uncategorized. Exact saved user rules take priority.
+Selecting an app/site row and choosing **Change selected app category** / **Change selected
+website category**, or activating the row, opens its alias/category editor. Users can choose
+a built-in category, enter a custom category, explicitly choose Uncategorized, or restore
+the automatic category while preserving the alias. Changes apply immediately to historical
+totals and category filters without rewriting observations or interrupting recording.
+Selection follows the app/hostname when periodic refreshes reorder rows. Website overrides
+apply to exact hostnames across browsers; bundled defaults may cover subdomains.
+
+No AI, network lookup, new collection scope or schema migration is required. Category rules
+remain in the existing device-local recording settings, participate in backup/restore and
+explicit export, and stay outside shared sync and provider relay. Masking/lock clears and
+disables the editors. Existing saved rules remain compatible.
+
+Validation: **27 category core tests** and **6 category UI tests** passed, with **2 additional
+UI checks** confirming recording continuity during edit/reset. The broader fast core run
+passed **385 tests** with the existing JavaScript wrapper case excluded (11 deselected in
+total); a separate metrics/architecture run passed **15 tests**. The first core run exposed
+a missing declared `aiohttp` dependency; installing it resolved all six metrics receiver
+setup errors. The unchanged browser extension JavaScript test harness still fails because
+it does not mock `runtime.onConnect` / popup `runtime.connect` required by extension 0.1.8.
+Three existing browser/settings UI regression cases passed in a fresh batch; the superseded
+combined run was stopped after its remaining cases passed separately. The category rerun
+also corrected an order-dependent assertion by comparing immutable observations by UUID.
+No full-suite pass is claimed. Ruff format/lint, documentation consistency and whitespace
+checks passed. App and website category editors were rendered with synthetic records and
+visually inspected. Packaged Windows/Narrator acceptance and installer rebuild are not
+claimed by these tests.
+
 ## Browser daily distribution and focused-site time — November 15, 2026
 
 Extension 0.1.6 adds a daily proportional bar with hostname/share/duration legend,

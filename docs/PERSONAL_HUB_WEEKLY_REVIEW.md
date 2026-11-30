@@ -36,6 +36,25 @@ Missing history is labeled No recorded usage or Not tracked. App, website and lo
 durations overlap and are never summed into a combined hours-worked number. Recording
 consent, exclusions, pause, retention and deletion remain controlled by Screen time.
 
+### Usage charts — November 22, 2026
+
+Separate **App screen time** and **Website time** charts cover the selected Monday–Sunday
+week, alongside the existing time totals. **Chart type** switches between native pie and
+horizontal bar charts. **Group by** selects individual apps/websites or their effective
+categories, including saved aliases and category overrides. Text legends provide full labels,
+durations and percentages independently of color. Charts display up to eight segments; when
+more groups exist, the seven largest plus **Other (remaining items)** account for all time.
+Grouping happens over complete summaries before truncation, independently of detail limits.
+Bar lengths are relative to the largest segment; percentages use the full separate total.
+
+Charts refresh with the review and retain the chosen type/grouping while browsing weeks.
+They stack on narrow windows and clear their stored presentation data, legends and accessible
+descriptions under masking/lock or load failures. Empty weeks show No recorded usage.
+Daily overview has the same controls for its selected local day and follows its existing
+optional usage-card visibility setting. No chart preference changes recording, and app/site
+durations remain separate. These are local native widgets with no new runtime dependency,
+web content, provider calls or persisted chart data.
+
 ## Metrics
 
 Choose a definition and toggle Include this metric in Weekly review. Up to 64 IDs are stored

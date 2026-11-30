@@ -1,0 +1,10 @@
+{
+  "plaintext": "{\"format\":\"personal-hub-locations-v1\",\"source_id\":\"test-phone\",\"records\":[{\"record_id\":\"00000000-0000-4000-8000-000000000001\",\"session_id\":\"00000000-0000-4000-8000-000000000002\",\"recorded_at\":\"2026-11-24T16:00:00Z\",\"latitude\":41.88,\"longitude\":-87.63,\"accuracy_m\":10.0,\"timezone\":\"America/Chicago\",\"provider\":\"gps\",\"mocked\":false}]}",
+  "passphrase": "location fixture passphrase",
+  "envelope": {
+    "format": "personal-hub-locations-encrypted-v1",
+    "salt": "AAECAwQFBgcICQoLDA0ODw==",
+    "nonce": "AAECAwQFBgcICQoL",
+    "ciphertext": "52n9KffDBNRk4VbM6Y6MnuQNVMvpL8Kvk2vZseuD9/lG2sZBUing13t3J+sMU37g2GmZ+WocgEIx2WTBhv4CWqDGDXrxsb3umzhOZ+eKf/KiZmqQpWMQjAuX5ckjF4Vntm1BgVrjthYKqNfKK4/EQuVhWQDhRyXQIi6V5aP+TbkIVZojeKILmi/OoaI3sqEeiPMPf6OwLt3JnmZiN6M1zKPVc7IT5LvNMMiWkfA3famakESXKviEmYaHtRr+qPA/YDfpfb9D2Ge70w3fewBpn+I/g8D+g6RUp2vcRqI+TcCeVv3n+m91wMspINjR3oCris5DEQUlpIUcVo8CQ560u7MPx9JgR0XuWz9cynS+SIfE4hMR/wC8bYdr4GcboRbsie7VekdakFlUSAwAZ/15nPeXGA9pHLnHZN3xqIbIS75kQbnrug8KvJ5pqLAvSMfTstJZhu2L+1BfNqIw"
+  }
+}

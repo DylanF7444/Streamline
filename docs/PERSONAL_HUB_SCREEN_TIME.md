@@ -2,7 +2,9 @@
 
 Implemented November 9, 2026 as a Windows-only local Logging extension. Screen time is
 observed foreground application use, independent from task Activity, manual durations,
-Reflections and Metrics. Android and iOS remain deferred. November 10 adds optional
+Reflections and Metrics. November 26 adds separate phone-local Android app tracking in
+the companion; see `PERSONAL_HUB_ANDROID_SCREEN_TIME.md`. iOS remains deferred.
+November 10 adds optional
 Chrome/Edge/Brave hostname collection described in `PERSONAL_HUB_BROWSER_TIME.md`; the Windows
 app observer below still collects no browser URLs.
 
@@ -41,8 +43,30 @@ Choose From/Through dates or Today. Top apps, category totals and the seven-day 
 all matching history. A literal app/display-name/category filter narrows review. The timeline
 and exact interval table start with 200 intervals, with Load more up to 10,000 and a visible
 partial-list explanation. Gaps remain blank. App rules provide local display aliases and
-categories, applied to historical summaries without rewriting observations. The default is
-Uncategorized. No productivity score, focus score, streak or notification is generated.
+categories, applied to historical summaries without rewriting observations. Common apps
+receive built-in local categories; unknown apps remain Uncategorized. No productivity
+score, focus score, streak or notification is generated.
+
+Select a row in **Top apps and categories** and choose **Change selected app category**,
+or activate the row with Enter/double-click. Choose a category or type a custom name, then
+choose **Save app rule**. You can also change the display name. **Use automatic app category**
+restores the built-in category while keeping the display name. An explicitly saved
+**Uncategorized** choice overrides the built-in category. Rules match executable basenames
+exactly, ignoring case, and apply to all past and future usage. Existing saved rules take
+priority over defaults. The editor also accepts an executable name directly for apps outside
+the selected dates. Category edits do not pause recording or rewrite recorded intervals.
+
+Categories include Browsers, Communication, Development, Education, Entertainment, Games,
+News & reading, Productivity, Shopping, Social, Utilities and Uncategorized. Defaults are
+suggestions based only on a bundled executable/hostname list, without network lookups or AI.
+Custom category names accept up to 64 characters. Category totals and literal category filters
+use the effective saved/default category immediately. App time and site time remain separate.
+
+Daily overview and Weekly review now visualize complete app and website summaries with
+separate pie/bar charts, duration/share legends, and item/category grouping. Their date controls
+select the local day or Monday–Sunday week, including DST clipping. Small groups remain in an
+Other segment. The Daily overview card preference also hides its charts; weekly usage review
+is always available. See `PERSONAL_HUB_WEEKLY_REVIEW.md` for chart semantics and privacy.
 
 Usage rows show a Windows application icon when the executable is available during app
 recording; otherwise they use a locally generated app monogram. Website rows use a local
@@ -81,6 +105,10 @@ changes and sleep, restart, DST, complete totals, deletion preview/apply, migrat
 backup/restore/export and settings bounds. `tests/ui/test_screen_time_ui.py` covers the
 actual navigation, start/pause and tray controls, settings/rules, privacy masking, review,
 deletion confirmation and restore pause. All collectors in automated UI workflows use fakes.
+`tests/test_usage_categories.py` and `tests/ui/test_usage_categories_ui.py` additionally cover
+built-in defaults, exact user overrides, custom names, reset with alias preservation,
+selection across reordered rows, filtering/totals, recording continuity, persistence,
+backup/export/sync boundaries, save errors and privacy/lock guards.
 
 Manual release acceptance remains: sample app switching on Windows, verify lock/unlock and
 sleep/wake with the actual OS, check long passive use under the chosen idle setting, inspect

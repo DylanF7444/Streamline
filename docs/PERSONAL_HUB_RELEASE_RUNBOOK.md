@@ -1,5 +1,7 @@
 # Personal Hub release runbook
 
+November 28, 2026 encrypted companion relay: run `python -m pytest tests/test_cloud_relay.py tests/ui/test_cloud_relay_ui.py -q`, then the complete Hub lane and `scripts/build_android_steps.ps1`. Deploy and test a private public-HTTPS relay with a synthetic source before real health data. Exercise Wi-Fi/cellular consent, PC offline upload/receipt recovery, source/travel revocation, lock/network pause, corrupted batches and disconnect. Review `PERSONAL_HUB_CLOUD_RELAY.md` and publish the APK using the configured private stable Drive file. Live deployment and physical-phone acceptance remain separate from offline tests.
+
 This runbook produces and verifies Personal Hub independently from Local Assistant. A local
 unsigned candidate is useful implementation evidence but must not be published as a release.
 
@@ -19,6 +21,12 @@ Never commit private keys, certificates, tokens, local databases, generated inst
 machine-specific paths.
 
 ## Source and regression gates
+
+For companion 0.4.0 screen time, run `scripts/build_android_steps.ps1` and the Android
+instrumentation suite on an isolated emulator. Verify Usage access allow/deny/revocation,
+app switching, lock/screen-off, delayed background checks, pause gaps, 30-day review and
+confirmed deletion on a physical phone. Screen-time history remains phone-local. Follow
+`PERSONAL_HUB_ANDROID_DISTRIBUTION.md` to replace and verify the stable private APK file.
 
 From the repository root:
 
@@ -284,6 +292,24 @@ Phase 8 AI work is optional, disabled, and not a condition of non-AI 1.0.
 
 ## Metrics extension gate
 
+For interval LAN sync (Companion 0.4.2), pair each source once, enable the desktop receiver
+startup option, and restart both apps/devices. Confirm the saved pin/credentials and address/
+port are reused without a new pairing string. Check 15/30/60 minute settings, pause and
+reopening persistence, unique worker updates and queued delivery without background Health
+Connect read access. Verify local Wi-Fi without internet, unreachable PC, cellular/VPN skips,
+snapshot mode, independent travel consent, receiver lock/network pause/resume and explicit
+Stop disabling startup. Android scheduling/force-stop and battery behavior require a physical
+phone; emulator cases do not establish exact interval timing or reboot/battery acceptance.
+
+The November 24 location extension additionally requires `tests/test_location_history.py`,
+`tests/ui/test_travel_ui.py`, location receiver tests and the Kotlin location tests. Build
+both applications and verify schema 19 → 20 migration, backup/restore, separate receipt
+permission, duplicate-safe LAN/file delivery, retention/deletion suppression, daily/weekly
+timezone/DST queries and renderer privacy/pause/shutdown. Actual all-day recording requires
+a physical phone walk/drive, screen-off/battery, coarse/fine/revoked permissions, provider
+loss and reboot checks. Follow `PERSONAL_HUB_LOCATION_HISTORY.md`; emulator GPS injection
+is synthetic evidence and never proves physical accuracy or battery life.
+
 Browser site tracking additionally requires the packaged PersonalHubBrowserHost.exe and
 the bundled extension assets. Run the browser Python/UI and Node tests and perform the
 Chrome/Edge/Brave setup, permission, focus, idle, lock, restore, disconnect and uninstall checks
@@ -295,6 +321,11 @@ then the complete Hub lane. Build the Android companion and run its JVM tests us
 commands in PERSONAL_HUB_METRICS.md. Actual step collection, Android permission UI and
 battery restrictions require device acceptance; record those separately from loopback and
 fixture evidence. Verify snapshots and LAN delivery of the same records deduplicate.
+For Personal Hub Steps 0.2.0, also verify motion permission denial/revocation, the ongoing
+counting notification, actual phone walking with screen off, pause/resume, phone reboot,
+midnight and queue recovery. Verify a 0.1.0 upgrade retains Health Connect history and
+source identity, and switching phone/Health Connect sources keeps totals separate. Follow
+PERSONAL_HUB_ANDROID_STEPS.md; sensor accuracy and battery behavior require a real phone.
 Do not include device credentials, TLS private keys, SDK installations or signing keys in
 release/source artifacts. Inspect the desktop package after adding aiohttp.
 

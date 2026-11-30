@@ -1,0 +1,6 @@
+{$RELAY_HOST} {
+    request_body {
+        max_size 810KB
+    }
+    reverse_proxy relay:8788
+}

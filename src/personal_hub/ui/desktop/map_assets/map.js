@@ -2,6 +2,7 @@
 "use strict";
 let hub, map, sequence = 0, features = [], pending = new Map();
 const empty = {type: "FeatureCollection", features: []};
+let travel = empty, fitTravel = false, travelReview = false;
 new QWebChannel(qt.webChannelTransport, channel => {
     hub = channel.objects.hub;
     hub.resourceReady.connect((id, encoded, error) => {
@@ -56,9 +57,21 @@ window.startMap = position => {
                 "circle-radius": ["case", ["get", "favorite"], 10, 7],
                 "circle-stroke-color": "#fff", "circle-stroke-width": 2}});
         window.setPlaces(features);
+        map.addSource("travel", {type: "geojson", data: empty});
+        const travelColor = ["match", ["get", "color"], 0, "#58bfa5", 1, "#62a6ef",
+            2, "#e6a45d", 3, "#bf87e8", 4, "#ef7991", 5, "#a4b857", "#7bc8da"];
+        map.addLayer({id: "travel-lines", type: "line", source: "travel",
+            filter: ["==", ["geometry-type"], "LineString"],
+            paint: {"line-color": travelColor, "line-width": 4, "line-opacity": 0.9}});
+        map.addLayer({id: "travel-points", type: "circle", source: "travel",
+            filter: ["==", ["geometry-type"], "Point"],
+            paint: {"circle-color": travelColor, "circle-radius": 5,
+                "circle-stroke-color": "#fff", "circle-stroke-width": 1}});
+        window.setTravel(travel, fitTravel);
         hub.mapStatus(true);
     });
     map.on("click", async event => {
+        if (travelReview) return;
         const hits = map.getLayer("pins") ? map.queryRenderedFeatures(event.point, {layers: ["pins", "clusters"]}) : [];
         if (hits.length && hits[0].properties.cluster) {
             const zoom = await map.getSource("places").getClusterExpansionZoom(hits[0].properties.cluster_id);
@@ -81,4 +94,28 @@ window.setPlaces = data => {
 };
 window.goTo = position => {
     if (map) map.jumpTo({center: [position.longitude, position.latitude], zoom: position.zoom});
+};
+window.setTravel = (data, fit = false, review = false) => {
+    travelReview = travelReview || review;
+    if (travelReview) document.getElementById("hint").textContent = "Travel history · lines join recorded fixes; gaps remain unrecorded";
+    travel = data; fitTravel = fitTravel || fit;
+    if (!map || !map.getSource("travel")) return;
+    const shouldFit = fitTravel;
+    fitTravel = false;
+    // Keep precise originals in native storage; Mercator cannot show the poles.
+    const bounded = JSON.parse(JSON.stringify(data));
+    const coordinates = [];
+    for (const feature of bounded.features) {
+        const points = feature.geometry.type === "Point" ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+        for (const point of points) {
+            point[1] = Math.max(-85.051129, Math.min(85.051129, point[1]));
+            coordinates.push(point);
+        }
+    }
+    map.getSource("travel").setData(bounded);
+    if (shouldFit && coordinates.length) {
+        const bounds = new maplibregl.LngLatBounds();
+        for (const point of coordinates) bounds.extend(point);
+        map.fitBounds(bounds, {padding: 32, maxZoom: 16, duration: 0});
+    }
 };
