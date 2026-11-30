@@ -45,6 +45,7 @@ class AutoSyncUiTest {
     @Test
     fun intervalAndPauseSurviveActivityRecreation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText("Phone & connection").performClick()
             compose
                 .onNodeWithText("Connect to Personal Hub / Settings")
                 .performScrollTo()
@@ -58,6 +59,7 @@ class AutoSyncUiTest {
                 .performClick()
                 .assertIsOff()
             scenario.recreate()
+            compose.onNodeWithText("Phone & connection").performClick()
             compose
                 .onNodeWithText("Connect to Personal Hub / Settings")
                 .performScrollTo()

@@ -1,5 +1,15 @@
 # Personal Hub user guide
 
+For two full PC hubs sharing collected history, optional automatic synchronization and separate
+phone screen-time delivery, follow [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md).
+In Settings, the new **Shared history and automatic sync** controls supplement the existing
+shared folder and provider-role choices; every new history category starts off on each PC.
+
+For Android access to desktop Tracking and Logging data, encrypted offline review and
+new task/progress/reflection capture, see [Companion desktop review and capture](PERSONAL_HUB_MOBILE_WORKSPACE.md).
+Pair the phone first, then approve its separate read/capture permissions under
+**Logging → Metrics → Devices and transfer → Desktop access for companion…**.
+
 ## Timed task goals — November 9, 2026
 
 Tasks can optionally have a **Time goal** or **Effort estimate**, with a target from 1 to
@@ -530,7 +540,8 @@ files; anyone with shared-folder access can read or change them. This applies to
 records and provider snapshots, including private reflections if separately enabled. The choice
 is remembered only on this device. Use the same protection on every device. To change protection
 for an existing profile, choose a new shared folder on all devices; existing files are not
-automatically converted or removed. Sync is manual; the folder may be local, removable, an SMB
+automatically converted or removed. Manual sync is always available; optional automatic sync
+is configured separately as described above. The folder may be local, removable, an SMB
 share, or a user-managed cloud folder such as OneDrive or Dropbox. Personal Hub does not create
 a hosted account or run an inbound service.
 

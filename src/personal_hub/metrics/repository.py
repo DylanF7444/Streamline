@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, date, datetime
 from threading import RLock
 from zoneinfo import ZoneInfo
@@ -18,17 +19,27 @@ from personal_hub.metrics.contracts import (
     MetricSummary,
 )
 from personal_hub.storage.database import (
+    HubHistorySyncRow,
     HubLocationPermissionRow,
     HubLocationSampleRow,
     HubMeasurementRow,
     HubMetricDefinitionRow,
     HubMetricSourceRow,
+    HubPhoneUsageRow,
     HubSettingRow,
 )
 
 
 def cloud_revocation_key(source_id):
     return "cloud_relay.revoked." + hashlib.sha256(source_id.encode()).hexdigest()[:48]
+
+
+def receiver_revocation_key(source_id):
+    return "metrics.revoked." + hashlib.sha256(source_id.encode()).hexdigest()[:40]
+
+
+def mobile_permission_key(source_id):
+    return "mobile.permission." + hashlib.sha256(source_id.encode()).hexdigest()[:40]
 
 
 def _invalidate_cloud_pairing(session, source_id):
@@ -41,6 +52,19 @@ def _invalidate_cloud_pairing(session, source_id):
         session.add(row)
     row.value_json = "true"
     row.updated_at = datetime.now(UTC)
+    key = receiver_revocation_key(source_id)
+    row = session.get(HubSettingRow, key)
+    if row is None:
+        row = HubSettingRow(key=key)
+        session.add(row)
+    row.value_json, row.updated_at = "true", datetime.now(UTC)
+    # The independent desktop read/capture grant must not survive a device reset.
+    session.execute(
+        delete(HubSettingRow).where(HubSettingRow.key == mobile_permission_key(source_id))
+    )
+    from personal_hub.phone_usage import permission_key
+
+    session.execute(delete(HubSettingRow).where(HubSettingRow.key == permission_key(source_id)))
 
 
 class MetricsRepository:
@@ -91,8 +115,16 @@ class MetricsRepository:
 
     def enroll(self, source: MetricSource, *, replace_deleted=False):
         with self.lock, self.database.session() as session:
+            if replace_deleted:
+                from personal_hub.sync.history import restore_identity
+
+                restore_identity(session, "metric_sources", source.source_id)
             row = session.get(HubMetricSourceRow, source.source_id)
-            if row and not (row.deleted and replace_deleted):
+            if (
+                row
+                and not (row.deleted and replace_deleted)
+                and not MetricSource.model_validate_json(row.payload).history_only
+            ):
                 raise ValueError("source already exists; use its existing identity")
             for metric_id in set(source.metric_ids):
                 metric = session.get(HubMetricDefinitionRow, metric_id)
@@ -101,7 +133,7 @@ class MetricsRepository:
                 if metric.primary_source is None:
                     metric.primary_source = source.source_id
             payload = source.model_copy(
-                update={"revoked": False, "last_received_at": None}
+                update={"revoked": False, "last_received_at": None, "history_only": False}
             ).model_dump_json()
             if row:
                 row.payload, row.deleted = payload, False
@@ -121,6 +153,15 @@ class MetricsRepository:
                     .select_from(model)
                     .where(model.source_id == source_id, model.suppressed.is_(False))
                 )
+            usage_count = session.scalar(
+                select(func.count())
+                .select_from(HubPhoneUsageRow)
+                .where(
+                    HubPhoneUsageRow.source_id == source_id, HubPhoneUsageRow.suppressed.is_(False)
+                )
+            )
+            if usage_count:
+                counts["phone_usage"] = usage_count
             if not apply:
                 return counts
             _invalidate_cloud_pairing(session, source_id)
@@ -141,6 +182,11 @@ class MetricsRepository:
                 update(HubLocationSampleRow)
                 .where(HubLocationSampleRow.source_id == source_id)
                 .values(suppressed=True, payload=None, recorded_at=None)
+            )
+            session.execute(
+                update(HubPhoneUsageRow)
+                .where(HubPhoneUsageRow.source_id == source_id)
+                .values(suppressed=True, payload=None, day="")
             )
             session.execute(
                 delete(HubLocationPermissionRow).where(
@@ -168,7 +214,9 @@ class MetricsRepository:
             if row is None or row.deleted:
                 raise ValueError("unknown source")
             source = MetricSource.model_validate_json(row.payload)
-            updated = MetricSource.model_validate(source.model_dump() | {"metric_ids": metric_ids})
+            updated = MetricSource.model_validate(
+                source.model_dump() | {"metric_ids": metric_ids, "history_only": False}
+            )
             for metric_id in updated.metric_ids:
                 definition = session.get(HubMetricDefinitionRow, metric_id)
                 if definition is None:
@@ -203,7 +251,7 @@ class MetricsRepository:
                 if source_row is None:
                     raise ValueError("source requires explicit approval")
                 source = MetricSource.model_validate_json(source_row.payload)
-                if source.revoked:
+                if source.revoked or source.history_only:
                     raise ValueError("source is revoked")
                 for record in batch.records:
                     if not allowed():
@@ -237,6 +285,11 @@ class MetricsRepository:
                     ):
                         raise ValueError("sessions require bounds and no numeric value")
                     identity = (batch.source_id, record.record_id)
+                    from personal_hub.sync.history import suppressed as shared_suppressed
+
+                    if shared_suppressed(session, "measurements", *identity):
+                        suppressed += 1
+                        continue
                     row = session.get(HubMeasurementRow, identity)
                     if row and row.suppressed:
                         suppressed += 1
@@ -265,6 +318,16 @@ class MetricsRepository:
                     )
                     row.payload = record.model_dump_json()
                     row.suppressed = False
+                    from personal_hub.sync.history import identity
+
+                    metadata = session.get(
+                        HubHistorySyncRow,
+                        ("metric_sources", identity("metric_sources", (batch.source_id,))),
+                    )
+                    if metadata:
+                        declared = set(json.loads(metadata.declared_json or "[]"))
+                        declared.add(record.metric_id)
+                        metadata.declared_json = json.dumps(sorted(declared))
                     session.flush()
                     accepted += 1
                 source_row.payload = source.model_copy(
@@ -363,6 +426,9 @@ class MetricsRepository:
     def restore_identity(self, source_id, record_id):
         """Explicitly permit this deleted identity to be imported again."""
         with self.lock, self.database.session() as session:
+            from personal_hub.sync.history import restore_identity
+
+            restore_identity(session, "measurements", source_id, record_id)
             row = session.get(HubMeasurementRow, (source_id, record_id))
             if row and row.suppressed:
                 session.delete(row)

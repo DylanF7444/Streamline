@@ -1,5 +1,10 @@
 # Browser site screen time
 
+November 30, 2026: separately enabled usage sharing can copy these hostname intervals to
+other full PC hubs, retaining their original device identity. Recording consent, exclusions,
+aliases and extension permissions stay local. See `PERSONAL_HUB_DEVICE_SYNC.md`; this extends
+the original shared-folder exclusion below only when that category is explicitly enabled.
+
 Implemented November 10, 2026 for Windows Chrome and Microsoft Edge; Brave support added
 November 12, 2026. This optional extension adds hostname-level review to Logging > Screen time. It requires no account,
 cloud service, AI, page scripts, browser-history access or network listener.
@@ -100,7 +105,8 @@ in the existing local browser settings, backups and explicit exports, outside sh
 
 Schema 19 adds hub_browser_time_sessions with browser, hostname, UUID and UTC interval.
 History and local browser settings participate in SQLite backup/restore and explicit JSON
-export. They are excluded from sync, provider relay, Metrics, audit metadata, diagnostics
+export. Explicit usage sharing can copy intervals through the shared folder; browser settings
+remain local. Both are excluded from provider relay, Metrics, audit metadata, diagnostics
 and operational logs. Ordinary retention/task cleanup does not delete them. The separate
 browser deletion action previews complete sessions overlapping selected dates; confirmation
 deletes those sessions in full. Lease rotation prevents mailbox samples from recreating them.

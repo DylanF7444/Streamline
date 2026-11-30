@@ -42,6 +42,7 @@ class MetricSource(Contract):
     name: str = Field(min_length=1, max_length=120)
     metric_ids: tuple[str, ...] = Field(min_length=1, max_length=64)
     revoked: bool = False
+    history_only: bool = False
     last_received_at: datetime | None = None
     reporting_timezone: str | None = Field(default=None, max_length=100)
 

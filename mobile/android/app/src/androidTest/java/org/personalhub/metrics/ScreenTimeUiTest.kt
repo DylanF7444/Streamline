@@ -44,6 +44,7 @@ class ScreenTimeUiTest {
             ScreenTimeHistory(context).clear()
             db.usage().insert(AppUsage(day, "test.synthetic.reader", 3_900_000))
             ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Phone & connection").performClick()
                 compose
                     .onNodeWithText("Review screen time and privacy")
                     .performScrollTo()

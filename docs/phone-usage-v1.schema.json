@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "PhoneUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "record_id": {
+          "format": "uuid",
+          "title": "Record Id",
+          "type": "string"
+        },
+        "day": {
+          "format": "date",
+          "title": "Day",
+          "type": "string"
+        },
+        "timezone": {
+          "maxLength": 100,
+          "title": "Timezone",
+          "type": "string"
+        },
+        "app": {
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.]{0,254}$",
+          "title": "App",
+          "type": "string"
+        },
+        "duration_millis": {
+          "maximum": 90000000,
+          "minimum": 0,
+          "title": "Duration Millis",
+          "type": "integer"
+        },
+        "revision": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "record_id",
+        "day",
+        "timezone",
+        "app",
+        "duration_millis",
+        "revision"
+      ],
+      "title": "PhoneUsage",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "default": "personal-hub-phone-usage-v1",
+      "pattern": "^personal-hub-phone-usage-v1$",
+      "title": "Format",
+      "type": "string"
+    },
+    "source_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "records": {
+      "items": {
+        "$ref": "#/$defs/PhoneUsage"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "title": "Records",
+      "type": "array"
+    }
+  },
+  "required": [
+    "source_id",
+    "records"
+  ],
+  "title": "PhoneUsageBatch",
+  "type": "object"
+}

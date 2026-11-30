@@ -220,6 +220,11 @@
           "title": "Revoked",
           "type": "boolean"
         },
+        "history_only": {
+          "default": false,
+          "title": "History Only",
+          "type": "boolean"
+        },
         "last_received_at": {
           "anyOf": [
             {

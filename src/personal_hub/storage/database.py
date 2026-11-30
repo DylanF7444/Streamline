@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import RLock
 from typing import Any, ClassVar
 
 from sqlalchemy import (
@@ -76,6 +77,30 @@ class HubSchemaVersionRow(HubBase):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class HubHistorySyncRow(HubBase):
+    """Content-free change clock, ownership and durable deletion for shared history."""
+
+    __tablename__ = "hub_history_sync"
+    collection: Mapped[str] = mapped_column(String(32), primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    origin: Mapped[str] = mapped_column(String(128), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    key_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    declared_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    restored_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class HubPhoneUsageRow(HubBase):
+    __tablename__ = "hub_phone_usage"
+    source_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suppressed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class HubSettingRow(HubBase):
@@ -713,7 +738,7 @@ class HubDatabase:
     # Version 16 adds personal metric definitions, sources and measurements.
     # Version 17 adds focus sessions; version 18 adds local screen-time intervals.
     # Version 21 adds hidden device deletion markers without changing the wire contract.
-    CURRENT_SCHEMA_VERSION: ClassVar[int] = 21
+    CURRENT_SCHEMA_VERSION: ClassVar[int] = 22
     REQUIRED_TABLES: ClassVar[frozenset[str]] = frozenset(
         {
             "hub_schema_migrations",
@@ -852,9 +877,14 @@ class HubDatabase:
         "hub_location_samples",
     }
     REQUIRED_TABLES_BY_VERSION[21] = REQUIRED_TABLES_BY_VERSION[20]
-    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[21]
+    REQUIRED_TABLES_BY_VERSION[22] = REQUIRED_TABLES_BY_VERSION[21] | {
+        "hub_history_sync",
+        "hub_phone_usage",
+    }
+    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[22]
 
     def __init__(self, path: Path | str) -> None:
+        self.operation_lock = RLock()
         self.path = Path(path).expanduser().resolve(strict=False)
         self._assert_not_assistant_path(self.path)
         self.url = f"sqlite:///{self.path.as_posix()}"
@@ -1012,6 +1042,11 @@ class HubDatabase:
 
     @contextmanager
     def session(self) -> Iterator[Session]:
+        with self.operation_lock, self._session() as session:
+            yield session
+
+    @contextmanager
+    def _session(self) -> Iterator[Session]:
         self._ensure_open()
         session = self.sessions()
         try:
@@ -1178,10 +1213,11 @@ class HubDatabase:
     restore_backup = restore
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self.engine.dispose()
+        with self.operation_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self.engine.dispose()
 
     def __enter__(self) -> HubDatabase:
         self._ensure_open()

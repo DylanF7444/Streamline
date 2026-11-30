@@ -3718,6 +3718,9 @@ class PersonalHubMainWindow(QMainWindow):
         self._task_scroll_restore_timer = QTimer(self)
         self._task_scroll_restore_timer.setSingleShot(True)
         self._task_scroll_restore_timer.timeout.connect(self._restore_task_scroll_positions)
+        self._mini_calendar_geometry_timer = QTimer(self)
+        self._mini_calendar_geometry_timer.setSingleShot(True)
+        self._mini_calendar_geometry_timer.timeout.connect(self._refresh_mini_calendar_geometry)
         self._task_state_filter_value = "all"
         self._task_due_filter_value = "all"
         self._task_sort_value = "due"
@@ -11242,7 +11245,7 @@ class PersonalHubMainWindow(QMainWindow):
         self._refresh_mini_calendar_geometry()
         # Qt polishes the native calendar's internal table on the next event turn.
         # Measure again after its font inherits a new text scale.
-        QTimer.singleShot(0, self._refresh_mini_calendar_geometry)
+        self._mini_calendar_geometry_timer.start(0)
         self.dashboard.set_reduced_motion(self._reduced_motion)
         self.dashboard.refresh_geometry()
         self.appearance_panel.set_high_contrast(self._high_contrast)

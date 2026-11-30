@@ -132,7 +132,7 @@ from personal_hub.sync import (
     SyncStatus,
 )
 from personal_hub.sync.calendar_source import ProviderRelayCalendarSource
-from personal_hub.sync.contracts import JSONValue, SyncRole
+from personal_hub.sync.contracts import JSONValue, SyncRole, SyncTombstone
 from personal_hub.sync.relay_contracts import (
     PROVIDER_RELAY_MAX_AGE,
     RELAY_CATEGORIES,
@@ -319,6 +319,14 @@ class HubController:
         self._owns_database = owns_database
         self.settings_repository = settings_repository or SettingsRepository(selected_database)
         self.sync_service = sync_service or SyncService(self.settings_repository)
+        from personal_hub.phone_usage import PhoneUsageRepository
+        from personal_hub.sync.history import HistorySync
+
+        self.phone_usage_repository = PhoneUsageRepository(
+            selected_database, self.metrics_repository, self.settings_repository
+        )
+        self.history_sync = HistorySync(self)
+        self._sync_guard = Lock()
         self._network_paused = False
         self._network_paused_getter = network_paused_getter
         self.source_repository = source_repository or SourceRepository(selected_database)
@@ -2604,6 +2612,23 @@ class HubController:
         passphrase: str = "",
         *,
         now: datetime | None = None,
+        allowed=lambda: True,
+    ) -> SyncResult:
+        if not self._sync_guard.acquire(blocking=False):
+            raise SyncError("A sync is already running. Wait for it to finish.")
+        try:
+            if not allowed():
+                raise SyncError("Synchronization is paused.")
+            return self._sync_now(passphrase, now=now, allowed=allowed)
+        finally:
+            self._sync_guard.release()
+
+    def _sync_now(
+        self,
+        passphrase: str = "",
+        *,
+        now: datetime | None = None,
+        allowed=lambda: True,
     ) -> SyncResult:
         """Sync Hub-owned state and the selected provider snapshots.
 
@@ -2618,12 +2643,16 @@ class HubController:
         try:
             if self.sync_service.passphrase_required() and not isinstance(passphrase, str):
                 raise SyncBundleError("Sync passphrase is required.")
-            local = self._build_sync_snapshot(now=timestamp)
+            with self.metrics_repository.lock, self.database.operation_lock:
+                local = self._build_sync_snapshot(now=timestamp)
             result = self.sync_service.synchronize(
                 local,
                 sync_passphrase,
-                apply=lambda merged: self._apply_sync_snapshot(merged, current=local),
+                apply=lambda merged: self._apply_sync_rebased(
+                    merged, original=local, allowed=allowed
+                ),
                 now=timestamp,
+                allowed=allowed,
             )
         except SyncError:
             raise
@@ -2634,6 +2663,8 @@ class HubController:
             self.sync_service.record_error("Synchronized data failed Hub validation safely.")
             raise SyncError("Synchronized data failed Hub validation safely.") from error
         relay_item_count = 0
+        if not allowed():
+            raise SyncError("Synchronization is paused.")
         role = self.sync_service.provider_relay_role()
         if role in {"collector", "consumer"}:
             try:
@@ -3090,6 +3121,8 @@ class HubController:
                     )
                 )
 
+        history_records, history_tombstones = self.history_sync.export(timestamp)
+        records.extend(history_records)
         profile_value = self.settings_repository.get("sync.profile_id")
         profile_id = profile_value if isinstance(profile_value, str) else None
         return SyncSnapshot(
@@ -3097,11 +3130,69 @@ class HubController:
             device_id=self.sync_service.device_id(),
             generated_at=timestamp,
             records=tuple(records),
+            tombstones=tuple(history_tombstones),
         )
+
+    def _apply_sync_rebased(self, merged, *, original, allowed):
+        from personal_hub.sync.history import HISTORY_COLLECTIONS
+        from personal_hub.sync.service import merge_snapshots
+
+        # Folder I/O and encryption run without blocking local editing. Re-read
+        # before applying so edits/deletions made during that work are retained.
+        with self.metrics_repository.lock, self.database.operation_lock:
+            if not allowed():
+                raise SyncError("Synchronization is paused.")
+            selected_history = self.history_sync.selected()
+            private_reflections = (
+                self.settings_repository.get("logging.sync_reflections", False) is True
+            )
+            if any(
+                (item.collection in HISTORY_COLLECTIONS and item.collection not in selected_history)
+                or (item.collection == "reflections" and not private_reflections)
+                for item in (
+                    *original.records,
+                    *original.tombstones,
+                    *merged.records,
+                    *merged.tombstones,
+                )
+            ):
+                raise SyncError(
+                    "Sharing permissions changed during sync. Sync again with the new choices."
+                )
+            latest = self._build_sync_snapshot(now=merged.generated_at)
+            before = {(r.collection, r.record_id): r for r in original.records}
+            after = {(r.collection, r.record_id): r for r in latest.records}
+            changed = tuple(r for key, r in after.items() if before.get(key) != r)
+            deleted = tuple(
+                SyncTombstone(
+                    collection=c,
+                    record_id=i,
+                    deleted_at=max(merged.generated_at, before[(c, i)].updated_at),
+                )
+                for c, i in before.keys() - after.keys()
+            )
+            delta = latest.model_copy(
+                update={
+                    "profile_id": merged.profile_id,
+                    "records": changed,
+                    "tombstones": (*latest.tombstones, *deleted),
+                }
+            )
+            rebased, _ = merge_snapshots(
+                (merged, delta),
+                profile_id=merged.profile_id,
+                device_id=merged.device_id,
+                generated_at=merged.generated_at,
+            )
+            self._apply_sync_snapshot(rebased, current=latest)
+            return rebased
 
     def _apply_sync_snapshot(self, merged: SyncSnapshot, *, current: SyncSnapshot) -> None:
         """Validate and apply a merged snapshot through Hub-owned repositories."""
 
+        from personal_hub.sync.history import HISTORY_COLLECTIONS
+
+        history = self.history_sync.validate(merged)
         tombstone_keys = {
             (tombstone.collection, tombstone.record_id) for tombstone in merged.tombstones
         }
@@ -3122,6 +3213,8 @@ class HubController:
 
         for record in merged.records:
             payload = record.payload
+            if record.collection in HISTORY_COLLECTIONS:
+                continue
             if record.collection in {"activity", "reflections"}:
                 if (
                     record.collection == "reflections"
@@ -3327,6 +3420,7 @@ class HubController:
                 save_activity(session, entry)
             for entry in reflections.values():
                 self.reflection_repository.save_in_session(session, entry)
+        self.history_sync.apply(merged, history)
         self._restore_feed_service(reset=True)
 
     # ------------------------------------------------------------------
@@ -3492,6 +3586,10 @@ class HubController:
             "records": [],
         }
         payload["location_history"] = []
+        payload["phone_screen_time"] = [
+            {"source_id": source, **record.model_dump(mode="json")}
+            for source, record in self.phone_usage_repository.records(date.min, date.max)
+        ]
         for source in self.metrics_repository.sources():
             location_offset = 0
             while True:
@@ -3554,6 +3652,11 @@ class HubController:
         destination: Path | str | None = None,
     ) -> Path:
         self._ensure_open()
+        if self._sync_guard.locked():
+            raise ValueError("Wait for shared-folder sync before restoring a backup.")
+        local_device_id = self.sync_service.device_id()
+        if getattr(self, "sync_automation", None):
+            self.sync_automation.close()
         if self.metrics_cloud_relay:
             self.metrics_cloud_relay.close()
         if self.metrics_receiver:
@@ -3577,6 +3680,8 @@ class HubController:
             self.ical_feed_manager.reload()
             self._restore_feed_service(reset=True)
             self._restore_provider_relay_cache()
+            self.settings_repository.set("sync.device_id", local_device_id)
+            self.settings_repository.set("sync.automatic", False)
         return restored
 
     restore = restore_database
@@ -3597,6 +3702,8 @@ class HubController:
     async def shutdown(self, *, close_database: bool | None = None) -> None:
         """Stop refresh work and optionally close a database owned by this controller."""
 
+        if getattr(self, "sync_automation", None):
+            self.sync_automation.close()
         if self.metrics_cloud_relay:
             self.metrics_cloud_relay.close()
         if self.browser_time_runtime:
@@ -3624,6 +3731,8 @@ class HubController:
         :meth:`shutdown`, which waits until cancelled source work has unwound.
         """
 
+        if getattr(self, "sync_automation", None):
+            self.sync_automation.close()
         if self.metrics_cloud_relay:
             self.metrics_cloud_relay.close()
         if self.browser_time_runtime:

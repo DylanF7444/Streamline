@@ -1,8 +1,13 @@
 # Encrypted companion cloud relay
 
+November 30, 2026: companion 0.7.0 additionally supports separately approved daily phone app
+screen-time totals, using the phone sensor source mailbox and the same authenticated PC
+receipt protocol. Phone and PC must each approve that category. No server deployment/schema
+change is required because the relay stores ciphertext. See `PERSONAL_HUB_DEVICE_SYNC.md`.
+
 Implemented November 28, 2026 in companion 0.5.0 (versionCode 8). This opt-in transport
 delivers Android steps and separately approved travel to Windows across different internet
-networks, including cellular when separately allowed. It does not sync phone screen time,
+networks, including cellular when separately allowed. It does not sync
 Places, tasks, credentials, or provider data. Existing LAN and encrypted-file modes remain
 available. This explicitly extends the earlier LAN-only companion boundary and is separate
 from Settings → Sync across devices and the provider collector relay.
@@ -112,7 +117,7 @@ Phone collection continues while Hub or the relay is offline. The PC must run ev
 import and confirm delivery; it need not be online when the phone uploads. The LAN receiver
 does not need to run in cloud mode. Cellular permission applies to manual and automatic cloud
 requests. Snapshot mode/disabled auto-sync prevent automatic transfer before credential access.
-Phone screen time is never added to these batches.
+Phone screen time uses separate category batches only with its own phone and PC approval.
 
 ## Pause, revoke and recover
 

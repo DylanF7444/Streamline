@@ -33,7 +33,7 @@ class LocationRepository:
             raise ValueError("choose explicit location permission and 1–365 retention days")
         with self.lock, self.database.session() as session:
             source = self.metrics.source(source_id)
-            if source is None or source.revoked:
+            if source is None or source.revoked or source.history_only:
                 raise ValueError("register an active device first")
             row = session.get(HubLocationPermissionRow, source_id)
             if row is None:
@@ -49,7 +49,13 @@ class LocationRepository:
         with self.lock, self.database.session() as session:
             source = self.metrics.source(batch.source_id)
             permission = session.get(HubLocationPermissionRow, batch.source_id)
-            if source is None or source.revoked or not permission or not permission.enabled:
+            if (
+                source is None
+                or source.revoked
+                or source.history_only
+                or not permission
+                or not permission.enabled
+            ):
                 raise PermissionError("device is not approved for location history")
             now = self.clock()
             count = session.scalar(select(func.count()).select_from(HubLocationSampleRow))
@@ -59,6 +65,11 @@ class LocationRepository:
                 if record.recorded_at > now + timedelta(minutes=5):
                     raise ValueError("phone clock is ahead of Hub")
                 key = (batch.source_id, str(record.record_id))
+                from personal_hub.sync.history import suppressed as shared_suppressed
+
+                if shared_suppressed(session, "locations", *key):
+                    suppressed += 1
+                    continue
                 row = session.get(HubLocationSampleRow, key)
                 if (row and row.suppressed) or (
                     permission.discard_before

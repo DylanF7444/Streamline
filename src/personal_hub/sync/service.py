@@ -33,6 +33,7 @@ from personal_hub.sync.crypto import (
     encrypt_snapshot,
     validate_sync_passphrase,
 )
+from personal_hub.sync.history import HISTORY_COLLECTIONS
 from personal_hub.sync.relay_contracts import (
     RELAY_CATEGORIES,
     ProviderRelaySnapshot,
@@ -125,6 +126,24 @@ def merge_snapshots(
                 records[key] = (record, source)
                 continue
             old_record, old_source = previous
+            if record.collection in {"measurements", "phone_usage"}:
+                old_restore = old_record.payload.get("restored_at") or ""
+                new_restore = record.payload.get("restored_at") or ""
+                if new_restore != old_restore:
+                    if new_restore > old_restore:
+                        records[key] = (record, source)
+                    continue
+                old_revision = old_record.payload["data"]["revision"]
+                revision = record.payload["data"]["revision"]
+                if (
+                    revision == old_revision
+                    and record.payload["data"] != old_record.payload["data"]
+                ):
+                    raise ValueError("shared history revision conflict")
+                if revision != old_revision:
+                    if revision > old_revision:
+                        records[key] = (record, source)
+                    continue
             if old_record.updated_at == record.updated_at and old_record.payload != record.payload:
                 conflicts += 1
             if (
@@ -151,7 +170,16 @@ def merge_snapshots(
 
     for key, (tombstone, _) in tuple(tombstones.items()):
         record = records.get(key)
-        if record is not None and record[0].updated_at <= tombstone.deleted_at:
+        explicitly_restored = False
+        if record is not None and key[0] in HISTORY_COLLECTIONS:
+            restored_at = record[0].payload.get("restored_at")
+            if restored_at:
+                restored = datetime.fromisoformat(restored_at)
+                explicitly_restored = _utc(restored) > tombstone.deleted_at
+        if record is not None and (
+            (key[0] in HISTORY_COLLECTIONS and not explicitly_restored)
+            or record[0].updated_at <= tombstone.deleted_at
+        ):
             del records[key]
         elif record is not None:
             del tombstones[key]
@@ -252,6 +280,7 @@ class FileSyncEngine:
         if not _DEVICE_ID_RE.fullmatch(device_id):
             raise SyncConfigurationError("Personal Hub sync device identity is invalid.")
         self.device_id = device_id
+        self.allowed = lambda: True
 
     @staticmethod
     def _normalize_endpoint(endpoint: Path | str) -> Path:
@@ -305,13 +334,16 @@ class FileSyncEngine:
         except OSError as error:
             raise SyncConfigurationError("Sync folder could not be read.") from error
         for path in candidates:
+            if not self.allowed():
+                raise SyncError("Synchronization is paused.")
             match = _DEVICE_FILE_RE.fullmatch(path.name)
             if match is None:
                 continue
             if path.is_symlink() or not path.is_file():
                 raise SyncBundleError("Sync folder contains an invalid device shard.")
             try:
-                bundle = path.read_bytes()
+                with path.open("rb") as stream:
+                    bundle = stream.read(SYNC_BUNDLE_MAX_BYTES + 1)
             except OSError as error:
                 raise SyncConfigurationError("A sync device shard could not be read.") from error
             if len(bundle) > SYNC_BUNDLE_MAX_BYTES:
@@ -325,7 +357,11 @@ class FileSyncEngine:
                 other.append(snapshot)
         return own, tuple(other)
 
-    def _publish(self, snapshot: SyncSnapshot, passphrase: str | None) -> None:
+    def _publish(
+        self, snapshot: SyncSnapshot, passphrase: str | None, *, allowed=lambda: True
+    ) -> None:
+        if not allowed():
+            raise SyncError("Synchronization is paused.")
         directory = self._directory(create=True)
         bundle = encrypt_snapshot(snapshot, passphrase)
         if len(bundle) > SYNC_BUNDLE_MAX_BYTES:
@@ -341,6 +377,8 @@ class FileSyncEngine:
                 stream.write(bundle)
                 stream.flush()
                 os.fsync(stream.fileno())
+            if not allowed():
+                raise SyncError("Synchronization is paused.")
             os.replace(temporary, self.shard_path)
         except BaseException:
             temporary.unlink(missing_ok=True)
@@ -354,6 +392,7 @@ class FileSyncEngine:
         apply: Callable[[SyncSnapshot], None] | None = None,
         now: datetime | None = None,
         excluded_collections: frozenset[str] = frozenset(),
+        allowed=lambda: True,
     ) -> SyncResult:
         """Merge all visible shards, apply the result, then publish this device."""
 
@@ -361,6 +400,9 @@ class FileSyncEngine:
             raise SyncConfigurationError("Local sync snapshot has the wrong device identity.")
         validate_sync_passphrase(passphrase)
         timestamp = _utc(now or datetime.now(UTC))
+        self.allowed = allowed
+        if not allowed():
+            raise SyncError("Synchronization is paused.")
         previous, other = self._read_shards(passphrase)
 
         def filtered(snapshot: SyncSnapshot) -> SyncSnapshot:
@@ -431,9 +473,13 @@ class FileSyncEngine:
             device_id=self.device_id,
             generated_at=timestamp,
         )
+        if not allowed():
+            raise SyncError("Synchronization is paused.")
         if apply is not None:
-            apply(merged)
-        self._publish(merged, passphrase)
+            applied = apply(merged)
+            if isinstance(applied, SyncSnapshot):
+                merged = applied
+        self._publish(merged, passphrase, allowed=allowed)
         return SyncResult(
             profile_id=profile_id,
             completed_at=timestamp,
@@ -578,7 +624,8 @@ class SyncService:
         if path.is_symlink() or not path.is_file():
             raise SyncBundleError("Provider relay folder contains an invalid collector shard.")
         try:
-            bundle = path.read_bytes()
+            with path.open("rb") as stream:
+                bundle = stream.read(SYNC_BUNDLE_MAX_BYTES + 1)
         except OSError as error:
             raise SyncConfigurationError("Provider relay shard could not be read.") from error
         if len(bundle) > SYNC_BUNDLE_MAX_BYTES:
@@ -696,7 +743,10 @@ class SyncService:
         *,
         apply: Callable[[SyncSnapshot], None] | None = None,
         now: datetime | None = None,
+        allowed=lambda: True,
     ) -> SyncResult:
+        if not allowed():
+            raise SyncError("Synchronization is paused.")
         endpoint = self.endpoint()
         enabled = self.settings_repository.get(_SYNC_ENABLED_KEY, False) is True
         if not enabled or endpoint is None:
@@ -708,8 +758,22 @@ class SyncService:
                 if self.settings_repository.get("logging.sync_reflections", False) is True
                 else frozenset({"reflections"})
             )
+            selected = set()
+            from personal_hub.sync.history import CATEGORIES
+
+            for category, collections in CATEGORIES.items():
+                if self.settings_repository.get("sync.history." + category, False) is True:
+                    selected.update(collections)
+            if selected.intersection({"measurements", "locations", "phone_usage"}):
+                selected.update({"metric_definitions", "metric_sources"})
+            excluded = excluded | (HISTORY_COLLECTIONS - selected)
             result = engine.synchronize(
-                local_snapshot, passphrase, apply=apply, now=now, excluded_collections=excluded
+                local_snapshot,
+                passphrase,
+                apply=apply,
+                now=now,
+                excluded_collections=excluded,
+                allowed=allowed,
             )
         except (SyncError, SyncBundleError, SyncPassphraseError) as error:
             self.record_error(str(error))

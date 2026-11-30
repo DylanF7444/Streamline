@@ -1,5 +1,10 @@
 # Android app screen time
 
+November 30, 2026: companion 0.7.0 adds separate phone/PC approval to send retained daily app
+totals through existing pinned LAN or encrypted cloud delivery. Windows can then forward
+those totals through separately enabled usage sharing. Collection remains independent.
+Follow [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md).
+
 Personal Hub Companion 0.4.0 (versionCode 4) adds separately enabled phone app usage
 alongside steps and travel. Install the updated APK over the existing companion using
 the [private download link](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
@@ -17,9 +22,9 @@ the [private download link](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTp
    clears saved totals/checkpoints. Android's own usage history is unchanged. A future
    enable starts fresh. Revoke Usage access in Android Settings when desired.
 
-Daily totals remain on the phone. Windows Screen time continues to show Windows usage;
-phone usage is not sent through Metrics, travel transfer, shared-folder sync or Drive.
-No phone screen-time export is included.
+Daily totals stay on the phone unless separately enabled for delivery. Windows keeps received
+phone totals distinct from PC intervals under **Screen time → Usage by device**. No standalone
+phone screen-time export is included. APK distribution Drive is never used for usage data.
 
 ## Collection and accuracy
 

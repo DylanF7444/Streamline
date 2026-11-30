@@ -1,0 +1,147 @@
+# Desktop, laptop and phone
+
+Implemented November 30, 2026. Use Companion **0.7.1 (versionCode 11)**, including durable
+delivery-cache deletion. Companion 0.7.0 introduced separately approved
+phone screen-time delivery. Desktop schema 22 adds phone totals and content-free shared-history
+metadata. Both Windows installations remain full, independently useful hubs with separate
+databases and vaults. No AI, Personal Hub account, public desktop port or always-on PC is needed.
+
+## Set up both PCs
+
+1. Update both PCs to this build. Back up each database before the first exchange. Older
+   builds cannot read the new history collections; update every participating PC together.
+2. Provide the same shared folder on both computers using your existing cloud-folder client,
+   an SMB share, removable storage or another private file transport. Select that folder in
+   **Settings → Sync across devices**, then **Save folder** on each PC. Never put the live
+   database or vault in the shared folder. The folder service must upload/download Hub's files.
+3. Keep **Passphrase encryption** and use the same passphrase of at least twelve characters
+   on both PCs. The optional unencrypted mode also applies to shared history: anyone with
+   folder access can read and modify it. Choose a new folder to change protection modes.
+4. Under **Device sync**, independently enable the categories you want
+   on **both PCs**: app/site/phone usage, metrics, precise travel, and/or Places with visits.
+   Every category starts off on each installation. Existing Activity sharing and the separate
+   reflection opt-in retain their behavior. Starting collection does not enable sharing.
+5. Choose **Sync now** on desktop, laptop, then desktop to exchange both initial histories.
+   Both PCs can then edit tasks/Places and collect usage while the other is offline.
+6. For background exchange, enter the existing passphrase in the sync field, check **Automatic
+   folder sync on this PC**, select 1/5/15/30/60 minutes, and choose **Save
+   automatic sync** on each PC. Setup first validates the folder/profile/passphrase, then
+   saves the secret only in that Windows user's Hub DPAPI vault. The field is cleared.
+   Hub must remain running, including in its tray. Folder, profile or protection changes
+   require enabling automatic sync again. Disabling it removes the saved secret for its context.
+
+Leave the provider role at **This device only** and connect provider accounts independently
+if both PCs should refresh their own providers. That role does not disable shared history.
+Alternatively keep the existing single **Provider collector** and **Snapshot consumer** setup
+for bounded provider display snapshots. Credentials, provider grants, collection settings,
+local aliases/exclusions, receiver permissions and running/unfinished timers never replicate.
+
+## Connect the phone
+
+Use the existing LAN or encrypted-cloud pairing to one chosen PC. Steps and separately
+approved travel continue through their existing paths. Enable their history categories on
+both PCs to forward accepted readings to the other computer during the next shared-folder sync.
+The phone does not need two pairings, and duplicate LAN/cloud/file readings retain their original
+source and record identities. Health Connect and phone sensor totals remain separate; metrics
+continue to use one explicitly selected primary source instead of summing duplicate step totals.
+
+For phone app screen time:
+
+1. On Android enable Usage access and screen-time recording as before. Collection and sending
+   are separate. No pre-consent usage is backfilled.
+2. Pair the **phone sensor Source ID** with the receiving PC in the desired LAN/cloud mode,
+   as with travel. You can switch the selected step mode afterward; screen time still uses
+   that phone sensor source and its saved connection.
+3. On the receiving PC open **Settings → Device sync**, select that
+   source under phone screen-time receipt, check **Receive phone app usage**,
+   then **Save phone usage permission**. Steps, travel and mobile workspace access
+   do not grant this permission. A source copied from another PC is history-only; explicitly
+   approve its metric permissions in Devices and transfer before enabling direct collection here.
+4. On Android under **Screen time**, enable **Send phone app screen time to my paired PC**.
+   Use **Sync phone screen time** or the existing automatic transfer interval. Cloud cellular
+   and VPN access still require their existing separate consent; LAN uses reachable local
+   Wi-Fi/Ethernet with pinned TLS. Cloud transport needs your own existing HTTPS relay server.
+5. Enable usage sharing on both PCs to forward these received totals to the second PC.
+
+Only retained daily package names, reporting dates/timezone, durations and stable revision
+identities transfer. No URLs, screen content, notifications or typed text are collected.
+Phone collection retains thirty days. Delivery remembers exact confirmed revisions in
+Keystore-encrypted storage. A failed LAN request or unconfirmed cloud upload does not mark a
+revision delivered. Cloud delivery clears its in-flight batch only after the authenticated
+PC import receipt; later changes to the same day's total remain eligible for delivery.
+Each run has bounded pages/batches; later intervals continue pending work. Android scheduling
+is best effort, and force-stop requires reopening the companion.
+
+## Review and deletion
+
+**Logging → Screen time → Usage by device** shows a date range and device selector with separate
+PC apps, PC websites and phone apps. Source IDs distinguish identical names. The existing
+app/site review and Daily/Weekly summaries include replicated PC intervals; phone daily totals
+remain separate in Usage by device. Phone days retain their original reporting timezone.
+App/site durations overlap, and simultaneous use of two devices is two device durations,
+not elapsed time worked. Do not add app, site and phone figures into a work-hours claim.
+Metrics, travel and Places use their existing native review surfaces on either PC.
+
+Delete PC usage through its existing date-range preview; delete received phone totals through
+**Preview phone usage deletion**. Metrics, travel, Places and visits retain
+their existing deletion controls. Shared-history deletion uses durable opaque tombstones;
+stale shards and newer phone revisions cannot silently recreate deleted record identities.
+If a peer deletes an interval that a PC is still recording, collection starts a fresh
+interval at its next sample instead of restoring the deleted interval or stalling recording.
+Explicit **Allow a deleted record to be imported again** for metrics creates a new restoration
+clock, allowing deliberate restoration to propagate; deleting it again blocks earlier grants.
+Explicit re-registration similarly restores a deleted source's registration without restoring
+its separately deleted readings or copying collection credentials/permissions to peers.
+
+Device deletion previews also count received phone app totals. It removes metric, travel and
+phone-usage payloads, clears local phone receipt permission and invalidates existing cloud/mobile
+authority. Shared source deletion propagates when its metadata category is enabled. Revocation
+is local permission management and preserves accepted history. A replicated source is marked
+history-only and cannot authenticate, pair or upload directly until explicitly approved locally.
+
+Turning a category off stops receiving/publishing it on that PC and does not imply deletion.
+Already received local records, other devices, existing shard copies, backups and cloud-folder
+version history retain their copies. Deleting phone-local history pauses collection, disables
+future screen-time transfer, drops its pending cloud usage batch and gives future collection
+new record identities. Version 0.7.1 also clears encrypted acknowledgement revisions under
+the transfer lock, so an in-flight request cannot recreate the deleted delivery cache.
+It does not remotely erase delivered PC copies. Delete those on Windows.
+Ordinary Hub database backups/restores include the new history metadata and received phone data;
+JSON export includes received phone totals. Vault keys/passphrases never enter either sync or export.
+Restoring the active database disables automatic shared-folder sync until explicitly enabled again.
+
+## Pause, errors and bounds
+
+Automatic PC sync checks lock, privacy masking and network pause before vault or folder access,
+and rechecks before applying/publishing. Manual sync keeps its existing explicit file-operation
+behavior. Neither path calls provider APIs. Folder I/O and encryption run on the background worker
+for automatic sync; only one run can execute on each PC. Local edits/deletions during folder reads
+are re-read and merged before application. Missed intervals coalesce into one attempt; there is
+no backlog replay or aggressive retry. Status reports pending work, paused state, success or a safe
+failure. An unavailable folder preserves local data and retries at the selected interval.
+
+The existing shared snapshot remains bounded at 50,000 records, 50,000 deletion markers and
+16 MiB of validated plaintext per device. Each native history collection and the combined
+history export are additionally capped at 50,000 identities, including deletion markers.
+History export fails rather than publishing a partial
+snapshot, because missing records can represent deletions. Large travel/usage archives can reach
+these limits; keep backups and use explicit history deletion to reduce the selected shared data,
+or leave that category local. There is no silent truncation or automatic data removal.
+
+## Acceptance
+
+`tests/test_device_sync.py` covers two isolated full hubs, all native history kinds, category
+opt-in/opt-out, history-only source authority, highest-revision merging despite clock skew,
+deletion/replay and explicit restoration, background vault/pause boundaries, mid-sync local edits,
+TLS phone receipt, authenticated cloud import-before-receipt, JSON export and backup/restore.
+`tests/ui/test_device_sync_ui.py` covers category controls, source permission, populated device
+review and privacy clearing. Android `ScreenTimeWireTest` covers stable daily identities,
+revisions, deletion generations and duration bounds. Run the complete Hub lane, Android JVM/lint
+and APK build, then follow the stable private Drive delivery workflow.
+`ScreenTimeTransferDataTest` verifies local deletion of encrypted delivery state without
+deleting pending metric delivery; its instrumentation APK is compiled, with execution pending
+a physical phone or emulator.
+
+Physical phone Usage access, walking/travel accuracy, manufacturer scheduling, two real Windows
+PCs/cloud-folder propagation, Wi-Fi/cellular relay deployment and display accessibility remain
+manual acceptance checks. Deterministic tests do not establish physical-device or hosting acceptance.

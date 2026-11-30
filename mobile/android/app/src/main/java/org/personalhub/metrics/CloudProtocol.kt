@@ -83,7 +83,7 @@ object CloudDelivery {
         save: (JSONObject) -> Unit,
         send: (String, String, JSONObject?) -> JSONObject,
     ): JSONObject? {
-        require(kind in setOf("metrics", "locations"))
+        require(kind in setOf("metrics", "locations", "phone_usage"))
         val key = Base64.getDecoder().decode(connection.getString("key"))
         val box = connection.getString("mailbox")
         val name = "pending_$kind"

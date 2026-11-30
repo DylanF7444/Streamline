@@ -480,10 +480,10 @@ class ScreenTimePage(QScrollArea):
 
         summary = {app: seconds for app, seconds in summary.items() if matches(app)}
         self.total.setText(
-            f"This PC · {duration(sum(summary.values()))} tracked foreground time · "
+            f"PC app usage · {duration(sum(summary.values()))} tracked foreground time · "
             "5-second samples; idle and unrecorded periods leave gaps."
             if summary
-            else "This PC · No recorded usage in the selected range."
+            else "PC app usage · No recorded usage in the selected range."
         )
         top_apps = sorted(summary.items(), key=lambda item: -item[1])
         selected_app = selected_identity(self.apps)
@@ -576,6 +576,8 @@ class ScreenTimePage(QScrollArea):
         )
 
     def set_state(self, *, private=False, locked=False):
+        if (private or locked) and hasattr(self, "shared_usage"):
+            self.shared_usage.clear_private()
         self.locked = locked
         self.browser.set_state(private=private, locked=locked)
         changed = private != self.private or locked

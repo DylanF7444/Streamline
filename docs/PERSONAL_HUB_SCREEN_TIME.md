@@ -1,5 +1,10 @@
 # Screen time
 
+November 30, 2026: explicit usage sharing can replicate PC intervals with their original
+device identities. Existing PC usage summaries then include those intervals; **Usage by device**
+separates PCs, websites and received phone app totals. Recording rules/permissions stay local.
+This extends the original local-only boundary below. See `PERSONAL_HUB_DEVICE_SYNC.md`.
+
 Implemented November 9, 2026 as a Windows-only local Logging extension. Screen time is
 observed foreground application use, independent from task Activity, manual durations,
 Reflections and Metrics. November 26 adds separate phone-local Android app tracking in
@@ -93,8 +98,9 @@ SQLite backup/restore includes history and local settings. Explicit JSON export 
 all screen-time sessions plus screen-time settings (including aliases, exclusions and the
 startup preference). Backups and exports contain private application usage and should be
 protected accordingly. Full Hub data deletion removes these records with the database.
-Ordinary completed-task and summary cleanup never delete them. Screen time and its settings
-are excluded from shared-folder sync, provider requests, the provider relay, Metrics uploads,
+Ordinary completed-task and summary cleanup never delete them. Explicit usage sharing can
+copy intervals through the shared folder; recording settings stay local. History and settings
+are excluded from provider requests, the provider relay, Metrics uploads,
 operational logs, audit payloads and diagnostics. There is no new server or network permission,
 runtime dependency, Tracker import, AI dependency or separate application identity.
 

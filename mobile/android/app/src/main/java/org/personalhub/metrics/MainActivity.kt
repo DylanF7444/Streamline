@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
         }
     private val createDocument =
         registerForActivityResult(
-            ActivityResultContracts.CreateDocument("application/octet-stream")
+            ActivityResultContracts.CreateDocument("application/octet-stream"),
         ) { uri ->
             if (uri == null) {
                 exportBytes = null
@@ -153,6 +153,7 @@ class MainActivity : ComponentActivity() {
             var mode by remember { mutableStateOf(prefs.getString("mode", "snapshot")!!) }
             var phone by remember { mutableStateOf(StepProfile.phone(this)) }
             var showSetup by remember { mutableStateOf(false) }
+            var showDesktop by remember { mutableStateOf(true) }
             val dao = remember(phone) { StepProfile.database(this).readings() }
             val recent by remember(dao) { dao.recent() }.collectAsState(initial = emptyList())
             val pending by remember(dao) { dao.observePending() }.collectAsState(initial = 0)
@@ -177,7 +178,7 @@ class MainActivity : ComponentActivity() {
                         primary = Color(0xFF85E0BB),
                         background = Color(0xFF101816),
                         surface = Color(0xFF1B2723),
-                    )
+                    ),
             ) {
                 Surface(Modifier.fillMaxSize()) {
                     Column(
@@ -193,346 +194,397 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.headlineMedium,
                         )
                         Text(today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")))
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(
-                                Modifier.padding(24.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text("TODAY", style = MaterialTheme.typography.labelLarge)
-                                Text(
-                                    todayCount?.let { NumberFormat.getIntegerInstance().format(it) }
-                                        ?: "—",
-                                    style = MaterialTheme.typography.displayLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    if (todayCount == null) "No steps recorded yet"
-                                    else "steps recorded"
-                                )
-                                Text(if (phone) counting else "Health Connect • consolidated steps")
-                            }
-                        }
-                        if (phone) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(
-                                    enabled = available && counting != "Counting on this phone",
-                                    onClick = {
-                                        if (
-                                            Build.VERSION.SDK_INT >= 29 &&
-                                                checkSelfPermission(
-                                                    Manifest.permission.ACTIVITY_RECOGNITION
-                                                ) != PackageManager.PERMISSION_GRANTED
-                                        )
-                                            motionPermission.launch(
-                                                Manifest.permission.ACTIVITY_RECOGNITION
-                                            )
-                                        else startCounting()
-                                    },
-                                ) {
-                                    Text("Start counting")
-                                }
-                                OutlinedButton(
-                                    enabled = available && counting == "Counting on this phone",
-                                    onClick = {
-                                        stopService(
-                                            Intent(this@MainActivity, StepService::class.java)
-                                        )
-                                        status =
-                                            "Counting paused. Saved days and queued transfers are preserved."
-                                    },
-                                ) {
-                                    Text("Pause")
-                                }
-                            }
-                            Text(
-                                "Carry your phone while walking. Counts start when you enable tracking; earlier steps are not reconstructed."
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = showDesktop,
+                                onClick = { showDesktop = true },
+                                label = { Text("Desktop") },
                             )
-                            if (Build.VERSION.SDK_INT >= 33)
-                                TextButton(
-                                    enabled = available,
-                                    onClick = {
-                                        notificationPermission.launch(
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        )
-                                    },
+                            FilterChip(
+                                selected = !showDesktop,
+                                onClick = { showDesktop = false },
+                                label = { Text("Phone & connection") },
+                            )
+                        }
+                        if (showDesktop) {
+                            MobileWorkspace(this@MainActivity, available)
+                        } else {
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(
+                                    Modifier.padding(24.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text("Allow counting notification")
-                                }
-                        }
-                        Button(
-                            enabled = available,
-                            onClick = {
-                                action {
-                                    // A missing collection permission must not strand an existing
-                                    // queue.
-                                    try {
-                                        Collector(this@MainActivity).run(sync = false)
-                                    } catch (_: SecurityException) {
-                                        // Permission UI remains available in source settings.
-                                    } catch (_: IllegalStateException) {
-                                        // Health Connect may be unavailable while a queue still
-                                        // exists.
-                                    }
-                                    status = Collector(this@MainActivity).transferPending()
-                                    if (mode in setOf("lan", "cloud")) LocationHistory.sync(this@MainActivity)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (mode in setOf("lan", "cloud")) "Sync with Personal Hub" else "Refresh steps")
-                        }
-                        Text(
-                            "$pending daily update${if (pending == 1) "" else "s"} waiting to transfer"
-                        )
-                        Text(status, color = MaterialTheme.colorScheme.primary)
-                        Text("Recent days", style = MaterialTheme.typography.titleLarge)
-                        if (recent.isEmpty()) Text("Your recorded days will appear here.")
-                        recent.forEach { reading ->
-                            val data = JSONObject(reading.payload)
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(data.getString("reporting_date"))
-                                Text(
-                                    "${NumberFormat.getIntegerInstance().format(data.getLong("value"))} steps"
-                                )
-                            }
-                        }
-                        HorizontalDivider()
-                        ScreenTimeControls(
-                            this@MainActivity,
-                            available,
-                            action = { block -> action(block) },
-                            message = { status = it },
-                        )
-                        LocationControls(
-                            this@MainActivity,
-                            available,
-                            start = {
-                                if (
-                                    checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-                                        PackageManager.PERMISSION_GRANTED ||
-                                        checkSelfPermission(
-                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                )
-                                    startTravel()
-                                else
-                                    locationPermission.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                                        )
+                                    Text("TODAY", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        todayCount?.let {
+                                            NumberFormat.getIntegerInstance().format(it)
+                                        } ?: "—",
+                                        style = MaterialTheme.typography.displayLarge,
+                                        color = MaterialTheme.colorScheme.primary,
                                     )
-                            },
-                            action = { block -> action(block) },
-                            export = { selected ->
-                                exportPassphrase = selected
-                                exportOffset = 0
-                                exportLocations = true
-                                exporting = true
-                                action { prepareExport() }
-                            },
-                            message = { status = it },
-                        )
-                        TextButton(enabled = available, onClick = { showSetup = !showSetup }) {
-                            Text(
-                                if (showSetup) "Hide connection and source settings"
-                                else "Connect to Personal Hub / Settings"
-                            )
-                        }
-                        if (showSetup) {
-                            Text("Step source", style = MaterialTheme.typography.titleLarge)
-                            listOf(
-                                    true to "This phone's step sensor",
-                                    false to "Health Connect (phone / watch totals)",
-                                )
-                                .forEach { (selectedPhone, label) ->
-                                    ChoiceRow(phone == selectedPhone, available, label) {
-                                        if (phone != selectedPhone) {
-                                            stopService(
-                                                Intent(this@MainActivity, StepService::class.java)
+                                    Text(
+                                        if (todayCount == null) "No steps recorded yet"
+                                        else "steps recorded",
+                                    )
+                                    Text(
+                                        if (phone) counting
+                                        else "Health Connect • consolidated steps",
+                                    )
+                                }
+                            }
+                            if (phone) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Button(
+                                        enabled = available && counting != "Counting on this phone",
+                                        onClick = {
+                                            if (
+                                                Build.VERSION.SDK_INT >= 29 &&
+                                                    checkSelfPermission(
+                                                        Manifest.permission.ACTIVITY_RECOGNITION,
+                                                    ) != PackageManager.PERMISSION_GRANTED
                                             )
-                                            prefs
-                                                .edit()
-                                                .putString(
-                                                    "step_source",
-                                                    if (selectedPhone) "phone" else "health",
+                                                motionPermission.launch(
+                                                    Manifest.permission.ACTIVITY_RECOGNITION,
                                                 )
-                                                .commit()
-                                            StepProfile.source(this@MainActivity)
-                                            phone = selectedPhone
+                                            else startCounting()
+                                        },
+                                    ) {
+                                        Text("Start counting")
+                                    }
+                                    OutlinedButton(
+                                        enabled = available && counting == "Counting on this phone",
+                                        onClick = {
+                                            stopService(
+                                                Intent(this@MainActivity, StepService::class.java),
+                                            )
                                             status =
-                                                "Step source selected. Each source has its own history and pairing."
+                                                "Counting paused. Saved days and queued transfers are preserved."
+                                        },
+                                    ) {
+                                        Text("Pause")
+                                    }
+                                }
+                                Text(
+                                    "Carry your phone while walking. Counts start when you enable tracking; earlier steps are not reconstructed.",
+                                )
+                                if (Build.VERSION.SDK_INT >= 33)
+                                    TextButton(
+                                        enabled = available,
+                                        onClick = {
+                                            notificationPermission.launch(
+                                                Manifest.permission.POST_NOTIFICATIONS,
+                                            )
+                                        },
+                                    ) {
+                                        Text("Allow counting notification")
+                                    }
+                            }
+                            Button(
+                                enabled = available,
+                                onClick = {
+                                    action {
+                                        // A missing collection permission must not strand an
+                                        // existing
+                                        // queue.
+                                        try {
+                                            Collector(this@MainActivity).run(sync = false)
+                                        } catch (_: SecurityException) {
+                                            // Permission UI remains available in source settings.
+                                        } catch (_: IllegalStateException) {
+                                            // Health Connect may be unavailable while a queue still
+                                            // exists.
+                                        }
+                                        status = Collector(this@MainActivity).transferPending()
+                                        if (mode in setOf("lan", "cloud"))
+                                            LocationHistory.sync(this@MainActivity)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    if (mode in setOf("lan", "cloud")) "Sync with Personal Hub"
+                                    else "Refresh steps",
+                                )
+                            }
+                            Text(
+                                "$pending daily update${if (pending == 1) "" else "s"} waiting to transfer",
+                            )
+                            Text(status, color = MaterialTheme.colorScheme.primary)
+                            Text("Recent days", style = MaterialTheme.typography.titleLarge)
+                            if (recent.isEmpty()) Text("Your recorded days will appear here.")
+                            recent.forEach { reading ->
+                                val data = JSONObject(reading.payload)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(data.getString("reporting_date"))
+                                    Text(
+                                        "${NumberFormat.getIntegerInstance().format(data.getLong("value"))} steps",
+                                    )
+                                }
+                            }
+                            HorizontalDivider()
+                            ScreenTimeControls(
+                                this@MainActivity,
+                                available,
+                                action = { block -> action(block) },
+                                message = { status = it },
+                            )
+                            LocationControls(
+                                this@MainActivity,
+                                available,
+                                start = {
+                                    if (
+                                        checkSelfPermission(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                        ) == PackageManager.PERMISSION_GRANTED ||
+                                            checkSelfPermission(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                    )
+                                        startTravel()
+                                    else
+                                        locationPermission.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            ),
+                                        )
+                                },
+                                action = { block -> action(block) },
+                                export = { selected ->
+                                    exportPassphrase = selected
+                                    exportOffset = 0
+                                    exportLocations = true
+                                    exporting = true
+                                    action { prepareExport() }
+                                },
+                                message = { status = it },
+                            )
+                            TextButton(enabled = available, onClick = { showSetup = !showSetup }) {
+                                Text(
+                                    if (showSetup) "Hide connection and source settings"
+                                    else "Connect to Personal Hub / Settings",
+                                )
+                            }
+                            if (showSetup) {
+                                Text("Step source", style = MaterialTheme.typography.titleLarge)
+                                listOf(
+                                        true to "This phone's step sensor",
+                                        false to "Health Connect (phone / watch totals)",
+                                    )
+                                    .forEach { (selectedPhone, label) ->
+                                        ChoiceRow(phone == selectedPhone, available, label) {
+                                            if (phone != selectedPhone) {
+                                                stopService(
+                                                    Intent(
+                                                        this@MainActivity,
+                                                        StepService::class.java,
+                                                    ),
+                                                )
+                                                prefs
+                                                    .edit()
+                                                    .putString(
+                                                        "step_source",
+                                                        if (selectedPhone) "phone" else "health",
+                                                    )
+                                                    .commit()
+                                                StepProfile.source(this@MainActivity)
+                                                phone = selectedPhone
+                                                status =
+                                                    "Step source selected. Each source has its own history and pairing."
+                                            }
                                         }
                                     }
-                                }
-                            Text(
-                                "Personal Hub uses one primary source for summaries. Phone and Health Connect totals are kept separate to avoid duplicates."
-                            )
-                            Text("Source ID: ${StepProfile.source(this@MainActivity)}")
-                            Button(
-                                onClick = {
-                                    val clipboard =
-                                        getSystemService(CLIPBOARD_SERVICE)
-                                            as android.content.ClipboardManager
-                                    clipboard.setPrimaryClip(
-                                        android.content.ClipData.newPlainText(
-                                            "Metrics source ID",
-                                            StepProfile.source(this@MainActivity),
-                                        )
-                                    )
-                                }
-                            ) {
-                                Text("Copy source ID")
-                            }
-                            Text("Reporting timezone: ${prefs.getString("timezone", "UTC")}")
-                            if (!phone) {
                                 Text(
-                                    if (
-                                        Build.VERSION.SDK_INT >= 34 &&
-                                            SdkExtensions.getExtensionVersion(
-                                                Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-                                            ) >= 20
+                                    "Personal Hub uses one primary source for summaries. Phone and Health Connect totals are kept separate to avoid duplicates.",
+                                )
+                                Text("Source ID: ${StepProfile.source(this@MainActivity)}")
+                                Button(
+                                    onClick = {
+                                        val clipboard =
+                                            getSystemService(CLIPBOARD_SERVICE)
+                                                as android.content.ClipboardManager
+                                        clipboard.setPrimaryClip(
+                                            android.content.ClipData.newPlainText(
+                                                "Metrics source ID",
+                                                StepProfile.source(this@MainActivity),
+                                            ),
+                                        )
+                                    },
+                                ) {
+                                    Text("Copy source ID")
+                                }
+                                Text("Reporting timezone: ${prefs.getString("timezone", "UTC")}")
+                                if (!phone) {
+                                    Text(
+                                        if (
+                                            Build.VERSION.SDK_INT >= 34 &&
+                                                SdkExtensions.getExtensionVersion(
+                                                    Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                                                ) >= 20
+                                        )
+                                            "Built-in Health Connect phone step tracking is available on this Android version."
+                                        else
+                                            "Configure a step-recording app to write into Health Connect on this phone.",
                                     )
-                                        "Built-in Health Connect phone step tracking is available on this Android version."
-                                    else
-                                        "Configure a step-recording app to write into Health Connect on this phone."
-                                )
-                                Button(
-                                    enabled = available,
-                                    onClick = {
-                                        if (
-                                            HealthConnectClient.getSdkStatus(this@MainActivity) ==
-                                                HealthConnectClient.SDK_AVAILABLE
-                                        )
-                                            permission.launch(
-                                                setOf(
-                                                    HealthPermission.getReadPermission(
-                                                        StepsRecord::class
-                                                    )
-                                                )
+                                    Button(
+                                        enabled = available,
+                                        onClick = {
+                                            if (
+                                                HealthConnectClient.getSdkStatus(
+                                                    this@MainActivity,
+                                                ) == HealthConnectClient.SDK_AVAILABLE
                                             )
-                                        else
-                                            status =
-                                                "Install or update Health Connect, then configure a step-recording source."
-                                    },
-                                ) {
-                                    Text("Allow step reading")
-                                }
-                                Button(
-                                    enabled = available,
-                                    onClick = {
-                                        if (
-                                            HealthConnectClient.getSdkStatus(this@MainActivity) ==
-                                                HealthConnectClient.SDK_AVAILABLE &&
-                                                HealthConnectClient.getOrCreate(this@MainActivity)
-                                                    .features
-                                                    .getFeatureStatus(
-                                                        HealthConnectFeatures
-                                                            .FEATURE_READ_HEALTH_DATA_IN_BACKGROUND
-                                                    ) ==
-                                                    HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
-                                        )
-                                            permission.launch(
-                                                setOf(
-                                                    "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+                                                permission.launch(
+                                                    setOf(
+                                                        HealthPermission.getReadPermission(
+                                                            StepsRecord::class,
+                                                        ),
+                                                    ),
                                                 )
-                                            )
-                                        else
-                                            status =
-                                                "Background health reading is unavailable; open the app to collect."
-                                    },
-                                ) {
-                                    Text("Allow optional background reading")
-                                }
-                            }
-                            Text(
-                                "Transfer to Personal Hub",
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                "On Windows: Logging → Metrics → Devices and transfer. Register this Source ID with steps allowed, start the receiver on your PC's LAN address, then create a pairing string. Keep both devices on the same trusted network."
-                            )
-                            Text("Transfer mode")
-                            ChoiceRow(mode == "snapshot", available, "Manual encrypted snapshots") {
-                                mode = "snapshot"
-                                prefs.edit().putString("mode", mode).apply()
-                                AutoSync.schedule(this@MainActivity)
-                            }
-                            ChoiceRow(mode == "lan", available, "Paired local network") {
-                                mode = "lan"
-                                prefs.edit().putString("mode", mode).apply()
-                                AutoSync.schedule(this@MainActivity)
-                            }
-                            ChoiceRow(mode == "cloud", available, "Encrypted cloud relay") {
-                                mode = "cloud"
-                                prefs.edit().putString("mode", mode).apply()
-                                AutoSync.schedule(this@MainActivity)
-                            }
-                            AutoSyncControls(this@MainActivity, available, cloud = mode == "cloud")
-                            if (mode == "cloud") CloudRelayControls(
-                                this@MainActivity, available, phone,
-                                paired = { mode = "cloud" },
-                                busyChanged = { busy = it }, message = { status = it },
-                            )
-                            else key(phone) {
-                                PairingControls(
-                                    available = available,
-                                    pair = { text ->
-                                        pairWithHub(this@MainActivity, text)
-                                        withContext(Dispatchers.Main) { mode = "lan" }
-                                    },
-                                    busyChanged = { busy = it },
-                                    message = { status = it },
-                                )
-                            }
-                            if (mode != "cloud") Button(
-                                enabled = available,
-                                onClick = {
-                                    CredentialStore(this@MainActivity).clear()
-                                    status =
-                                        "PC credentials removed. Readings remain on this phone."
-                                },
-                            ) {
-                                Text("Forget PC connection")
-                            }
-                            OutlinedTextField(
-                                passphrase,
-                                { passphrase = it },
-                                label = { Text("Snapshot passphrase (12+ characters)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Button(
-                                enabled = available,
-                                onClick = {
-                                    exportPassphrase = passphrase
-                                    exportLocations = false
-                                    passphrase = ""
-                                    exportOffset = 0
-                                    exporting = true
-                                    action {
-                                        require(exportPassphrase.length in 12..1024)
-                                        prepareExport()
+                                            else
+                                                status =
+                                                    "Install or update Health Connect, then configure a step-recording source."
+                                        },
+                                    ) {
+                                        Text("Allow step reading")
                                     }
-                                },
-                            ) {
-                                Text("Export encrypted snapshot parts")
+                                    Button(
+                                        enabled = available,
+                                        onClick = {
+                                            if (
+                                                HealthConnectClient.getSdkStatus(
+                                                    this@MainActivity,
+                                                ) == HealthConnectClient.SDK_AVAILABLE &&
+                                                    HealthConnectClient.getOrCreate(
+                                                            this@MainActivity,
+                                                        )
+                                                        .features
+                                                        .getFeatureStatus(
+                                                            HealthConnectFeatures
+                                                                .FEATURE_READ_HEALTH_DATA_IN_BACKGROUND,
+                                                        ) ==
+                                                        HealthConnectFeatures
+                                                            .FEATURE_STATUS_AVAILABLE
+                                            )
+                                                permission.launch(
+                                                    setOf(
+                                                        "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
+                                                    ),
+                                                )
+                                            else
+                                                status =
+                                                    "Background health reading is unavailable; open the app to collect."
+                                        },
+                                    ) {
+                                        Text("Allow optional background reading")
+                                    }
+                                }
+                                Text(
+                                    "Transfer to Personal Hub",
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                                Text(
+                                    "On Windows: Logging → Metrics → Devices and transfer. Register this Source ID with steps allowed, start the receiver on your PC's LAN address, then create a pairing string. Keep both devices on the same trusted network.",
+                                )
+                                Text("Transfer mode")
+                                ChoiceRow(
+                                    mode == "snapshot",
+                                    available,
+                                    "Manual encrypted snapshots",
+                                ) {
+                                    mode = "snapshot"
+                                    prefs.edit().putString("mode", mode).apply()
+                                    AutoSync.schedule(this@MainActivity)
+                                }
+                                ChoiceRow(mode == "lan", available, "Paired local network") {
+                                    mode = "lan"
+                                    prefs.edit().putString("mode", mode).apply()
+                                    AutoSync.schedule(this@MainActivity)
+                                }
+                                ChoiceRow(mode == "cloud", available, "Encrypted cloud relay") {
+                                    mode = "cloud"
+                                    prefs.edit().putString("mode", mode).apply()
+                                    AutoSync.schedule(this@MainActivity)
+                                }
+                                AutoSyncControls(
+                                    this@MainActivity,
+                                    available,
+                                    cloud = mode == "cloud",
+                                )
+                                if (mode == "cloud")
+                                    CloudRelayControls(
+                                        this@MainActivity,
+                                        available,
+                                        phone,
+                                        paired = { mode = "cloud" },
+                                        busyChanged = { busy = it },
+                                        message = { status = it },
+                                    )
+                                else
+                                    key(phone) {
+                                        PairingControls(
+                                            available = available,
+                                            pair = { text ->
+                                                pairWithHub(this@MainActivity, text)
+                                                withContext(Dispatchers.Main) { mode = "lan" }
+                                            },
+                                            busyChanged = { busy = it },
+                                            message = { status = it },
+                                        )
+                                    }
+                                if (mode != "cloud")
+                                    Button(
+                                        enabled = available,
+                                        onClick = {
+                                            CredentialStore(this@MainActivity).clear()
+                                            status =
+                                                "PC credentials removed. Readings remain on this phone."
+                                        },
+                                    ) {
+                                        Text("Forget PC connection")
+                                    }
+                                OutlinedTextField(
+                                    passphrase,
+                                    { passphrase = it },
+                                    label = { Text("Snapshot passphrase (12+ characters)") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Button(
+                                    enabled = available,
+                                    onClick = {
+                                        exportPassphrase = passphrase
+                                        exportLocations = false
+                                        passphrase = ""
+                                        exportOffset = 0
+                                        exporting = true
+                                        action {
+                                            require(exportPassphrase.length in 12..1024)
+                                            prepareExport()
+                                        }
+                                    },
+                                ) {
+                                    Text("Export encrypted snapshot parts")
+                                }
+                                Text(
+                                    "Import exported .phmetrics files on Windows under Metrics → Devices and transfer, using the same passphrase.",
+                                )
+                                Text(
+                                    "Last successful transfer: ${prefs.getString(if (phone) "last_transfer_phone" else "last_transfer", "never")}",
+                                )
+                                Text(
+                                    prefs.getString(
+                                        "last_auto_status",
+                                        "Auto sync has not run yet.",
+                                    )!!,
+                                )
+                                Text(
+                                    "Privacy: local storage and encrypted transfer. Travel recording is a separate opt-in. No account or AI. Notifications hide counts and coordinates. Windows deletion does not erase phone history or Health Connect originals.",
+                                )
                             }
-                            Text(
-                                "Import exported .phmetrics files on Windows under Metrics → Devices and transfer, using the same passphrase."
-                            )
-                            Text(
-                                "Last successful transfer: ${prefs.getString(if (phone) "last_transfer_phone" else "last_transfer", "never")}"
-                            )
-                            Text(
-                                prefs.getString("last_auto_status", "Auto sync has not run yet.")!!
-                            )
-                            Text(
-                                "Privacy: local storage and encrypted transfer. Travel recording is a separate opt-in. No account or AI. Notifications hide counts and coordinates. Windows deletion does not erase phone history or Health Connect originals."
-                            )
                         }
                     }
                 }
@@ -610,7 +662,7 @@ class MainActivity : ComponentActivity() {
                 Wire.encrypt(raw, exportPassphrase, format = "personal-hub-locations-encrypted-v1")
             withContext(Dispatchers.Main) {
                 createDocument.launch(
-                    "travel-${StepProfile.phoneSource(this@MainActivity)}-${exportOffset/1000+1}.phlocations"
+                    "travel-${StepProfile.phoneSource(this@MainActivity)}-${exportOffset/1000+1}.phlocations",
                 )
             }
             return
@@ -628,7 +680,7 @@ class MainActivity : ComponentActivity() {
         exportBytes = Wire.encrypt(raw, exportPassphrase)
         withContext(Dispatchers.Main) {
             createDocument.launch(
-                "metrics-${StepProfile.source(this@MainActivity)}-${exportOffset/1000+1}.phmetrics"
+                "metrics-${StepProfile.source(this@MainActivity)}-${exportOffset/1000+1}.phmetrics",
             )
         }
     }

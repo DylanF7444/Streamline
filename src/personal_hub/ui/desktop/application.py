@@ -755,6 +755,9 @@ class HubDesktopCoordinator(QObject):
         from personal_hub.ui.desktop.focus_coordinator import FocusCoordinator
 
         self.focus_coordinator = FocusCoordinator(self)
+        from personal_hub.ui.desktop.device_sync import DeviceSyncCoordinator
+
+        self.device_sync_coordinator = DeviceSyncCoordinator(self)
         self._scheduler_timer = QTimer(self)
         self._scheduler_timer.setInterval(60_000)
         self._scheduler_timer.setSingleShot(False)
@@ -2510,6 +2513,12 @@ class HubDesktopCoordinator(QObject):
 
     @Slot()
     def _restore_requested(self) -> None:
+        worker = self.device_sync_coordinator.automation.thread
+        if worker and worker.is_alive():
+            self.window.set_settings_status(
+                "Wait for shared-folder sync to finish before restoring a backup."
+            )
+            return
         if not self.window.logging_workspace.flush():
             return
         if any(
@@ -3734,6 +3743,7 @@ class HubDesktopCoordinator(QObject):
         if self._closed:
             return
         self.focus_coordinator.close()
+        self.device_sync_coordinator.close()
         self._closed = True
         self.places_coordinator.close()
         self.window.metrics_page.travel.stop_map()

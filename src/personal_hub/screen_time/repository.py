@@ -26,6 +26,10 @@ class ScreenTimeRepository:
     def save(self, record: ScreenTimeSession):
         record = ScreenTimeSession.model_validate(record.model_dump())
         with self.database.session() as session:
+            from personal_hub.sync.history import track_local_usage
+
+            if track_local_usage(session, "app_usage", record.session_id).deleted:
+                return False
             row = session.get(HubScreenTimeRow, str(record.session_id))
             if row is None:
                 row = HubScreenTimeRow(session_id=str(record.session_id))
@@ -34,6 +38,7 @@ class ScreenTimeRepository:
             row.start = record.start.astimezone(UTC).replace(tzinfo=None)
             row.end = record.end.astimezone(UTC).replace(tzinfo=None)
             row.payload_json = record.model_dump_json()
+        return True
 
     def records(self, start=None, end=None, timezone="UTC", *, limit=200, offset=0):
         if not 1 <= limit <= 10000 or offset < 0:

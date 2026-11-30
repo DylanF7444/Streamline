@@ -133,6 +133,7 @@ class PairingUiTest {
     @Test
     fun realSettingsShowsMalformedInputErrorAtThePairingControls() {
         ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Phone & connection").performClick()
             compose
                 .onNodeWithText("Connect to Personal Hub / Settings")
                 .performScrollTo()

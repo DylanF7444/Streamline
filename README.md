@@ -7,7 +7,8 @@ A local-first Windows desktop app for daily attention management. Streamline bri
 - **Today and planning:** Tasks, recurrence, reminders, calendar views, and a durable Inbox in a customizable desktop dashboard.
 - **Useful signals:** RSS/Atom feeds, price and restock alerts, webpage change watches, and selected Gmail, Outlook, and Slack summaries.
 - **Privacy controls:** Session-only network refresh pause, privacy masking, isolated encrypted credential storage, bounded local data, and explicit source permissions.
-- **User-owned sync:** Optional, manual encrypted synchronization through a shared folder selected by the user. Provider integrations are read-only by default; Google Calendar event sync requires separate opt-in and per-item selection.
+- **User-owned sync:** Optional encrypted shared-folder exchange between full PC hubs, with manual or separately enabled automatic sync and independent history-category permissions. Provider integrations are read-only by default; Google Calendar event sync requires separate opt-in and per-item selection.
+- **Desktop, laptop and phone:** Share Activity and selected private histories across PCs. The Android companion delivers steps, approved travel and separately approved daily app totals to one PC, which can forward them to its peers. Device usage stays distinguishable; credentials and collection permissions remain local.
 
 ## Implementation
 
@@ -33,6 +34,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build_personal_hub.ps1
 ```
 
 ## Project docs
+
+- [Desktop, laptop and phone setup](docs/PERSONAL_HUB_DEVICE_SYNC.md)
 
 - [Implementation plan](docs/PERSONAL_HUB_IMPLEMENTATION_PLAN.md)
 - [Current implementation status](docs/PERSONAL_HUB_IMPLEMENTATION_STATUS.md)

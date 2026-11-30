@@ -1,5 +1,54 @@
 # Personal Hub implementation status
 
+## Desktop, laptop and phone history — November 30, 2026
+
+Implemented schema-22 native history exchange through the existing protected shared folder,
+with independent opt-ins for PC/phone usage, metrics, travel and Places/visits. Each full PC
+retains its own collection settings, database, credentials and permissions. Shared sources are
+history-only until explicitly approved on that PC. Original usage/source identities survive
+forwarding and backup restoration onto another PC. Metric revisions outrank wall-clock skew;
+durable shared deletion and explicit restoration clocks prevent accidental replay. Local
+edits/deletions during folder reads are re-read before applying the result.
+
+Settings adds optional 1/5/15/30/60-minute automatic exchange, a vault-only secret bound to
+folder/protection/profile, and separate phone screen-time receipt approval. Background work
+checks lock, masking and network pause before access and before applying/publishing. Screen
+time adds date/device review with distinct app/site/phone durations and explicit received-phone
+history deletion. Existing provider collection roles, Activity/reflection permissions and
+running timer isolation are preserved.
+
+Companion 0.7.1 (11) adds separately enabled daily phone app totals through existing pinned LAN
+or encrypted-cloud/PC-receipt delivery. Exact acknowledged revisions are kept in Keystore
+storage; subsequent daily changes, lost acknowledgements and interrupted delivery are safe.
+Phone-local deletion disables this transfer, clears encrypted acknowledgement state under the
+delivery lock, drops only the pending phone-usage cloud batch and rotates future record identities. Source
+deletion transactionally invalidates LAN, cloud, phone usage and mobile workspace authority;
+re-registering an identity cannot reactivate its previous LAN credential or pairing token.
+
+Verified: **521 core tests**, **175 complete UI tests**, **48 focused history/recording tests**
+(included in the core total), **3 targeted sync/accessibility UI tests**, **42 Android JVM tests**, Android lint/APK
+assembly/instrumentation APK compilation, debug signature verification, Ruff, documentation
+consistency, source/package import isolation and deterministic seven-day bounded growth.
+The final complete core/UI lanes pass; the UI lane reports one existing Qt date-constructor
+deprecation warning and no failures or teardown errors.
+
+Desktop executables and the unsigned `PersonalHub-0.1.0-Setup.exe` were rebuilt in
+`dist/device-sync` because the standard output browser helper is in use; no running application
+was interrupted. The final packaged executable passes archive/dependency isolation and its
+`--help` smoke check. `dist/device-sync/build-manifest.json` records the three final artifact
+sizes and SHA-256 hashes. The stable private school Drive APK was replaced/read back as
+0.7.1 (11), with owner-only sharing and matching size/hash recorded in the uploaded manifest.
+
+Peer deletion of an actively recorded app/site interval now starts a fresh future interval,
+preserving deletion without stalling collection. Shared-history controls fit the minimum-size
+Settings page at 1.75× text. A window-owned calendar geometry timer cancels pending work when
+its window is destroyed. Offscreen tests retain fake foreground samples and independent real
+instance locks while releasing test-owned widgets between cases.
+
+Setup, retention/deletion semantics, snapshot bounds and remaining physical-device/network
+acceptance are documented in `PERSONAL_HUB_DEVICE_SYNC.md`. No public signing, real hosted
+relay deployment, real phone scheduling or two-machine cloud-folder propagation is claimed.
+
 ## Encrypted companion cloud relay — November 28, 2026
 
 Implemented the self-hosted HTTPS relay requested for Android-to-PC delivery across different
@@ -1489,3 +1538,55 @@ Final rerun after the completion-refresh change:
 The earlier keyboard-order failure during concurrent Screen time navigation work is resolved
 in the final workspace. No installer, signing, real-hour duration or full release-lane
 verification is claimed.
+
+
+## Companion desktop review and mobile capture — November 30, 2026
+
+Companion 0.6.0 (versionCode 9) adds a Desktop landing page with fifteen Tracking and
+Logging review sections, bounded encrypted offline downloads and separately approved
+append-only task/progress/reflection capture. Existing phone collectors and connection
+controls remain under Phone & connection. Long writing continues across numbered cards
+without losing text. See `PERSONAL_HUB_MOBILE_WORKSPACE.md` for setup, scope and limits.
+
+The desktop extends the existing pinned LAN receiver with strict typed query/capture
+contracts, independent source-scoped grants, privacy/lock/pause gates and transactional
+capture receipts. Existing metric credentials do not grant desktop access. Re-pairing,
+revocation and device deletion clear the grants; retries cannot overwrite or resurrect
+removed desktop records. Provider refresh, credentials, full message bodies and external
+mutations are excluded. Phone screen time remains local in this delivery.
+
+Validation used an isolated checkout of baseline `e23a7dc` plus this feature only, with
+schema 21. Concurrent schema-22/shared-history/phone-screen-time work in another chat was
+preserved in the shared workspace and excluded from these distributables.
+
+- Complete core run: `python -m pytest tests --ignore=tests/ui -q`: **500 passed**.
+- Final mobile API run, including an additional complete-writing regression:
+  `python -m pytest tests/test_mobile.py -q`: **32 passed**. This overlaps the core run;
+  together the runs cover all 501 final core cases.
+- Complete desktop UI collection: **174 passed**, no failures/errors/skips. Five files
+  completed as file suites; the remaining 160 cases ran in individual processes to avoid
+  the documented Qt global-style slowdown. Evidence is under
+  `.benchmark-data/mobile-isolated-ui` and `mobile-isolated-ui-cases.log`.
+- Android: **39 JVM tests passed**, lint **0 errors, 52 warnings**, APK and device-test
+  APK assembly passed. `scripts/build_android_steps.ps1` prepared the published build.
+  APK Signature Scheme v2 verification passed with the existing debug identity.
+- Ruff format/lint, documentation consistency, `git diff --check`, and the pre-desktop
+  import/Assistant isolation probe passed on the isolated source tree.
+- PyInstaller desktop and browser-helper builds, Inno Setup installer compilation and
+  archive/analysis dependency inspection passed. No forbidden Assistant entries or missing
+  required package prefixes were found. Windows artifacts are unsigned development builds.
+
+Delivery: the existing private school-account Drive APK was replaced in place and its
+name, parent, size and owner-only sharing were verified. Size **38,775,249 bytes**, SHA-256
+`81675f45484b6653b2e6d6bb6c12a32c68244f8bff3e15a4bb8ea3cf9a70d494`.
+The isolated upload manifest is marked uploaded with verification time. Convenient local
+copies are in `dist/mobile-desktop-review/`, including
+`PersonalHub-0.1.0-MobileReview-Setup.exe`, `PersonalHubCompanion-0.6.0.apk` and
+`delivery.json`. The desktop installer SHA-256 is
+`61bcde43bd57475bc3c03bdf008fec3dfd4c625745c30d9018089b18f7eb053a`.
+
+No Android phone or emulator was attached. Instrumentation execution and real phone/PC
+pairing, offline review, permission revocation and capture/retry acceptance remain manual
+checks; compilation and fake transport coverage do not claim those outcomes. Desktop
+review/capture uses LAN, with previously downloaded views available offline. Cloud relay
+step/travel behavior and existing public-release signing/VM gates remain separate.

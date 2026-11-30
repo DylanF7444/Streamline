@@ -27,6 +27,15 @@ SyncCollection = Literal[
     "watches",
     "activity",
     "reflections",
+    "metric_definitions",
+    "metric_sources",
+    "measurements",
+    "locations",
+    "app_usage",
+    "site_usage",
+    "phone_usage",
+    "places",
+    "visits",
 ]
 SyncState = Literal["disabled", "not_configured", "ready", "error"]
 SyncRole = Literal["local", "collector", "consumer"]

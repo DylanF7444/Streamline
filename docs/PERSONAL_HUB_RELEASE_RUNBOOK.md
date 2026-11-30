@@ -1,5 +1,23 @@
 # Personal Hub release runbook
 
+November 30, 2026 shared-device gate: follow `PERSONAL_HUB_DEVICE_SYNC.md`. Run
+`tests/test_device_sync.py`, `tests/ui/test_device_sync_ui.py`, existing sync/metrics/location/
+usage suites and the complete Hub lane. Verify schema 21 → 22, independent PC identities on
+backup restore, category opt-out without deletion, durable deletion and explicit restoration,
+mid-sync edits, vault-only automatic authority, pause/lock/masking and phone LAN/cloud receipt.
+Build Android with `scripts/build_android_steps.ps1`, including ScreenTimeWire JVM coverage,
+and build desktop packages. Replace the stable private Drive APK and verify metadata/manifest.
+Actual two-PC folder propagation and physical-phone battery/network acceptance remain separate.
+
+November 30, 2026 companion review/capture: follow
+`PERSONAL_HUB_MOBILE_WORKSPACE.md`. Validate the new desktop API and Metrics permission
+dialog, build both desktop and Android artifacts, and compile/run the new MobileProtocol,
+MobileData and MobileUi test cases where a device is available. Existing phone-surface UI
+tests now navigate through Phone & connection. Verify offline pages, capture/retry,
+source identity, masking/pause/revocation and queue recovery. Replace the stable private
+Drive APK only after the Android build gates pass. Do not claim real-device acceptance
+from compilation or fake transport tests.
+
 November 28, 2026 encrypted companion relay: run `python -m pytest tests/test_cloud_relay.py tests/ui/test_cloud_relay_ui.py -q`, then the complete Hub lane and `scripts/build_android_steps.ps1`. Deploy and test a private public-HTTPS relay with a synthetic source before real health data. Exercise Wi-Fi/cellular consent, PC offline upload/receipt recovery, source/travel revocation, lock/network pause, corrupted batches and disconnect. Review `PERSONAL_HUB_CLOUD_RELAY.md` and publish the APK using the configured private stable Drive file. Live deployment and physical-phone acceptance remain separate from offline tests.
 
 This runbook produces and verifies Personal Hub independently from Local Assistant. A local

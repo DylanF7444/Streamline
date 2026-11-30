@@ -1,0 +1,143 @@
+"""Opt-in bounded background sync; secrets stay in the device's Hub vault."""
+
+import hashlib
+import threading
+import time
+
+from personal_hub.sync.crypto import validate_sync_passphrase
+
+
+class SyncAutomation:
+    def __init__(self, controller, vault, *, clock=time.monotonic):
+        self.hub, self.vault, self.clock = controller, vault, clock
+        self.thread = None
+        self.next_attempt = 0
+        self.status = "Automatic sync is off."
+        self.completed = False
+        self.stopping = threading.Event()
+
+    def blocked(self):
+        return (
+            self.stopping.is_set()
+            or self.hub.is_closed
+            or self.hub.metrics_locked
+            or self.hub.network_refresh_paused
+            or self.hub.settings.privacy_masking
+        )
+
+    def context(self):
+        status = self.hub.sync_status()
+        return (
+            status.endpoint,
+            status.passphrase_required,
+            self.hub.settings_repository.get("sync.profile_id"),
+        )
+
+    def secret_name(self, context):
+        return "shared-sync-" + hashlib.sha256(repr(context).encode()).hexdigest()[:40]
+
+    def configure(self, enabled, interval=5, passphrase=""):
+        if type(enabled) is not bool or interval not in {1, 5, 15, 30, 60}:
+            raise ValueError("choose an automatic sync interval")
+        settings = self.hub.settings_repository
+        previous = settings.get("sync.automatic_context")
+        if enabled:
+            if self.blocked() or not self.hub.sync_status().enabled:
+                raise ValueError("configure sync, resume network refresh and unlock Hub first")
+            if self.hub.sync_service.passphrase_required():
+                validate_sync_passphrase(passphrase)
+            # Validate the profile and passphrase before storing unattended authority.
+            self.hub.sync_now(passphrase, allowed=lambda: not self.blocked())
+            context = self.context()
+            if context[1]:
+                self.vault.set(self.secret_name(context), passphrase)
+            settings.set("sync.automatic_context", list(context))
+            if isinstance(previous, list) and len(previous) == 3 and previous != list(context):
+                self.vault.delete(self.secret_name(tuple(previous)))
+        else:
+            settings.set("sync.automatic", False)
+            if isinstance(previous, list) and len(previous) == 3:
+                self.vault.delete(self.secret_name(tuple(previous)))
+            settings.delete("sync.automatic_context")
+        settings.set("sync.automatic_interval", interval)
+        settings.set("sync.automatic", enabled)
+        self.next_attempt = 0
+        self.status = "Automatic sync enabled." if enabled else "Automatic sync is off."
+
+    def tick(self):
+        if self.thread and self.thread.is_alive():
+            return
+        settings = self.hub.settings_repository
+        if self.blocked():
+            self.status = (
+                "Automatic sync is paused while Hub is locked, masked or network refresh is paused."
+            )
+            return
+        if settings.get("sync.automatic", False) is not True or not self.hub.sync_status().enabled:
+            return
+        context = self.context()
+        if settings.get("sync.automatic_context") != list(context):
+            self.status = "Sync folder or protection changed. Enable automatic sync again."
+            return
+        if self.clock() < self.next_attempt:
+            return
+        interval = settings.get("sync.automatic_interval", 5)
+        self.next_attempt = self.clock() + (interval if interval in {1, 5, 15, 30, 60} else 5) * 60
+        self.status = "Automatic sync is running…"
+
+        def run():
+            try:
+                if self.blocked() or context != self.context():
+                    return
+                passphrase = self.vault.get(self.secret_name(context)) if context[1] else ""
+                if context[1] and not passphrase:
+                    raise ValueError("missing sync secret")
+                self.hub.sync_now(
+                    passphrase,
+                    allowed=lambda: (
+                        not self.blocked()
+                        and context == self.context()
+                        and settings.get("sync.automatic", False) is True
+                        and self.hub.sync_status().enabled
+                    ),
+                )
+                self.status = "Automatic sync completed."
+            except Exception:
+                # Neither exception text nor the secret is sent to UI/logging.
+                self.status = (
+                    "Automatic sync is off."
+                    if self.stopping.is_set() or settings.get("sync.automatic", False) is not True
+                    else "Automatic sync could not finish. Check the folder and protection; retrying at the next interval."
+                )
+            finally:
+                self.completed = True
+
+        self.thread = threading.Thread(target=run, name="hub-shared-sync", daemon=True)
+        self.thread.start()
+
+    def request_configure(self, enabled, interval=5, passphrase=""):
+        self.stopping.clear()
+        if not enabled:
+            self.configure(False, interval)
+            return
+        if self.thread and self.thread.is_alive():
+            raise ValueError("wait for the current sync to finish")
+        self.status = "Validating sync folder and saving automatic sync…"
+
+        def run():
+            try:
+                self.configure(True, interval, passphrase)
+            except Exception:
+                self.status = (
+                    "Automatic sync setup failed. Check the folder and passphrase, then try again."
+                )
+            finally:
+                self.completed = True
+
+        self.thread = threading.Thread(target=run, name="hub-sync-setup", daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stopping.set()
+        if self.thread:
+            self.thread.join(5)

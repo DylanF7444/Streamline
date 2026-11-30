@@ -43,6 +43,8 @@ data class UsageState(
 
 @Dao
 abstract class ScreenTimeDao {
+    @Query("SELECT * FROM app_usage ORDER BY day, app LIMIT 500 OFFSET :offset")
+    abstract suspend fun page(offset: Int): List<AppUsage>
     @Query("SELECT * FROM app_usage WHERE day = :day ORDER BY durationMillis DESC, app")
     abstract fun day(day: String): Flow<List<AppUsage>>
 
@@ -150,7 +152,7 @@ class AndroidScreenTimeAccess(private val context: Context) : ScreenTimeAccess {
     }
 }
 
-/** Local only: no metrics queue, network client, export, or account permissions. */
+/** Collection is independent from separately approved screen-time delivery. */
 class ScreenTimeHistory(
     private val context: Context,
     private val access: ScreenTimeAccess = AndroidScreenTimeAccess(context),
@@ -202,6 +204,10 @@ class ScreenTimeHistory(
 
     suspend fun clear(now: Long = System.currentTimeMillis()) =
         mutex.withLock {
+            check(context.getSharedPreferences("metrics", Context.MODE_PRIVATE).edit()
+                .putBoolean("screen_time_transfer", false)
+                .putString("screen_time_generation", java.util.UUID.randomUUID().toString()).commit())
+            ScreenTimeTransfer.clearDelivery(context)
             database.withTransaction {
                 dao.clear()
                 dao.state(UsageState(cursorAt = now))

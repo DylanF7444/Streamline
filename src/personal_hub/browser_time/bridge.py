@@ -83,7 +83,7 @@ def receive(root: Path, payload, *, now=None):
 class _BrowserRecorder(ScreenTimeRecorder):
     def save_checkpoint(self, now):
         browser, domain = self.app.split("|", 1)
-        self.repository.save(
+        return self.repository.save(
             BrowserTimeSession(
                 session_id=self.session_id,
                 browser=browser,

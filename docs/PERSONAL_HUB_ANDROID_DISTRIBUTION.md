@@ -1,5 +1,38 @@
 # Android APK delivery through Google Drive
 
+Latest November 30 delivery: **0.7.1, versionCode 11** additionally clears encrypted usage
+acknowledgements under the transfer lock when phone history is deleted. Synchronous preference
+writes prevent an in-flight transfer or restart from restoring that delivery cache. The stable
+APK was replaced and read back at **39,522,556 bytes**, with the same name, folder and owner-only
+sharing. SHA-256: `55738b892c6e1f35800eb201c45bd70beaf3058c6cd5c9eb75bffe1d677a977e`.
+All 42 JVM tests, lint, assembly and debug signature verification passed. The new on-device
+cache-deletion test compiled; physical execution remains a separate acceptance check.
+`dist/android/drive-upload.json` is marked `uploaded`, verified November 30 at 16:52 UTC.
+
+November 30, 2026 shared-device delivery: **0.7.0, versionCode 10** adds separately approved
+phone app screen-time delivery over LAN/encrypted cloud, with revision acknowledgements and
+PC-to-PC forwarding through the new desktop history sync. This build also includes the mobile
+workspace below. All **42 JVM tests**, Android lint, APK assembly, instrumentation APK compilation
+and debug signature verification passed. The stable school-account APK was replaced in place
+and read back at **39,520,824 bytes**; its name, parent folder and owner-only sharing were verified.
+SHA-256: `4d87c061c0932eac581c7ace3fb8d71dc9b5b44e35b309086a4a1fdf9e41ac64`.
+The local `dist/android/drive-upload.json` is marked `uploaded`, verified November 30 at
+16:33 UTC. See [two-PC and phone setup](PERSONAL_HUB_DEVICE_SYNC.md). Physical-phone and
+two-real-PC acceptance are separate from these deterministic build and delivery checks.
+
+November 30, 2026 delivery: **0.6.0, versionCode 9** adds desktop Tracking/Logging
+review and offline task/progress/reflection capture. See
+[setup and boundaries](PERSONAL_HUB_MOBILE_WORKSPACE.md). The existing stable APK
+was replaced in the school account and read back: **38,775,249 bytes**, SHA-256
+`81675f45484b6653b2e6d6bb6c12a32c68244f8bff3e15a4bb8ea3cf9a70d494`.
+Its name, folder and private owner-only sharing remain unchanged. All 39 JVM tests,
+lint and APK assembly passed; device-test APK compilation and APK signature verification
+passed. No phone/emulator was attached, so device execution remains pending.
+This delivery was built in an isolated checkout of baseline `e23a7dc` plus this mobile
+review/capture change. Concurrent schema-22/shared-history/phone-screen-time work is
+excluded. Its verified upload manifest is in the isolated checkout's
+`dist/android/drive-upload.json`, marked `uploaded` with verification time.
+
 The user authorized publishing updated companion APKs to **dafuh@illinois.edu** on
 November 24, 2026. The connected Drive profile was verified, the folder was created in
 that account's My Drive, and the current APK was uploaded and read back successfully.

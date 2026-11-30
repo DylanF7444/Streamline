@@ -122,7 +122,8 @@ object CloudRelay {
         val allowed = {
             network(context) && (!automatic || prefs.getBoolean("auto_sync", true)) &&
                 (kind != "locations" || prefs.getBoolean("location_transfer", false)) &&
-                (kind == "locations" || StepProfile.phone(context) == phone)
+                (kind != "phone_usage" || prefs.getBoolean("screen_time_transfer", false)) &&
+                (kind in setOf("locations", "phone_usage") || StepProfile.phone(context) == phone)
         }
         if (!allowed()) return null
         val store = CredentialStore(context, phone, cloud = true)

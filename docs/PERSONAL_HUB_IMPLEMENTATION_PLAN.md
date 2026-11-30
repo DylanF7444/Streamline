@@ -147,6 +147,25 @@ new cloud service.
 
 ## Information Architecture
 
+November 30, 2026: full Windows peers can opt into shared app/site/phone usage, metrics,
+travel and Places/visits through the existing encrypted folder transport. Schema 22 keeps
+original identities, revision-aware merging, deletion/restoration clocks and history-only
+source registrations without sharing collection permissions or vault material. Optional
+background exchange uses a device-vault secret and honors pause/lock/masking. Companion
+0.7.0 adds separately approved daily phone app totals over existing LAN/cloud delivery.
+This explicitly supersedes the older manual-only and history-exclusion boundaries when
+those new permissions are enabled. See `PERSONAL_HUB_DEVICE_SYNC.md` for setup and bounds.
+
+November 30, 2026: companion 0.6.0 adds an explicitly approved LAN desktop-review
+boundary and append-only mobile task/progress/reflection capture. It projects Tracking
+and Logging data into bounded, encrypted, seven-day offline phone downloads. Separate
+per-source read/capture grants, pinned TLS, lock/masking/pause gating and transactional
+replay receipts extend the previous upload-only companion boundary. Provider credentials,
+full message bodies and provider mutations remain excluded; desktop read/capture does
+not use the cloud relay. See `PERSONAL_HUB_MOBILE_WORKSPACE.md` for implemented scope,
+limits and setup. Earlier statements that usage/Places/Logging never transfer apply to
+the older transports; this explicit companion permission is the new exception.
+
 November 28, 2026: companion 0.5.0 and Metrics → Devices and transfer add opt-in encrypted
 cloud delivery for Android steps and separately approved travel across internet networks.
 This explicitly extends the LAN-only companion boundary through a user-hosted HTTPS server;

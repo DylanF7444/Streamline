@@ -139,15 +139,22 @@ class ScreenTimeRecorder:
             self.reset()
             self.app, self.start = app, now
         else:
-            self.save_checkpoint(now)
-            self.last_saved_at = now
-            self.state = "recording"
+            if self.save_checkpoint(now) is False:
+                # A peer may delete the current interval while collection stays
+                # enabled. Keep that identity suppressed and start future usage
+                # at this sample, without recreating the deleted interval.
+                self.reset()
+                self.app, self.start = app, now
+                self.last_saved_at = None
+            else:
+                self.last_saved_at = now
+                self.state = "recording"
         self.previous, self.tick = now, monotonic
         self.status = (
             "Recording · This PC" if self.state == "recording" else "Waiting for next sample"
         )
 
     def save_checkpoint(self, now):
-        self.repository.save(
+        return self.repository.save(
             ScreenTimeSession(session_id=self.session_id, app=self.app, start=self.start, end=now)
         )

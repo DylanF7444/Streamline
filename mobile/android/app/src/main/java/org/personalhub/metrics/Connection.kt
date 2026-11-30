@@ -24,11 +24,13 @@ class CredentialStore(
     context: Context,
     phone: Boolean = StepProfile.phone(context),
     cloud: Boolean = false,
+    storageName: String? = null,
 ) {
     private val prefs =
         context.getSharedPreferences(
-            (if (cloud) "cloud-" else "") +
-                (if (phone) "private-connection-phone" else "private-connection"),
+            storageName
+                ?: (if (cloud) "cloud-" else "") +
+                    (if (phone) "private-connection-phone" else "private-connection"),
             Context.MODE_PRIVATE,
         )
 
@@ -44,7 +46,7 @@ class CredentialStore(
                             )
                             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                            .build()
+                            .build(),
                     )
                 }
                 .generateKey()
@@ -55,7 +57,7 @@ class CredentialStore(
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val data = cipher.iv + cipher.doFinal(value.toString().toByteArray())
         check(
-            prefs.edit().putString("connection", Base64.getEncoder().encodeToString(data)).commit()
+            prefs.edit().putString("connection", Base64.getEncoder().encodeToString(data)).commit(),
         )
     }
 
@@ -104,7 +106,7 @@ class RootClient(private val connection: JSONObject) {
                 hostnameVerifier { _, session ->
                     val certificate = session.peerCertificates.first() as X509Certificate
                     MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString(
-                        ""
+                        "",
                     ) {
                         "%02x".format(it)
                     } == expected
@@ -123,12 +125,12 @@ class RootClient(private val connection: JSONObject) {
                                                 (it.isSiteLocalAddress ||
                                                     it.isLoopbackAddress ||
                                                     it.isLinkLocalAddress)
-                                        }
+                                        },
                                 ) {
                                     "Choose a root on your local network"
                                 }
                             }
-                    }
+                    },
                 )
                 connectTimeout(10, TimeUnit.SECONDS)
                 callTimeout(20, TimeUnit.SECONDS)
@@ -142,7 +144,7 @@ class RootClient(private val connection: JSONObject) {
             uri.scheme == "https" &&
                 uri.userInfo == null &&
                 uri.rawQuery == null &&
-                uri.rawFragment == null
+                uri.rawFragment == null,
         )
         require(uri.path.isNullOrEmpty() || uri.path == "/")
         val request =
@@ -158,13 +160,14 @@ class RootClient(private val connection: JSONObject) {
             val input = response.body!!.byteStream()
             val output = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(4096)
-            while (output.size() <= 65536) {
-                val count = input.read(buffer, 0, minOf(buffer.size, 65537 - output.size()))
+            val maximum = if (path == "/v1/mobile/query") 262144 else 65536
+            while (output.size() <= maximum) {
+                val count = input.read(buffer, 0, minOf(buffer.size, maximum + 1 - output.size()))
                 if (count < 0) break
                 output.write(buffer, 0, count)
             }
             val bytes = output.toByteArray()
-            check(bytes.size <= 65536)
+            check(bytes.size <= maximum)
             JSONObject(String(bytes))
         }
     }

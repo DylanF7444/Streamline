@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from personal_hub.metrics.contracts import DeviceEnrollment, MeasurementBatch
+from personal_hub.metrics.repository import receiver_revocation_key
 
 
 class ReceiverStartError(ValueError):
@@ -45,12 +46,22 @@ def _listen_error(error):
 
 class MetricsReceiver:
     def __init__(
-        self, repository, vault, settings_repository, *, blocked=lambda: False, locations=None
+        self,
+        repository,
+        vault,
+        settings_repository,
+        *,
+        blocked=lambda: False,
+        locations=None,
+        mobile=None,
+        phone_usage=None,
     ):
         self.repository, self.vault = repository, vault
         self.settings = settings_repository
         self.blocked = blocked
         self.locations = locations
+        self.mobile = mobile
+        self.phone_usage = phone_usage
         self.host, self.port = "127.0.0.1", 0
         self.thread = self.loop = self.runner = None
         self.enrollments = {}
@@ -207,7 +218,10 @@ class MetricsReceiver:
         app.router.add_post("/v1/pair", self._pair)
         app.router.add_post("/v1/measurements/batches", self._ingest)
         app.router.add_post("/v1/locations/batches", self._ingest_locations)
+        app.router.add_post("/v1/phone-usage/batches", self._ingest_phone_usage)
         app.router.add_get("/v1/status", self._status)
+        app.router.add_post("/v1/mobile/query", self._mobile_query)
+        app.router.add_post("/v1/mobile/capture", self._mobile_capture)
         self.runner = web.AppRunner(
             app, access_log=None, shutdown_timeout=2, handler_cancellation=True
         )
@@ -220,12 +234,16 @@ class MetricsReceiver:
         if self.blocked() or self.status != "Receiving":
             raise ValueError("start the receiver first")
         source = self.repository.source(source_id)
-        if source is None or source.revoked:
+        if source is None or source.revoked or source.history_only:
             raise ValueError("approve the source and permitted metrics first")
         token = secrets.token_urlsafe(32)
         with self.guard:
             self.enrollments.clear()
-            self.enrollments[token] = (source_id, time.monotonic() + 300)
+            self.enrollments[token] = (
+                source_id,
+                time.monotonic() + 300,
+                self.settings.get(receiver_revocation_key(source_id), False),
+            )
         host = f"[{self.host}]" if ":" in self.host else self.host
         return json.dumps(
             {
@@ -244,15 +262,24 @@ class MetricsReceiver:
         from aiohttp import web
 
         claim = DeviceEnrollment.model_validate(await request.json())
-        with self.guard:
+        with self.guard, self.repository.lock:
             entry = self.enrollments.pop(claim.token, None)
-            if not entry or entry[0] != claim.source_id or entry[1] < time.monotonic():
+            if (
+                not entry
+                or len(entry) != 3
+                or entry[0] != claim.source_id
+                or entry[1] < time.monotonic()
+                or entry[2] != self.settings.get(receiver_revocation_key(claim.source_id), False)
+            ):
                 return web.json_response({"error": "enrollment_expired"}, status=403)
             source = self.repository.source(claim.source_id)
-            if source is None or source.revoked or self.blocked():
+            if source is None or source.revoked or source.history_only or self.blocked():
                 return web.json_response({"error": "source_unavailable"}, status=403)
             credential = secrets.token_urlsafe(32)
+            if self.mobile:
+                self.mobile.disable(claim.source_id)
             self.vault.set(self._credential_name(claim.source_id), credential)
+            self.settings.set(receiver_revocation_key(claim.source_id), False)
         return web.json_response({"source_id": claim.source_id, "credential": credential})
 
     def _authorize(self, request):
@@ -260,7 +287,12 @@ class MetricsReceiver:
         if len(source_id) > 128:
             return None
         source = self.repository.source(source_id)
-        if source is None or source.revoked:
+        if (
+            source is None
+            or source.revoked
+            or source.history_only
+            or self.settings.get(receiver_revocation_key(source_id), False)
+        ):
             return None
         expected = self.vault.get(self._credential_name(source_id))
         given = request.headers.get("Authorization", "").removeprefix("Bearer ")
@@ -303,6 +335,27 @@ class MetricsReceiver:
             return web.json_response({"error": "location_not_approved"}, status=403)
         return web.json_response(result)
 
+    async def _ingest_phone_usage(self, request):
+        from aiohttp import web
+
+        from personal_hub.phone_usage import PhoneUsageBatch
+
+        source_id = self._authorize(request)
+        if source_id is None:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        batch = PhoneUsageBatch.model_validate(await request.json())
+        if batch.source_id != source_id:
+            return web.json_response({"error": "source_mismatch"}, status=403)
+        if self.phone_usage is None:
+            return web.json_response({"error": "unavailable"}, status=404)
+        try:
+            result = self.phone_usage.ingest(
+                batch, allowed=lambda: self.accepting and not self.blocked()
+            )
+        except PermissionError:
+            return web.json_response({"error": "phone_usage_not_approved"}, status=403)
+        return web.json_response(result)
+
     async def _status(self, request):
         from aiohttp import web
 
@@ -310,14 +363,41 @@ class MetricsReceiver:
             return web.json_response({"error": "unauthorized"}, status=401)
         return web.json_response({"format": "personal-hub-metrics-v1", "state": "ready"})
 
+    async def _mobile_request(self, request, operation):
+        from aiohttp import web
+
+        source = self._authorize(request)
+        if source is None:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        if self.mobile is None:
+            return web.json_response({"error": "unavailable"}, status=404)
+        payload = await request.json()
+        try:
+            result = getattr(self.mobile, operation)(
+                source, payload, allowed=lambda: self.accepting and not self.blocked()
+            )
+        except PermissionError:
+            return web.json_response({"error": "mobile_not_approved"}, status=403)
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+    async def _mobile_query(self, request):
+        return await self._mobile_request(request, "query")
+
+    async def _mobile_capture(self, request):
+        return await self._mobile_request(request, "capture")
+
     def revoke(self, source_id):
         with self.guard:
+            if self.mobile:
+                self.mobile.disable(source_id)
             self.repository.revoke(source_id)
             self.vault.delete(self._credential_name(source_id))
             self.enrollments.clear()
 
     def delete_source(self, source_id):
         with self.guard:
+            if self.mobile:
+                self.mobile.disable(source_id)
             # Block ingestion durably before removing the device's local credential.
             result = self.repository.delete_source(source_id, apply=True)
             self.enrollments.clear()

@@ -1,5 +1,10 @@
 # Personal Hub Places implementation
 
+November 30, 2026: separately enabled Places sharing can exchange saved pins and visits
+between full PC hubs through the existing protected folder transport. No map tiles, browser
+state or renderer settings are shared. See `PERSONAL_HUB_DEVICE_SYNC.md`; this explicitly
+extends the original shared-folder exclusion below.
+
 Implemented October 29, 2026. Places is a Logging page with worldwide online maps and local
 place/visit records. It preserves the independently developed Daily overview work in this
 checkout and adds no Assistant or AI dependency.

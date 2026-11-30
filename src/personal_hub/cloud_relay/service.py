@@ -28,9 +28,18 @@ from personal_hub.metrics.repository import cloud_revocation_key
 
 class CloudRelayService:
     def __init__(
-        self, metrics, locations, vault, settings, *, blocked=lambda: False, transport=request
+        self,
+        metrics,
+        locations,
+        vault,
+        settings,
+        *,
+        blocked=lambda: False,
+        transport=request,
+        phone_usage=None,
     ):
         self.metrics, self.locations = metrics, locations
+        self.phone_usage = phone_usage
         self.vault, self.settings = vault, settings
         self.blocked, self.transport = blocked, transport
         self.status = "Cloud relay: Not configured"
@@ -80,7 +89,7 @@ class CloudRelayService:
             raise RelayError("Resume network refresh and unlock Hub before relay setup.")
         origin = relay_origin(origin)
         active = self.metrics.source(source)
-        if active is None or active.revoked:
+        if active is None or active.revoked or active.history_only:
             raise RelayError("Register and select an active source first.")
         if source in self.sources():
             raise RelayError("Disconnect the existing relay for this source before pairing again.")
@@ -96,7 +105,7 @@ class CloudRelayService:
         # must not leave an inaccessible live mailbox on the server.
         with self.metrics.lock, self._guard:
             active = self.metrics.source(source)
-            if active is None or active.revoked:
+            if active is None or active.revoked or active.history_only:
                 raise RelayError(
                     "Source was revoked during setup. Register an active source first."
                 )
@@ -243,6 +252,11 @@ class CloudRelayService:
         elif data["kind"] == "locations":
             batch = LocationBatch.model_validate(data["batch"])
             repo = self.locations
+        elif data["kind"] == "phone_usage" and self.phone_usage is not None:
+            from personal_hub.phone_usage import PhoneUsageBatch
+
+            batch = PhoneUsageBatch.model_validate(data["batch"])
+            repo = self.phone_usage
         else:
             raise ValueError("unsupported batch type")
         if batch.source_id != config["source_id"]:

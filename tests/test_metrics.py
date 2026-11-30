@@ -375,7 +375,7 @@ def test_schema20_migration_and_deleted_device_backup(tmp_path):
     )
     assert len(repo.sources()) == 1
     database.restore(backup)
-    assert database._validate_database_file(database.path) == 21
+    assert database._validate_database_file(database.path) == 22
     assert not repo.sources() and repo.source("phone").revoked
     with pytest.raises(ValueError):
         repo.ingest(batch(steps(300, 2)))

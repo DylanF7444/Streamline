@@ -215,12 +215,16 @@ def build_hub_container(
             diagnostics=diagnostics,
         )
         from personal_hub.metrics.receiver import MetricsReceiver
+        from personal_hub.mobile import MobileWorkspace
 
+        controller.mobile_workspace = MobileWorkspace(controller)
         controller.metrics_receiver = MetricsReceiver(
             controller.metrics_repository,
             secret_vault,
             settings_repository,
             locations=controller.location_repository,
+            mobile=controller.mobile_workspace,
+            phone_usage=controller.phone_usage_repository,
             blocked=lambda: (
                 controller.is_closed
                 # The relay consumer role blocks provider requests, not
@@ -236,6 +240,7 @@ def build_hub_container(
             controller.location_repository,
             secret_vault,
             settings_repository,
+            phone_usage=controller.phone_usage_repository,
             blocked=lambda: (
                 controller.is_closed
                 or controller.network_refresh_paused

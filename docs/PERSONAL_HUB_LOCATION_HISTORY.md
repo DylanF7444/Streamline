@@ -1,5 +1,10 @@
 # Location recording and daily/weekly travel history
 
+November 30, 2026: precise travel can additionally be forwarded between PC hubs through
+separately enabled history sharing on both PCs. Original phone source/sample identities
+and deletion suppression remain intact; direct phone receipt permissions stay local.
+See `PERSONAL_HUB_DEVICE_SYNC.md`; this extends the shared-folder exclusion below.
+
 November 28, 2026: separately approved travel can also use the opt-in **Encrypted cloud relay** mode. Existing phone and PC travel permissions remain required. See [cloud relay setup and privacy](PERSONAL_HUB_CLOUD_RELAY.md). LAN-only statements below apply to LAN mode.
 
 Personal Hub Companion 0.3.0 adds optional phone location recording alongside steps.
@@ -140,7 +145,8 @@ markers have no coordinates and are included in backups so retries remain suppre
 
 Location data/permissions are included in database backups and restore; explicit local JSON
 export includes retained coordinates. Restoring a backup restores its then-current historical
-state and deletion markers. Location history never enters shared-folder sync, provider relay,
+state and deletion markers. Separate travel sharing may copy history between PC hubs.
+Location history never enters the provider relay,
 operational logs, diagnostic payloads or notifications. Masking/lock clears the native table,
 route preview and browser overlay. Exported files, older backups and phone copies have their
 own lifecycle and must be deleted separately.

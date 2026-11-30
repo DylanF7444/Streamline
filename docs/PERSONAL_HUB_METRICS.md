@@ -1,5 +1,10 @@
 # Personal metrics center
 
+November 30, 2026: separately enabled shared history forwards received metrics/travel to
+other full PC hubs. Copied sources are history-only and cannot pair/upload directly until
+explicitly approved locally. Phone app totals have their own receipt permission and storage;
+they are not numeric step metrics. See `PERSONAL_HUB_DEVICE_SYNC.md` for setup and deletion.
+
 November 28, 2026: companion 0.5.0 adds separately selected **Encrypted cloud relay**
 for steps and independently approved travel across internet networks. A private self-hosted
 HTTPS mailbox holds ciphertext until PC-confirmed import; cellular/VPN need separate phone
@@ -180,7 +185,8 @@ their own explicit deletion outside Hub.
 Database backup/restore and explicit local JSON export include metrics. Restoring a backup
 restores its historical state, including its then-current suppression markers. Device TLS
 keys and credentials remain in the local vault and are excluded from data export and sync.
-Metrics are excluded from existing shared-state sync and the provider collector relay.
+Metrics stay outside shared-state sync unless their separate history-sharing category is
+enabled. They remain excluded from the provider collector relay.
 Operational logs and diagnostics never contain measurement values or payloads.
 
 ## Custom sources and API

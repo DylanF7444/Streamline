@@ -417,6 +417,9 @@ class MetricsPage(QWidget):
         self.permissions_button = self.button(
             devices, "Edit selected source permissions", self.permissions
         )
+        self.mobile_button = self.button(
+            devices, "Desktop access for companion…", self.mobile_permissions
+        )
         self.travel_button = self.button(
             devices, "Review travel permissions", self.review_device_travel
         )
@@ -682,6 +685,8 @@ class MetricsPage(QWidget):
         self.cloud_pairing.clear()
         self.cloud_status.clear()
         if self.controller:
+            if hasattr(self.controller, "mobile_workspace"):
+                self.controller.mobile_workspace.hidden = private
             self.controller.metrics_locked = locked
             if self.controller.metrics_cloud_relay:
                 self.controller.metrics_cloud_relay.presentation_hidden = private
@@ -783,7 +788,11 @@ class MetricsPage(QWidget):
             values = (
                 source.name,
                 source.source_id,
-                "Revoked" if source.revoked else "Approved",
+                "Revoked"
+                if source.revoked
+                else "Shared history"
+                if source.history_only
+                else "Approved",
                 metrics,
                 "Blocked" if source.revoked else "Allowed" if travel else "Not allowed",
                 self.received_time(source),
@@ -833,6 +842,7 @@ class MetricsPage(QWidget):
         active = source is not None and not source.revoked
         self.copy_device_button.setEnabled(source is not None)
         self.permissions_button.setEnabled(active)
+        self.mobile_button.setEnabled(active)
         self.travel_button.setEnabled(source is not None)
         self.revoke_button.setEnabled(active)
         self.delete_device_button.setEnabled(source is not None)
@@ -844,6 +854,12 @@ class MetricsPage(QWidget):
             and not self.receiver.blocked()
         )
         if source:
+            mobile = getattr(self.controller, "mobile_workspace", None)
+            grant = mobile.permissions(identifier) if mobile else {}
+            mobile_status = (
+                f"Read {'allowed' if grant.get('read') else 'off'} · "
+                f"Capture {'allowed' if grant.get('capture') else 'off'}"
+            )
             enabled, days = self.controller.location_repository.permission(identifier)
             travel = (
                 "Blocked (source revoked)"
@@ -858,6 +874,7 @@ class MetricsPage(QWidget):
                 f"Travel: {travel} · Location retention: {days} days\n"
                 f"Reporting timezone: {source.reporting_timezone or 'Not reported'}\n"
                 f"Last metrics received: {self.received_time(source)}"
+                f"\nCompanion desktop access: {mobile_status}"
             )
         else:
             self.device_status.clear()
@@ -1075,6 +1092,51 @@ class MetricsPage(QWidget):
             self.dialogs.remove(dialog)
             dialog.deleteLater()
 
+    def mobile_permissions(self):
+        source = self.selected_device_id()
+        workspace = getattr(self.controller, "mobile_workspace", None)
+        if not source or workspace is None or self.private or self.locked:
+            return
+        current = workspace.permissions(source)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Companion desktop access")
+        dialog.resize(600, 400)
+        layout = QVBoxLayout(dialog)
+        explanation = QLabel(
+            "Pair this source first, then approve access here. Read access includes tasks, "
+            "calendar, alerts, news, message previews, source health, private reflections, app/site usage, metrics, saved places "
+            "and travel coordinates. The phone keeps encrypted offline copies for up to seven "
+            "days. Revocation stops future transfers; clear downloaded data on the phone to "
+            "erase existing copies. Capture creates local tasks, progress and reflections. "
+            "No provider accounts or credentials are shared. Internet relay is not used."
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        read = QCheckBox("Allow reading desktop tracking and logging data")
+        capture = QCheckBox("Allow sending new tasks, progress and reflections")
+        read.setChecked(current["read"])
+        capture.setChecked(current["capture"])
+        layout.addWidget(read)
+        layout.addWidget(capture)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        self.dialogs.append(dialog)
+        try:
+            if (
+                dialog.exec() == QDialog.DialogCode.Accepted
+                and not self.private
+                and not self.locked
+            ):
+                workspace.configure(source, read=read.isChecked(), capture=capture.isChecked())
+                self.device_selected()
+        finally:
+            self.dialogs.remove(dialog)
+            dialog.deleteLater()
+
     def permissions(self):
         source = self.controller.metrics_repository.source(self.selected_device_id())
         if source:
@@ -1180,7 +1242,8 @@ class MetricsPage(QWidget):
                 "Delete device and local history",
                 f"Delete {source.name} ({identifier}) from this PC?\n\n"
                 f"This removes its registration and pairing, {counts['metrics']:,} metric records "
-                f"and {counts['locations']:,} location samples. This cannot be undone here.\n\n"
+                f"and {counts['locations']:,} location samples, plus {counts.get('phone_usage', 0):,} "
+                "phone app totals. This cannot be undone here.\n\n"
                 "The phone, exported files and existing backups keep their copies. "
                 "Old imports stay blocked. To use this source ID again, register it explicitly "
                 "and pair it again.\n\nUse Revoke instead to keep its history.",

@@ -1,5 +1,28 @@
 # Personal Hub privacy and data boundary
 
+November 30, 2026 shared-device extension: [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md)
+adds separate, initially off folder-sharing choices for PC/phone usage, metrics, precise travel
+and Places/visits. Schema 22 preserves native histories and content-free ownership/deletion
+metadata. Imported source registrations are history-only; collection permissions and credentials
+never replicate. Optional automatic sync saves its passphrase only in the local DPAPI vault,
+bound to folder, protection and profile, and pauses before access on lock, masking or network
+pause. Companion 0.7.0 can send retained phone app totals with separate phone and PC approval
+through existing LAN/encrypted cloud delivery. Revocation clears PC receipt permission. Copies
+already delivered and backups require their own deletion. This supersedes the older manual-only,
+phone-local and shared-history exclusions below only for explicitly enabled categories.
+
+November 30, 2026: [Companion desktop review](PERSONAL_HUB_MOBILE_WORKSPACE.md) adds
+separately approved reading of bounded Tracking/Logging display data, including private
+writing, message previews, app/site usage and geographic coordinates, over the existing
+pinned LAN receiver. Downloads/drafts/capture queues use Android Keystore encryption
+and disabled backup; downloaded pages expire after seven days. Separate append-only
+capture approval permits new tasks, progress and reflections. Lock, masking and network
+pause block this boundary. Revoking access prevents future transfers; clear downloaded
+data on the phone to erase existing offline copies. This is an explicit exception to
+older local-only usage/Places/Logging transfer statements below, and adds no shared-folder,
+provider-relay or internet-relay transfer by that workspace feature. Phone screen-time delivery
+uses the separate permission described above.
+
 November 28, 2026: opt-in encrypted companion cloud delivery extends the earlier file/LAN-only boundary for steps and separately approved travel. A user-hosted HTTPS relay stores ciphertext for up to 30 days; its operator sees IP addresses, sizes and timing, but receives no content keys. Separate per-source upload/read credentials, authenticated PC import receipts, DPAPI/Keystore key storage, pause/lock gating and cellular/VPN opt-in apply. Local JSON export, shared-folder/provider relay and phone screen-time boundaries remain unchanged. See [encrypted cloud relay](PERSONAL_HUB_CLOUD_RELAY.md) for pairing-secret risks, retention, deletion and hosting.
 
 Personal Hub is local-first and uses a data, credential, process, installer, and update
@@ -13,7 +36,9 @@ Usage access and **Enable screen time**. Only daily package/duration totals and 
 activity checkpoint remain in a private phone database, retained for 30 days and excluded
 from Android backup/device transfer. No screen content, text, URLs or notification bodies
 are read. Pause skips future time; confirmed deletion clears history and pauses recording.
-No phone screen-time data is transferred to Windows, Drive, providers or shared sync.
+Phone screen-time delivery requires separate phone and PC approval. Forwarding received totals
+to other PCs additionally requires usage sharing there. APK-distribution Drive and providers
+never receive these totals.
 See `PERSONAL_HUB_ANDROID_SCREEN_TIME.md` for collection, revocation and accuracy behavior.
 
 Browser site recording starts with Hub by default on Windows, with a separate visible
@@ -21,7 +46,8 @@ startup opt-out. Its Chrome/Edge/Brave extension still requires explicit enablem
 browser permissions. It reads the
 active tab address transiently and sends only its hostname through a local native-messaging
 helper. No full URL, title, page content or history is retained. Hostnames and intervals are
-private local data included in backup/export and excluded from sync/relay/Metrics/logs.
+private data included in backup/export. Explicit usage sharing may copy intervals to other PCs;
+browser settings remain local. Provider relay, Metrics and logs exclude these intervals.
 Masking hides presentation; lock, restore and shutdown revoke recording. See
 `PERSONAL_HUB_BROWSER_TIME.md` for permissions, mailbox expiry, exclusions and deletion.
 
@@ -41,14 +67,16 @@ Windows collection reads foreground executable basenames and input idle time
 every five seconds. It never reads window titles, typed text, screenshots or browser URLs.
 Idle/lock/unavailable samples and interrupted sampling leave gaps. Records and local app
 rules/exclusions stay in Hub's database, retained until explicit deletion, included in backup,
-restore and explicit JSON export, and excluded from all shared-folder sync, provider relay,
-Metrics transfer, audit payloads, operational logs and diagnostics. Privacy masking hides
+restore and explicit JSON export. Usage sharing may copy intervals to other PCs; recording
+settings remain local. Provider relay, Metrics transfer, audit payloads, logs and diagnostics
+exclude this history. Privacy masking hides
 history and controls; session lock also suppresses collection. Tray start/pause is independent
 from network pause. See `PERSONAL_HUB_SCREEN_TIME.md` for accuracy and deletion semantics.
 
 Places and dated visit history are Hub-native local data in schema 15 (`hub_places` and
 `hub_visits`). They are kept until explicit deletion, participate in database backup/restore
-and JSON export, and are excluded from shared-folder sync and the provider relay. Deleting a
+and JSON export. Separate Places sharing may exchange them through the shared folder;
+the provider relay excludes them. Deleting a
 place explicitly deletes its visits; individual visits can also be deleted. Ordinary
 retention and completed-task cleanup do not affect either table. Full data-root deletion
 removes them with the rest of the Hub database.
@@ -226,8 +254,9 @@ the Logging pages and clear visible writing controls after flushing local drafts
 
 The optional **Sync across devices** feature uses a user-selected folder as a file transport.
 Each device writes its own bounded local-state shard beneath `.personal-hub-sync`; the snapshot
-is encrypted with a passphrase-derived Scrypt key and AES-256-GCM. The passphrase is held only
-for the explicit sync operation. The default is **Passphrase encryption (recommended)**.
+is encrypted with a passphrase-derived Scrypt key and AES-256-GCM. Manual operations hold the
+passphrase for that operation. Explicit automatic-sync setup instead protects it in the local
+Windows vault, bound to folder/protection/profile. The default is **Passphrase encryption (recommended)**.
 An explicit **No passphrase (unencrypted)** choice writes plaintext local-state and relay
 bundles: anyone with folder access can read or modify them. Schema, identity, size, retention,
 and collection checks still apply, but plaintext has no authentication or confidentiality.

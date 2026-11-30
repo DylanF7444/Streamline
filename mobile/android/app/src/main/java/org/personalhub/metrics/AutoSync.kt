@@ -76,6 +76,7 @@ object AutoSync {
         networkAvailable: () -> Boolean = { transferNetwork(context) },
         steps: suspend () -> Unit = { Collector(context).transferPending(automatic = true) },
         travel: suspend () -> Unit = { LocationHistory.sync(context, automatic = true) },
+        usage: suspend () -> Unit = { ScreenTimeTransfer.sync(context, automatic = true) },
     ): String? =
         guard.withLock {
             val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
@@ -84,7 +85,7 @@ object AutoSync {
             if (!networkAvailable()) return null
             prefs.edit().putLong("last_auto_attempt", now).commit()
             var failed = false
-            for (transfer in listOf(steps, travel)) {
+            for (transfer in listOf(steps, travel, usage)) {
                 // A user can pause transfers while an earlier batch is in flight.
                 if (
                     !prefs.getBoolean("auto_sync", true) ||
@@ -102,7 +103,7 @@ object AutoSync {
             val message =
                 if (failed)
                     "Auto sync could not reach or authenticate with the destination. Readings stay queued; retrying at the next interval. Check the connection and pairing."
-                else "Auto sync checked queued steps and any permitted travel uploads."
+                else "Auto sync checked steps and separately permitted travel and screen-time uploads."
             prefs.edit().putString("last_auto_status", message).apply()
             message
         }

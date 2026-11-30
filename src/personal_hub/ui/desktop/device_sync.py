@@ -1,0 +1,306 @@
+"""Desktop peer setup and source-separated shared usage review."""
+
+from PySide6.QtCore import QDate, QSignalBlocker, Qt, QTimer
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFormLayout,
+    QGroupBox,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+from personal_hub.sync.automation import SyncAutomation
+from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
+
+
+def label(text):
+    view = QLabel(text)
+    view.setWordWrap(True)
+    view.setTextFormat(Qt.TextFormat.PlainText)
+    return view
+
+
+class DeviceSyncCoordinator:
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+        self.hub, self.window = coordinator.container.controller, coordinator.window
+        self.automation = SyncAutomation(self.hub, coordinator.container.secret_vault)
+        self.hub.sync_automation = self.automation
+        self.panel = QGroupBox("Device sync")
+        self.panel.setAccessibleName("Shared history and automatic sync")
+        layout = QVBoxLayout(self.panel)
+        layout.addWidget(
+            label(
+                "Both PCs can collect, edit and review data independently. Choose the same shared folder "
+                "and protection on each PC above. Enable each history category on both PCs. "
+                "Usage includes PC apps/websites and received daily phone app totals; metrics "
+                "include phone steps. "
+                "Collection settings, credentials and source permissions stay on their original PC. "
+                "Turning sharing off leaves previously shared copies in place."
+            )
+        )
+        self.categories = {}
+        for category, title in (
+            ("usage", "Share PC and phone usage"),
+            ("metrics", "Share received metrics"),
+            ("travel", "Share precise travel history"),
+            ("places", "Share saved Places and visits"),
+        ):
+            box = QCheckBox(title)
+            box.setChecked(
+                self.hub.settings_repository.get("sync.history." + category, False) is True
+            )
+            box.toggled.connect(
+                lambda enabled, category=category: self.hub.history_sync.configure(
+                    category, enabled
+                )
+            )
+            layout.addWidget(box)
+            self.categories[category] = box
+        self.automatic = QCheckBox("Automatic folder sync on this PC")
+        self.automatic.setChecked(self.hub.settings_repository.get("sync.automatic", False) is True)
+        layout.addWidget(self.automatic)
+        self.interval = WheelSafeComboBox()
+        self.interval.setAccessibleName("Automatic desktop sync interval")
+        for minutes in (1, 5, 15, 30, 60):
+            self.interval.addItem(f"Every {minutes} minute(s)", minutes)
+        self.interval.setCurrentIndex(
+            max(
+                0,
+                self.interval.findData(
+                    self.hub.settings_repository.get("sync.automatic_interval", 5)
+                ),
+            )
+        )
+        layout.addWidget(self.interval)
+        layout.addWidget(
+            label(
+                "To enable, enter the existing sync passphrase above, then Save automatic sync. "
+                "Hub protects it in this PC's Windows vault. Automatic sync pauses on lock, privacy "
+                "masking and network pause, and retries at the chosen interval while Hub runs in the tray."
+            )
+        )
+        save = QPushButton("Save automatic sync")
+        save.clicked.connect(self.save)
+        layout.addWidget(save)
+        self.status = label("")
+        self.status.setAccessibleName("Automatic desktop sync status")
+        layout.addWidget(self.status)
+        self.phone = WheelSafeComboBox()
+        self.phone.setSizeAdjustPolicy(
+            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.phone.setMinimumContentsLength(14)
+        self.phone.setAccessibleName("Phone source for screen-time receipt")
+        layout.addWidget(label("Separate permission to receive phone screen time on this PC:"))
+        layout.addWidget(self.phone)
+        self.phone_allowed = QCheckBox("Receive phone app usage")
+        self.phone.currentIndexChanged.connect(self.phone_changed)
+        layout.addWidget(self.phone_allowed)
+        self.phone_status = label("")
+        layout.addWidget(self.phone_status)
+        approve = QPushButton("Save phone usage permission")
+        approve.clicked.connect(self.approve_phone)
+        layout.addWidget(approve)
+        target = self.window.page_widgets["Settings"].widget()
+        target.layout().addWidget(self.panel)
+        self.usage = SharedUsagePanel(self.hub)
+        self.window.screen_time_page.shared_usage = self.usage
+        self.window.screen_time_page.layout_box.addWidget(self.usage)
+        self.window.logging_workspace.privacy_changed.connect(self.privacy_changed)
+        self.timer = QTimer(self.window)
+        self.timer.setInterval(1000)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start()
+        self.tick()
+
+    def save(self):
+        if not self.window.logging_workspace.flush():
+            return
+        passphrase = self.window.sync_passphrase_input.text()
+        self.window.clear_sync_passphrase()
+        try:
+            self.automation.request_configure(
+                self.automatic.isChecked(), self.interval.currentData(), passphrase
+            )
+        except (ValueError, RuntimeError):
+            self.automation.status = "Wait for the active sync, then retry setup."
+        self.status.setText(self.automation.status)
+
+    def private(self):
+        return self.hub.metrics_locked or self.hub.settings.privacy_masking
+
+    def phone_changed(self):
+        self.phone_allowed.setChecked(
+            bool(self.phone.currentData())
+            and self.hub.phone_usage_repository.permission(self.phone.currentData())
+        )
+
+    def approve_phone(self):
+        if self.private():
+            return
+        try:
+            self.hub.phone_usage_repository.configure(
+                self.phone.currentData(), self.phone_allowed.isChecked()
+            )
+            self.phone_status.setText("Phone screen-time permission saved on this PC.")
+        except (ValueError, RuntimeError):
+            self.phone_status.setText(
+                "Register or explicitly approve this source's metric permissions on this PC first."
+            )
+
+    def privacy_changed(self, *_):
+        if self.private() or (_ and _[0] is True):
+            self.usage.clear_private()
+            self.phone.clear()
+
+    def tick(self):
+        if self.hub.is_closed:
+            return
+        self.privacy_changed()
+        self.panel.setEnabled(not self.private())
+        if not self.private():
+            sources = [
+                (s.source_id, s.name)
+                for s in self.hub.metrics_repository.sources()
+                if not s.revoked
+            ]
+            values = [
+                (self.phone.itemData(i), self.phone.itemText(i)) for i in range(self.phone.count())
+            ]
+            expected = [(s, f"{n} · {s}") for s, n in sources]
+            if values != expected:
+                chosen = self.phone.currentData()
+                with QSignalBlocker(self.phone):
+                    self.phone.clear()
+                    for s, text in expected:
+                        self.phone.addItem(text, s)
+                    self.phone.setCurrentIndex(max(0, self.phone.findData(chosen)))
+                self.phone_changed()
+        if self.automation.completed and not self.private() and not self.hub.network_refresh_paused:
+            self.automation.completed = False
+            if not self.private():
+                self.coordinator.render_all()
+                self.usage.refresh()
+        self.automation.tick()
+        self.status.setText(self.automation.status)
+
+    def close(self):
+        self.timer.stop()
+        self.automation.close()
+
+
+class SharedUsagePanel(QGroupBox):
+    def __init__(self, hub):
+        super().__init__("Usage by device")
+        self.hub = hub
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            label(
+                "Review each PC and the phone separately. App and website time overlap. "
+                "Simultaneous use on multiple devices is device usage, not elapsed time worked. "
+                "Phone days retain their recorded timezone. Metrics and Travel use their existing pages."
+            )
+        )
+        form = QFormLayout()
+        self.start = WheelSafeDateEdit(QDate.currentDate().addDays(-6))
+        self.end = WheelSafeDateEdit(QDate.currentDate())
+        self.device = WheelSafeComboBox()
+        self.device.setSizeAdjustPolicy(
+            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.device.setMinimumContentsLength(14)
+        self.device.addItem("All devices", None)
+        for title, control in (
+            ("From", self.start),
+            ("Through", self.end),
+            ("Device", self.device),
+        ):
+            control.setAccessibleName("Shared usage " + title)
+            form.addRow(title, control)
+        layout.addLayout(form)
+        refresh = QPushButton("Refresh usage by device")
+        refresh.clicked.connect(self.refresh)
+        layout.addWidget(refresh)
+        self.table = QTableWidget(0, 4)
+        self.table.setAccessibleName("Usage by original device")
+        self.table.setHorizontalHeaderLabels(["Device", "Kind", "App or website", "Minutes"])
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.setMinimumHeight(180)
+        layout.addWidget(self.table)
+        self.status = label("Choose dates and Refresh to review collected history by device.")
+        layout.addWidget(self.status)
+        remove = QPushButton("Preview phone usage deletion")
+        remove.clicked.connect(self.delete_phone)
+        layout.addWidget(remove)
+
+    def private(self):
+        return self.hub.metrics_locked or self.hub.settings.privacy_masking
+
+    def clear_private(self):
+        self.table.setRowCount(0)
+        self.device.clear()
+        self.device.addItem("All devices", None)
+        self.status.setText("Usage is hidden.")
+
+    def refresh(self):
+        if self.private():
+            self.clear_private()
+            return
+        start, end = self.start.date().toPython(), self.end.date().toPython()
+        if end < start or (end - start).days > 365:
+            self.status.setText("Choose a range of up to 366 days.")
+            return
+        values = self.hub.history_sync.usage_summary(start, end, self.hub.settings.default_timezone)
+        selected = self.device.currentData()
+        names = {
+            s.source_id: f"{s.name} · {s.source_id}" for s in self.hub.metrics_repository.sources()
+        }
+        local = self.hub.sync_service.device_id()
+        for source, _, _ in values:
+            names.setdefault(source, ("This PC" if source == local else "PC") + " · " + source)
+        with QSignalBlocker(self.device):
+            self.device.clear()
+            self.device.addItem("All devices", None)
+            for source in sorted({key[0] for key in values}):
+                self.device.addItem(names[source], source)
+            self.device.setCurrentIndex(max(0, self.device.findData(selected)))
+        rows = sorted(
+            (key, value) for key, value in values.items() if not selected or key[0] == selected
+        )
+        self.table.setRowCount(len(rows))
+        kinds = {"app_usage": "PC apps", "site_usage": "PC websites", "phone_usage": "Phone apps"}
+        for index, ((source, kind, app), seconds) in enumerate(rows):
+            for column, text in enumerate((names[source], kinds[kind], app, f"{seconds / 60:.2f}")):
+                self.table.setItem(index, column, QTableWidgetItem(text))
+        self.status.setText(
+            f"{len(rows)} device/app groups. App/site and cross-device durations can overlap."
+        )
+
+    def delete_phone(self):
+        if self.private():
+            return
+        start, end, source = (
+            self.start.date().toPython(),
+            self.end.date().toPython(),
+            self.device.currentData(),
+        )
+        count = self.hub.phone_usage_repository.delete(start, end, source_id=source)
+        if (
+            count
+            and QMessageBox.question(
+                self,
+                "Delete phone screen time?",
+                f"Delete {count} received daily app totals? Shared deletion propagates when usage sync is enabled. Phone originals and backups remain.",
+            )
+            == QMessageBox.StandardButton.Yes
+            and not self.private()
+        ):
+            self.hub.phone_usage_repository.delete(start, end, source_id=source, apply=True)
+            self.refresh()

@@ -60,6 +60,7 @@ class StepsUiTest {
                 Instant.now(),
             )
             ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Phone & connection").performClick()
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText("1,234").fetchSemanticsNodes().isNotEmpty()
                 }
@@ -79,6 +80,7 @@ class StepsUiTest {
     @Test
     fun missingStepsStayUnavailableAndSettingsOfferBothSources() {
         ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Phone & connection").performClick()
             compose.onNodeWithText("No steps recorded yet").assertIsDisplayed()
             compose
                 .onNodeWithText("Connect to Personal Hub / Settings")

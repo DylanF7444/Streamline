@@ -49,6 +49,7 @@ class TravelUiTest {
                 .locations()
                 .put(LocationPoint(id, now, payload.toString()))
             ActivityScenario.launch(MainActivity::class.java).use {
+            compose.onNodeWithText("Phone & connection").performClick()
                 compose
                     .onNodeWithText("Start travel recording")
                     .performScrollTo()
