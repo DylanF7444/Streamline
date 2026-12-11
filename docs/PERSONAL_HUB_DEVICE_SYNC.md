@@ -2,8 +2,9 @@
 
 Implemented November 30, 2026. Use Companion **0.7.1 (versionCode 11)**, including durable
 delivery-cache deletion. Companion 0.7.0 introduced separately approved
-phone screen-time delivery. Desktop schema 22 adds phone totals and content-free shared-history
-metadata. Both Windows installations remain full, independently useful hubs with separate
+phone screen-time delivery. Desktop schema 23 adds task, calendar, Activity, Reflection, Places
+and visit origin labels to the existing phone totals and content-free shared-history metadata.
+Both Windows installations remain full, independently useful hubs with separate
 databases and vaults. No AI, Personal Hub account, public desktop port or always-on PC is needed.
 
 ## Set up both PCs
@@ -29,6 +30,12 @@ databases and vaults. No AI, Personal Hub account, public desktop port or always
    saves the secret only in that Windows user's Hub DPAPI vault. The field is cleared.
    Hub must remain running, including in its tray. Folder, profile or protection changes
    require enabling automatic sync again. Disabling it removes the saved secret for its context.
+
+Under **Device sync**, the connection-health summary shows the last successful shared-folder
+exchange, peer and record counts, provider snapshot transfers and collector PC, and whether network
+settings are pausing transfers. The phone screen-time line shows whether receipt is approved on
+this PC and when its last upload arrived. A configured connection with no successful exchange is
+shown as unverified; folder errors are shown as needing attention.
 
 Leave the provider role at **This device only** and connect provider accounts independently
 if both PCs should refresh their own providers. That role does not disable shared history.

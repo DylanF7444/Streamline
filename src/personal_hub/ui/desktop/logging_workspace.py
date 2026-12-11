@@ -33,6 +33,7 @@ from personal_hub.ui.desktop.controls import (
     WheelSafeSpinBox,
 )
 from personal_hub.ui.desktop.daily_overview import DailyOverview
+from personal_hub.ui.desktop.device_labels import device_origin_label
 from personal_hub.ui.desktop.readable import ReadableDetails, ReadableList, present_item
 from personal_hub.ui.desktop.status_label import StatusLabel
 from personal_hub.ui.desktop.weekly_review import WeeklyReviewPage
@@ -315,6 +316,7 @@ class LoggingWorkspace(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.timezone = "UTC"
+        self.local_device_id = ""
         self.masked = False
         self.tasks: tuple[tuple[str, str], ...] = ()
         self.lists: tuple[tuple[str, str], ...] = ()
@@ -445,6 +447,10 @@ class LoggingWorkspace(QObject):
         line.addWidget(self.reflection_date)
         line.addWidget(self.reflection_title, 1)
         edit_layout.addLayout(line)
+        self.reflection_origin = QLabel("")
+        self.reflection_origin.setTextFormat(Qt.TextFormat.PlainText)
+        self.reflection_origin.setWordWrap(True)
+        edit_layout.addWidget(self.reflection_origin)
         self.prompt = WheelSafeComboBox()
         self.prompt.addItems(
             ["Optional prompt · skip", "What moved forward?", "What should I carry into tomorrow?"]
@@ -552,6 +558,7 @@ class LoggingWorkspace(QObject):
         self.reflect_button.setEnabled(bool(entry) and not self.masked)
         if entry and not self.masked:
             fields = [
+                ("Source", entry.source_label),
                 ("List", entry.list_name or "No list"),
                 ("Tags", ", ".join(entry.tags) or "None"),
             ]
@@ -570,6 +577,9 @@ class LoggingWorkspace(QObject):
                 )
             if entry.undone_at:
                 fields.append(("Status", "Undone · excluded from completed counts"))
+            fields.append(
+                ("Device", device_origin_label(entry.origin_device_id, self.local_device_id))
+            )
             self.activity_detail.show_details(entry.description, fields, entry.notes)
         else:
             self.activity_detail.clear()
@@ -592,12 +602,15 @@ class LoggingWorkspace(QObject):
             correction = " · Undone" if entry.undone_at else ""
             item = QListWidgetItem(f"{local:%H:%M} · {kind}{correction} · {entry.description}")
             context = [f"{local:%H:%M}", kind + correction]
+            if entry.source_label:
+                context.append(entry.source_label)
             if entry.list_name:
                 context.append(entry.list_name)
             if entry.duration_minutes is not None:
                 context.append(f"{entry.duration_minutes} minutes ({entry.duration_source})")
             if entry.tags:
                 context.append(" ".join(f"#{tag}" for tag in entry.tags))
+            context.append(device_origin_label(entry.origin_device_id, self.local_device_id))
             present_item(item, entry.description, " · ".join(context))
             item.setData(Qt.ItemDataRole.UserRole, str(entry.entry_id))
             self.activity_list.addItem(item)
@@ -654,6 +667,17 @@ class LoggingWorkspace(QObject):
         self.editor.setEnabled(entry is not None and not self.masked)
         self.reflection_title.setText(entry.title if entry and not self.masked else "")
         self.body.setPlainText(entry.body if entry and not self.masked else "")
+        if self.masked:
+            self.reflection_origin.setText("Origin device: Hidden by privacy settings")
+        elif entry:
+            self.reflection_origin.setText(
+                "Origin device: "
+                + device_origin_label(entry.origin_device_id, self.local_device_id)
+            )
+        else:
+            self.reflection_origin.setText(
+                "Origin device will be recorded when this reflection is saved."
+            )
         if entry:
             self.reflection_date.setDate(QDate(entry.display_date))
             linked = str(entry.task_id) if entry.task_id else None
@@ -709,14 +733,19 @@ class LoggingWorkspace(QObject):
         self.reflection = entry
         self.dirty = False
         self.saved.setText("Saved on this device")
+        self.reflection_origin.setText(
+            "Origin device: " + device_origin_label(entry.origin_device_id, self.local_device_id)
+        )
 
     def render_reflections(self, entries: list[ReflectionEntry]):
         self.reflections = {str(entry.reflection_id): entry for entry in entries}
         blocker = QSignalBlocker(self.reflection_list)
         self.reflection_list.clear()
         for entry in entries:
-            item = QListWidgetItem(f"{entry.display_date} · {entry.title or 'Untitled reflection'}")
-            present_item(item, entry.title or "Untitled reflection", str(entry.display_date))
+            device = device_origin_label(entry.origin_device_id, self.local_device_id)
+            title = entry.title or "Untitled reflection"
+            item = QListWidgetItem(f"{entry.display_date} · {title} · {device}")
+            present_item(item, title, f"{entry.display_date} · {device}")
             item.setData(Qt.ItemDataRole.UserRole, str(entry.reflection_id))
             self.reflection_list.addItem(item)
             if self.reflection and self.reflection.reflection_id == entry.reflection_id:

@@ -304,9 +304,7 @@ class HubController:
         selected_database.migrate()
         self.container = container
         self.database = selected_database
-        self.activity_repository = ActivityRepository(selected_database)
         self.reflection_repository = ReflectionRepository(selected_database)
-        self.places_repository = PlacesRepository(selected_database)
         self.screen_time_repository = ScreenTimeRepository(selected_database)
         self.screen_time_runtime = None
         self.browser_time_repository = BrowserTimeRepository(selected_database)
@@ -319,6 +317,16 @@ class HubController:
         self._owns_database = owns_database
         self.settings_repository = settings_repository or SettingsRepository(selected_database)
         self.sync_service = sync_service or SyncService(self.settings_repository)
+        if self.reflection_repository.origin_device_id_getter is None:
+            self.reflection_repository.origin_device_id_getter = self.sync_service.device_id
+        self.activity_repository = ActivityRepository(
+            selected_database,
+            origin_device_id_getter=self.sync_service.device_id,
+        )
+        self.places_repository = PlacesRepository(
+            selected_database,
+            origin_device_id_getter=self.sync_service.device_id,
+        )
         from personal_hub.phone_usage import PhoneUsageRepository
         from personal_hub.sync.history import HistorySync
 
@@ -335,7 +343,15 @@ class HubController:
         self.notification_repository = notification_repository or NotificationRepository(
             selected_database
         )
-        self.task_repository = task_repository or TaskRepository(selected_database)
+        self.task_repository = task_repository or TaskRepository(
+            selected_database,
+            origin_device_id_getter=self.sync_service.device_id,
+        )
+        if (
+            isinstance(self.task_repository, TaskRepository)
+            and self.task_repository.origin_device_id_getter is None
+        ):
+            self.task_repository.origin_device_id_getter = self.sync_service.device_id
         self.task_list_repository = self.task_repository.lists
         self._settings_defaults = initial_settings
         self._settings = _load_controller_settings(
@@ -347,8 +363,14 @@ class HubController:
         self._provider_relay_calendar_source_ids: set[str] = set()
         self.calendar_service = calendar_service or CalendarService()
         self.calendar_import_repository = calendar_import_repository or CalendarImportRepository(
-            selected_database
+            selected_database,
+            origin_device_id_getter=self.sync_service.device_id,
         )
+        if (
+            isinstance(self.calendar_import_repository, CalendarImportRepository)
+            and self.calendar_import_repository.origin_device_id_getter is None
+        ):
+            self.calendar_import_repository.origin_device_id_getter = self.sync_service.device_id
         self.local_calendar = LocalCalendarItems(
             self.calendar_import_repository, self.settings_repository
         )
@@ -809,6 +831,55 @@ class HubController:
         self._ensure_open()
         return self.activity_repository.summary(options)
 
+    def register_replay_stat_provider(self, source_id: str, label: str, factory):
+        """Register local application code, never executable configuration or remote content.
+
+        A factory takes (day, timezone) and returns StatProviders declaring their own
+        consent, coverage, precision and privacy behavior. Registration collects nothing.
+        """
+        self._ensure_open()
+        if not source_id or not label or not callable(factory):
+            raise ValueError("replay providers require a source ID, label and local factory")
+        if source_id in {
+            "activity",
+            "app_usage",
+            "site_usage",
+            "steps",
+            "travel",
+            "phone_usage",
+            "calendar",
+        }:
+            raise ValueError("built-in replay sources cannot be replaced")
+        if not hasattr(self, "_replay_stat_factories"):
+            self._replay_stat_factories = {}
+        self._replay_stat_factories[source_id] = (label, factory)
+
+    def replay_stat_sources(self):
+        return {
+            key: label for key, (label, _) in getattr(self, "_replay_stat_factories", {}).items()
+        }
+
+    def day_replay(self, day: date, *, visible_sources=None, limit: int = 200, extra_providers=()):
+        from personal_hub.logging.replay import build_day_replay
+
+        self._ensure_open()
+        if self.metrics_locked or self.settings.privacy_masking:
+            raise ValueError("Day Replay is hidden for privacy")
+        registered = []
+        for source_id, (_, factory) in getattr(self, "_replay_stat_factories", {}).items():
+            if visible_sources is None or source_id in visible_sources:
+                created = tuple(factory(day, self.settings.default_timezone))
+                if any(provider.definition.source_id != source_id for provider in created):
+                    raise ValueError("replay provider must retain its registered source identity")
+                registered.extend(created)
+        return build_day_replay(
+            self,
+            day,
+            visible_sources=visible_sources,
+            limit=limit,
+            extra_providers=(*registered, *extra_providers),
+        )
+
     def weekly_review(self, day: date, *, limit: int = 200):
         from personal_hub.logging.weekly_review import build_weekly_review
 
@@ -1065,27 +1136,49 @@ class HubController:
             or _calendar_selection_matches(LOCAL_IMPORT_SOURCE_ID, str(LOCAL_CALENDAR_ID), selected)
             else frozenset()
         )
-        events_by_identity = {
-            (result.source_id, event.calendar_id, event.event_id): event
-            for result in self.calendar_results()
-            if result.snapshot is not None
-            for event in result.snapshot.events
-            if result.provider_id != "google-calendar"
-            or (event.calendar_id, event.event_id) not in linked_google_ids
-            if selected is None
-            or _calendar_selection_matches(
-                result.source_id,
-                event.calendar_id,
-                selected,
+        relay_snapshot = (
+            self.provider_relay_repository.get()
+            if self.provider_relay_role() == "consumer"
+            else None
+        )
+        relay_device_id = (
+            relay_snapshot.collector_device_id
+            if relay_snapshot is not None and relay_snapshot.expires_at > datetime.now(UTC)
+            else None
+        )
+        local_device_id = self.sync_service.device_id()
+        events_by_identity = {}
+        for result in self.calendar_results():
+            if result.snapshot is None:
+                continue
+            source = self.calendar_service.source(result.source_id)
+            origin_device_id = (
+                relay_device_id
+                if isinstance(source, ProviderRelayCalendarSource)
+                else local_device_id
             )
-        }
+            for event in result.snapshot.events:
+                if (
+                    result.provider_id == "google-calendar"
+                    and (event.calendar_id, event.event_id) in linked_google_ids
+                ):
+                    continue
+                if selected is not None and not _calendar_selection_matches(
+                    result.source_id,
+                    event.calendar_id,
+                    selected,
+                ):
+                    continue
+                events_by_identity[(result.source_id, event.calendar_id, event.event_id)] = (
+                    event.model_copy(update={"origin_device_id": origin_device_id})
+                )
         display_timezone = timezone or self._settings.default_timezone
         zone = ZoneInfo(display_timezone)
         selected_day = day or datetime.now(zone).date()
         day_start = datetime.combine(selected_day, time.min, tzinfo=zone)
         day_end = day_start + timedelta(days=1)
-        imported_names = {
-            item.import_id: item.name for item in self.calendar_import_repository.list_imports()
+        imported_batches = {
+            item.import_id: item for item in self.calendar_import_repository.list_imports()
         }
         for imported in self.calendar_import_repository.list_events(
             starts_at=day_start,
@@ -1101,7 +1194,16 @@ class HubController:
             events_by_identity[
                 (LOCAL_IMPORT_SOURCE_ID, str(imported.import_id), str(imported.event_id))
             ] = imported.as_calendar_event(
-                calendar_name=imported_names.get(imported.import_id, "Imported calendar")
+                calendar_name=(
+                    imported_batches[imported.import_id].name
+                    if imported.import_id in imported_batches
+                    else "Imported calendar"
+                ),
+                origin_device_id=(
+                    imported_batches[imported.import_id].origin_device_id
+                    if imported.import_id in imported_batches
+                    else None
+                ),
             )
         return project_calendar_today(
             events_by_identity.values(),
@@ -1229,6 +1331,7 @@ class HubController:
             created, updated, _skipped, persistence_issues = self._import_task_items(
                 parsed.task_items,
                 source_name=source_name,
+                source_label="CSV import" if normalized_format == "csv" else "Text import",
             )
             issues = (*parsed.issues, *persistence_issues)
             import_id = None
@@ -1326,6 +1429,7 @@ class HubController:
         items: Iterable[TaskImportItem],
         *,
         source_name: str,
+        source_label: str,
     ) -> tuple[int, int, int, tuple[ImportIssue, ...]]:
         created = 0
         updated = 0
@@ -1348,6 +1452,7 @@ class HubController:
                         task_id=task_id,
                         title=item.title,
                         notes=item.notes,
+                        source_label=source_label,
                         state="open",
                         priority=item.priority,
                         due_at=item.due_at,
@@ -1368,6 +1473,7 @@ class HubController:
                     {
                         "title": item.title,
                         "notes": item.notes,
+                        "source_label": source_label,
                         "priority": item.priority,
                         "due_at": item.due_at,
                         "due_is_all_day": item.due_is_all_day,
@@ -2679,6 +2785,7 @@ class HubController:
                     self.sync_service.record_provider_relay_sync(
                         at=timestamp,
                         item_count=relay_item_count,
+                        collector_device_id=self.sync_service.device_id(),
                     )
                 else:
                     relay = self.sync_service.read_provider_relay(sync_passphrase)
@@ -2693,6 +2800,7 @@ class HubController:
                             self.sync_service.record_provider_relay_sync(
                                 at=timestamp,
                                 item_count=0,
+                                collector_device_id=relay.collector_device_id,
                             )
                         else:
                             relay_item_count = self._apply_provider_relay_snapshot(
@@ -2703,6 +2811,7 @@ class HubController:
                             self.sync_service.record_provider_relay_sync(
                                 at=timestamp,
                                 item_count=relay_item_count,
+                                collector_device_id=relay.collector_device_id,
                             )
             except (SyncError, SyncBundleError) as error:
                 self.sync_service.record_provider_relay_error(str(error))
@@ -3359,7 +3468,10 @@ class HubController:
             self.task_repository.delete(identifier)
         for task in tasks.values():
             self.task_repository.add(
-                task, record_activity=False, sync_occurrence=task_occurrences.get(str(task.task_id))
+                task,
+                record_activity=False,
+                sync_occurrence=task_occurrences.get(str(task.task_id)),
+                stamp_origin_device=False,
             )
         self.task_repository.rebuild_recurrence_links()
 
@@ -3373,6 +3485,8 @@ class HubController:
                 import_id=calendar_import.import_id,
                 remove_missing=True,
                 now=calendar_import.updated_at,
+                origin_device_id=calendar_import.origin_device_id,
+                stamp_origin_device=False,
             )
 
         for identifier in deleted("feed_subscriptions"):

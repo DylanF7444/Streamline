@@ -26,6 +26,7 @@ class ActivityEntry(HubContract):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     description: str = Field(min_length=1, max_length=240)
     notes: str = Field(default="", max_length=20_000)
+    source_label: str = Field(default="Personal Hub", min_length=1, max_length=160)
     duration_source: Literal["entered", "timer"] = "entered"
     duration_minutes: int | None = Field(default=None, ge=1, le=525_600)
     task_id: UUID | None = None
@@ -33,6 +34,7 @@ class ActivityEntry(HubContract):
     title_snapshot: str | None = Field(default=None, max_length=240)
     list_id: UUID | None = None
     list_name: str | None = Field(default=None, max_length=160)
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     tags: tuple[str, ...] = Field(default=(), max_length=32)
     undone_at: datetime | None = None
 
@@ -56,6 +58,16 @@ class ActivityEntry(HubContract):
             raise ValueError("describe the work or result")
         return value
 
+    @field_validator("source_label")
+    @classmethod
+    def _source_label(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if not normalized or len(normalized) > 160:
+            raise ValueError("activity source label must be a bounded non-empty string")
+        if any(ord(character) < 32 or ord(character) == 127 for character in normalized):
+            raise ValueError("activity source label contains control characters")
+        return normalized
+
     @model_validator(mode="after")
     def _consistent(self) -> ActivityEntry:
         if self.kind == "task_completion":
@@ -77,6 +89,7 @@ class ReflectionEntry(HubContract):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     title: str = Field(default="", max_length=240)
     body: str = Field(default="", max_length=20_000)
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     task_id: UUID | None = None
     activity_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
 

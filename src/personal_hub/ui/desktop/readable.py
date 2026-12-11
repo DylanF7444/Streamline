@@ -174,14 +174,17 @@ class SummaryCards(QWidget):
         self._compact = False
 
     def set_cards(self, values):
-        values = tuple(values)
-        text = "\n".join(f"{label}: {value}" for label, value in values)
+        values = tuple((entry[0], entry[1], entry[2] if len(entry) > 2 else "") for entry in values)
+        text = "\n".join(
+            f"{label}: {value}" + (f" · {metadata}" if metadata else "")
+            for label, value, metadata in values
+        )
         if text == self._text:
             return
         self.clear()
         self._text = text
         self.setAccessibleDescription(self._text)
-        for title, value in values:
+        for title, value, metadata in values:
             card = QFrame()
             card.setObjectName("readingSummaryCard")
             layout = QVBoxLayout(card)
@@ -196,6 +199,12 @@ class SummaryCards(QWidget):
             number.setWordWrap(True)
             layout.addWidget(caption)
             layout.addWidget(number)
+            if metadata:
+                source = QLabel(str(metadata))
+                source.setObjectName("readingSummaryMetadata")
+                source.setTextFormat(Qt.TextFormat.PlainText)
+                source.setWordWrap(True)
+                layout.addWidget(source)
             self.cards.append(card)
         self.set_compact(self._compact)
 

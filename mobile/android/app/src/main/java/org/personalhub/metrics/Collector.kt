@@ -5,9 +5,12 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.AggregateRequest
+import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.work.*
 import java.time.LocalDate
+import java.time.Instant
+import java.time.Duration
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.sync.Mutex
@@ -17,9 +20,33 @@ interface StepAccess {
     suspend fun requireAccess(background: Boolean)
 
     suspend fun total(day: LocalDate, zone: ZoneId): Long?
+
+    suspend fun buckets(day: LocalDate, zone: ZoneId): List<StepTimeBucket> = emptyList()
 }
 
+data class StepTimeBucket(val start: Instant, val end: Instant, val count: Long)
+
 class HealthStepAccess(private val context: Context) : StepAccess {
+    override suspend fun buckets(day: LocalDate, zone: ZoneId): List<StepTimeBucket> {
+        val start = day.atStartOfDay(zone).toInstant()
+        val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant()
+        val now = Instant.now()
+        if (now <= start) return emptyList()
+        // Only complete 15-minute source aggregation buckets enter replay.
+        val seconds = Duration.between(start, minOf(dayEnd, now)).seconds
+        val end = start.plusSeconds(seconds / 900 * 900)
+        if (end <= start) return emptyList()
+        return HealthConnectClient.getOrCreate(context).aggregateGroupByDuration(
+            AggregateGroupByDurationRequest(
+                metrics = setOf(StepsRecord.COUNT_TOTAL),
+                timeRangeFilter = TimeRangeFilter.between(start, end),
+                timeRangeSlicer = Duration.ofMinutes(15),
+            )
+        ).mapNotNull { row ->
+            row.result[StepsRecord.COUNT_TOTAL]?.let { StepTimeBucket(row.startTime, row.endTime, it) }
+        }
+    }
+
     override suspend fun requireAccess(background: Boolean) {
         check(HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE) {
             "Install or update Health Connect and configure a step-recording source."
@@ -73,8 +100,9 @@ class Collector(
         val reconcile = prefs.getString("reconciled", "") != today.toString()
         for (daysAgo in (if (reconcile) 29 else 0) downTo 0) {
             val day = today.minusDays(daysAgo.toLong())
+            val buckets = access.buckets(day, zone)
             val total = access.total(day, zone)
-            if (total != null) dao.record(Wire.steps(day, zone, total))
+            if (total != null) dao.record(Wire.steps(day, zone, total, buckets))
         }
         prefs.edit().putString("reconciled", today.toString()).apply()
     }
@@ -90,7 +118,7 @@ class Collector(
                 repeat(10) {
                     if (prefs.getString("mode", "snapshot") != "cloud")
                         return "Cloud sync paused; readings remain queued."
-                    val pending = dao.pending().take(500)
+                    val pending = Wire.transferPage(dao.pending().take(500))
                     val confirmed = CloudRelay.transfer(
                         context, phone, "metrics", Wire.batch(source, pending), automatic
                     ) ?: return "Cloud sync checked. ${dao.pendingCount()} updates await PC confirmation."
@@ -124,7 +152,7 @@ class Collector(
                                 !AutoSync.localNetwork(context))
                     )
                         break
-                    val pending = dao.pending()
+                    val pending = Wire.transferPage(dao.pending())
                     if (pending.isEmpty()) break
                     if (transfer != null) transfer.invoke(source, pending)
                     else client!!.post("/v1/measurements/batches", Wire.batch(source, pending))

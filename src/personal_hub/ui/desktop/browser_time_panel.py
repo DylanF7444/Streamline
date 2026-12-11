@@ -342,7 +342,7 @@ class BrowserTimePanel(QGroupBox):
 
             summary = {d: v for d, v in repo.summary(start, end, zone_name).items() if matches(d)}
             self.total.setText(
-                f"Sites · {duration(sum(summary.values()))} · included in browser app time"
+                f"This PC · Browser sites · {duration(sum(summary.values()))} · included in browser app time"
             )
             top_sites = sorted(summary.items(), key=lambda item: -item[1])
             selected_site = selected_identity(self.sites)

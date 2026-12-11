@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo
@@ -32,6 +33,15 @@ def _now() -> datetime:
 
 def save_activity(session: Session, entry: ActivityEntry) -> None:
     row = session.get(HubActivityRow, str(entry.entry_id))
+    if row is not None and (entry.origin_device_id is None or entry.source_label == "Personal Hub"):
+        stored = ActivityEntry.model_validate_json(row.payload_json)
+        preserve: dict[str, str] = {}
+        if entry.origin_device_id is None and stored.origin_device_id is not None:
+            preserve["origin_device_id"] = stored.origin_device_id
+        if entry.source_label == "Personal Hub" and stored.source_label != "Personal Hub":
+            preserve["source_label"] = stored.source_label
+        if preserve:
+            entry = entry.model_copy(update=preserve)
     if row is None:
         row = HubActivityRow(entry_id=str(entry.entry_id))
         session.add(row)
@@ -49,7 +59,14 @@ def save_activity(session: Session, entry: ActivityEntry) -> None:
     session.flush()
 
 
-def capture_completion(session: Session, task: HubTaskRow, *, backfill: bool = False) -> None:
+def capture_completion(
+    session: Session,
+    task: HubTaskRow,
+    *,
+    backfill: bool = False,
+    origin_device_id: str | None = None,
+    source_label: str = "Personal Hub",
+) -> None:
     key = f"{task.task_id}:{task.occurrence_key or ''}"
     if session.scalar(
         select(HubActivityRow.entry_id).where(HubActivityRow.active_completion_key == key)
@@ -70,6 +87,8 @@ def capture_completion(session: Session, task: HubTaskRow, *, backfill: bool = F
         updated_at=timestamp,
         list_id=UUID(task.list_id) if task.list_id else None,
         list_name=task_list.name if task_list else None,
+        source_label=source_label,
+        origin_device_id=origin_device_id,
         tags=tuple(json.loads(task.tags_json)),
     )
     if backfill:
@@ -105,8 +124,14 @@ def backfill_completions(session: Session) -> None:
 
 
 class ActivityRepository:
-    def __init__(self, database: HubDatabase) -> None:
+    def __init__(
+        self,
+        database: HubDatabase,
+        *,
+        origin_device_id_getter: Callable[[], str] | None = None,
+    ) -> None:
         self.database = database
+        self.origin_device_id_getter = origin_device_id_getter
 
     def get(self, entry_id: UUID | str) -> ActivityEntry | None:
         with self.database.session() as session:
@@ -116,6 +141,8 @@ class ActivityRepository:
     def add(self, entry: ActivityEntry) -> ActivityEntry:
         if entry.kind != "manual":
             raise ValueError("task completions are captured through task actions")
+        if entry.origin_device_id is None and self.origin_device_id_getter is not None:
+            entry = entry.model_copy(update={"origin_device_id": self.origin_device_id_getter()})
         with self.database.session() as session:
             if session.get(HubActivityRow, str(entry.entry_id)):
                 raise ValueError("activity already exists")
@@ -204,12 +231,18 @@ class ActivityRepository:
             )
         return query
 
-    def list(self, options: LogFilter | None = None) -> list[ActivityEntry]:
+    def list(self, options: LogFilter | None = None, *, chronological=False) -> list[ActivityEntry]:
         options = options or LogFilter()
         with self.database.session() as session:
             rows = session.scalars(
                 self._query(options)
-                .order_by(HubActivityRow.occurred_at.desc(), HubActivityRow.entry_id.desc())
+                .order_by(
+                    *(
+                        (HubActivityRow.occurred_at, HubActivityRow.entry_id)
+                        if chronological
+                        else (HubActivityRow.occurred_at.desc(), HubActivityRow.entry_id.desc())
+                    )
+                )
                 .limit(options.limit)
                 .offset(options.offset)
             )
@@ -279,8 +312,14 @@ class ActivityRepository:
 
 
 class ReflectionRepository:
-    def __init__(self, database: HubDatabase) -> None:
+    def __init__(
+        self,
+        database: HubDatabase,
+        *,
+        origin_device_id_getter: Callable[[], str] | None = None,
+    ) -> None:
         self.database = database
+        self.origin_device_id_getter = origin_device_id_getter
 
     def get(self, reflection_id: UUID | str) -> ReflectionEntry | None:
         with self.database.session() as session:
@@ -289,12 +328,26 @@ class ReflectionRepository:
 
     def save(self, entry: ReflectionEntry) -> ReflectionEntry:
         with self.database.session() as session:
+            row = session.get(HubReflectionRow, str(entry.reflection_id))
+            if row is None:
+                if entry.origin_device_id is None and self.origin_device_id_getter is not None:
+                    entry = entry.model_copy(
+                        update={"origin_device_id": self.origin_device_id_getter()}
+                    )
+            elif entry.origin_device_id is None:
+                stored = ReflectionEntry.model_validate_json(row.payload_json)
+                if stored.origin_device_id is not None:
+                    entry = entry.model_copy(update={"origin_device_id": stored.origin_device_id})
             self.save_in_session(session, entry)
         return entry
 
     @staticmethod
     def save_in_session(session: Session, entry: ReflectionEntry) -> None:
         row = session.get(HubReflectionRow, str(entry.reflection_id))
+        if row is not None and entry.origin_device_id is None:
+            stored = ReflectionEntry.model_validate_json(row.payload_json)
+            if stored.origin_device_id is not None:
+                entry = entry.model_copy(update={"origin_device_id": stored.origin_device_id})
         if row is None:
             row = HubReflectionRow(reflection_id=str(entry.reflection_id))
             session.add(row)

@@ -88,11 +88,11 @@ def test_mini_calendar_marks_selected_timezone_and_multiday_data_without_titles(
     assert mini.items_list.count() == 2
     assert mini.items_list.item(0).data(PRESENTATION_ROLE)[:2] == (
         "Private trip",
-        "All day · Event",
+        "All day · Event · Origin device not recorded",
     )
     assert mini.items_list.item(1).data(PRESENTATION_ROLE)[:2] == (
         "Private meeting",
-        "21:00 · Event",
+        "21:00 · Event · Origin device not recorded",
     )
     window.set_privacy_masked(True)
     assert all("Private" not in label.text() for label in mini.findChildren(QLabel))

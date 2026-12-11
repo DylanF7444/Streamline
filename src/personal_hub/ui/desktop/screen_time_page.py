@@ -480,10 +480,10 @@ class ScreenTimePage(QScrollArea):
 
         summary = {app: seconds for app, seconds in summary.items() if matches(app)}
         self.total.setText(
-            f"PC app usage · {duration(sum(summary.values()))} tracked foreground time · "
+            f"This PC · Windows app screen time · {duration(sum(summary.values()))} tracked foreground time · "
             "5-second samples; idle and unrecorded periods leave gaps."
             if summary
-            else "PC app usage · No recorded usage in the selected range."
+            else "This PC · Windows app screen time · No recorded usage in the selected range."
         )
         top_apps = sorted(summary.items(), key=lambda item: -item[1])
         selected_app = selected_identity(self.apps)

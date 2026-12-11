@@ -1,4 +1,4 @@
-"""Print the public v1 JSON Schema: python -m personal_hub.metrics.schema."""
+"""Print the public daily/v2 bucket JSON Schema: python -m personal_hub.metrics.schema."""
 
 import json
 
@@ -10,7 +10,7 @@ from personal_hub.metrics.contracts import DeviceEnrollment, MeasurementBatch, S
 def schema():
     return TypeAdapter(MeasurementBatch | Snapshot | DeviceEnrollment).json_schema() | {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "Personal Hub Metrics v1",
+        "title": "Personal Hub Metrics v1 and v2",
     }
 
 

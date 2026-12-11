@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -246,9 +246,15 @@ class TaskRepository:
         "title": HubTaskRow.title,
     }
 
-    def __init__(self, database: HubDatabase) -> None:
+    def __init__(
+        self,
+        database: HubDatabase,
+        *,
+        origin_device_id_getter: Callable[[], str] | None = None,
+    ) -> None:
         self.database = database
         self.lists = TaskListRepository(database)
+        self.origin_device_id_getter = origin_device_id_getter
 
     def add(
         self,
@@ -256,6 +262,7 @@ class TaskRepository:
         *,
         record_activity: bool = True,
         sync_occurrence: TaskOccurrenceIdentity | None = None,
+        stamp_origin_device: bool = True,
     ) -> HubTask:
         if not isinstance(task, HubTask):
             raise TypeError("task repository expects HubTask")
@@ -273,7 +280,11 @@ class TaskRepository:
                 )
             )
             row = self._save_in_session(
-                session, task, record_activity=record_activity, occurrence_metadata=metadata
+                session,
+                task,
+                record_activity=record_activity,
+                occurrence_metadata=metadata,
+                stamp_origin_device=stamp_origin_device,
             )
             session.flush()
             return self._contract(row)
@@ -455,7 +466,16 @@ class TaskRepository:
                 occurrence = self._occurrence_for_task(session, row)
                 if occurrence is not None:
                     occurrence.completed_at = _db_time(timestamp)
-                capture_completion(session, row)
+                capture_completion(
+                    session,
+                    row,
+                    origin_device_id=(
+                        self.origin_device_id_getter()
+                        if self.origin_device_id_getter is not None
+                        else None
+                    ),
+                    source_label=row.source_label or "Personal Hub",
+                )
             # Re-running completion, including after a process restart, is a
             # no-op on the completed row but repairs/observes its one next link.
             self._ensure_next_occurrence(session, row, timestamp)
@@ -723,6 +743,8 @@ class TaskRepository:
             title=row.title,
             notes=row.notes,
             external_url=row.external_url,
+            source_label=row.source_label or "Personal Hub",
+            origin_device_id=row.origin_device_id,
             state=cast(Any, row.state),
             priority=cast(Any, row.priority),
             time_mode=cast(Any, row.time_mode),
@@ -749,9 +771,28 @@ class TaskRepository:
         | None
         | object = _AUTO_OCCURRENCE_METADATA,
         record_activity: bool = True,
+        stamp_origin_device: bool = True,
     ) -> HubTaskRow:
         identifier = str(task.task_id)
         row = session.get(HubTaskRow, identifier)
+        if (
+            row is None
+            and task.origin_device_id is None
+            and stamp_origin_device
+            and self.origin_device_id_getter
+        ):
+            task = task.model_copy(update={"origin_device_id": self.origin_device_id_getter()})
+        elif row is not None:
+            preserve: dict[str, str] = {}
+            if task.origin_device_id is None and row.origin_device_id:
+                preserve["origin_device_id"] = row.origin_device_id
+            if task.source_label == "Personal Hub" and row.source_label not in {
+                None,
+                "Personal Hub",
+            }:
+                preserve["source_label"] = row.source_label
+            if preserve:
+                task = task.model_copy(update=preserve)
         was_completed = row is not None and row.completed_at is not None
         if occurrence_metadata is _AUTO_OCCURRENCE_METADATA:
             metadata = None if row is None else self._occurrence_metadata(session, row)
@@ -772,6 +813,8 @@ class TaskRepository:
         row.title = task.title
         row.notes = task.notes
         row.external_url = task.external_url
+        row.source_label = task.source_label
+        row.origin_device_id = task.origin_device_id
         row.state = task.state
         row.priority = task.priority
         row.due_at = _db_time(task.due_at)
@@ -810,7 +853,16 @@ class TaskRepository:
             session.flush()
         if record_activity:
             if task.completed_at is not None and not was_completed:
-                capture_completion(session, row)
+                capture_completion(
+                    session,
+                    row,
+                    origin_device_id=(
+                        self.origin_device_id_getter()
+                        if self.origin_device_id_getter is not None
+                        else None
+                    ),
+                    source_label=row.source_label or "Personal Hub",
+                )
             elif was_completed and task.completed_at is None:
                 correct_completion(session, identifier, task.updated_at)
         return row

@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
 
 from personal_hub.logging.contracts import ActivityEntry, LogFilter, ReflectionEntry
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
+from personal_hub.ui.desktop.day_replay import DayReplayPanel
+from personal_hub.ui.desktop.device_labels import device_origin_label
 from personal_hub.ui.desktop.readable import ReadableList, SummaryCards, present_item
 from personal_hub.ui.desktop.status_label import StatusLabel
 from personal_hub.ui.desktop.usage_charts import UsageCharts
@@ -41,6 +43,7 @@ class DailyOverview(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.timezone = "UTC"
+        self.local_device_id = ""
         self.day = datetime.now(ZoneInfo(self.timezone)).date()
         self.follow_today = True
         self.limit = 200
@@ -75,6 +78,11 @@ class DailyOverview(QWidget):
         self.caption = QLabel()
         self.caption.setWordWrap(True)
         layout.addWidget(self.caption)
+        self.replay = None
+        if self.route == "Summary":
+            self.replay = DayReplayPanel(self)
+            self.replay.requested.connect(self.requested)
+            layout.addWidget(self.replay)
         self.facts = SummaryCards()
         self.facts.setObjectName("dailyOverviewFacts")
         self.facts.setAccessibleName("Daily overview totals")
@@ -164,6 +172,8 @@ class DailyOverview(QWidget):
             self._size_sections()
 
     def set_compact(self, compact):
+        if self.replay:
+            self.replay.set_compact(compact)
         self.facts.set_compact(compact)
         self.daily_usage_facts.set_compact(compact)
         for index, control in enumerate((self.previous, self.date, self.next, self.today)):
@@ -182,7 +192,7 @@ class DailyOverview(QWidget):
         )
         self.daily_usage_facts.show()
         self.daily_usage_help.setText(
-            "App and website time may overlap. Usage is from this PC; gaps are unrecorded time."
+            "App and website time may overlap. Usage is recorded on this PC; gaps are unrecorded time."
         )
         self.daily_usage_help.show()
 
@@ -231,6 +241,9 @@ class DailyOverview(QWidget):
         self.follow_today = follow_today
         if self.date.date().toPython() != self.day:
             self.day = self.date.date().toPython()
+            if self.replay:
+                self.replay.limit = 200
+                self.replay.clear()
             self.clear_usage()
             self.limit = 200
             self.reflection = None
@@ -263,9 +276,14 @@ class DailyOverview(QWidget):
         self.progress.clear()
         for entry in entries:
             local = entry.occurred_at.astimezone(ZoneInfo(self.timezone))
-            context = [entry.list_name or "No list", *(f"#{tag}" for tag in entry.tags)]
+            context = [
+                entry.source_label,
+                entry.list_name or "No list",
+                *(f"#{tag}" for tag in entry.tags),
+            ]
             if entry.duration_minutes is not None:
                 context.append(f"{entry.duration_minutes} minutes ({entry.duration_source})")
+            context.append(device_origin_label(entry.origin_device_id, self.local_device_id))
             if entry.kind == "task_completion":
                 item_text = f"✓  {local:%H:%M}  {entry.description}\n    " + " · ".join(context)
                 target = self.completed
@@ -384,6 +402,8 @@ class DailyOverview(QWidget):
             if self.dirty:
                 self.private_draft = (self.title.text(), self.body.toPlainText())
         self.masked = private
+        if self.replay:
+            self.replay.set_private(private)
         if private:
             self.completed.clear()
             self.progress.clear()

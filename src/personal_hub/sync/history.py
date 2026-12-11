@@ -486,6 +486,12 @@ class HistorySync:
                 elif collection == "places":
                     if native is None:
                         native = row_type(place_id=key[0])
+                    elif value.origin_device_id is None:
+                        existing = Place.model_validate_json(native.payload_json)
+                        if existing.origin_device_id is not None:
+                            value = value.model_copy(
+                                update={"origin_device_id": existing.origin_device_id}
+                            )
                     native.name = value.name
                 elif collection == "visits":
                     if session.get(HubPlaceRow, str(value.place_id)) is None:
@@ -493,6 +499,12 @@ class HistorySync:
                         continue
                     if native is None:
                         native = row_type(visit_id=key[0])
+                    elif value.origin_device_id is None:
+                        existing = Visit.model_validate_json(native.payload_json)
+                        if existing.origin_device_id is not None:
+                            value = value.model_copy(
+                                update={"origin_device_id": existing.origin_device_id}
+                            )
                     native.place_id, native.visited_on = str(value.place_id), str(value.visited_on)
                 setattr(native, payload_column, value.model_dump_json())
                 session.add(native)

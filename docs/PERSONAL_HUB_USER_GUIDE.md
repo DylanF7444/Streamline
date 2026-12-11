@@ -10,6 +10,26 @@ new task/progress/reflection capture, see [Companion desktop review and capture]
 Pair the phone first, then approve its separate read/capture permissions under
 **Logging → Metrics → Devices and transfer → Desktop access for companion…**.
 
+## Source and device labels — November 30, 2026
+
+Task rows identify their source (Personal Hub, Canvas, CSV import, Text import or Android
+companion) and show the originating PC when it was recorded. Android companion captures include
+their companion source name and a shortened ID. Calendar source selectors and event details show
+the calendar, provider/account and originating PC when recorded; imported calendars retain the PC
+that imported them. The Home Agenda and mini-calendar include the same source and device context.
+Shared items keep their original device label when viewed on another PC. Older tasks and imported
+calendars created before origin tracking, and items without a known origin, show
+**Origin device not recorded**.
+
+Metric selectors, summaries, Daily overview cards and Weekly review values identify the source
+name and a shortened source ID. Travel history shows the selected source/device too. Windows app
+and browser screen-time totals say **This PC**; **Usage by device** shows the originating PC or
+registered phone source with a shortened ID. New Activity entries also show the PC where they were
+logged; task completions retain the task's source. Reflections show their originating PC. Shared
+places and visit history show which PC created the place or logged the visit. Inbox, message,
+news and watch items already identify their provider or feed source. Use updated builds on all PCs
+participating in shared-folder sync to retain the new origin fields.
+
 ## Timed task goals — November 9, 2026
 
 Tasks can optionally have a **Time goal** or **Effort estimate**, with a target from 1 to
@@ -229,6 +249,7 @@ The dialog can save the [task CSV template](PERSONAL_HUB_TASK_IMPORT_TEMPLATE.cs
 is required, while due dates, times, lists, tags, priorities, and reminders are optional.
 Rows with an `id` can be safely imported again to update the same task. Invalid rows are
 reported without stopping valid rows, and imported tasks remain local to Personal Hub.
+Task rows show whether they came from a CSV or text import and which PC imported them.
 
 Canvas Student can also create tasks from a private iCalendar feed. Open **Sources**, select
 **Canvas Student**, and choose **Connect / Configure**. Paste the calendar feed URL from Canvas.
@@ -266,7 +287,8 @@ Choose a metric and enable **Include this metric in Weekly review** to save your
 selection. Values use the metric's primary source and configured aggregation, such as sum,
 latest or mean, over its recorded reporting dates. Missing readings are unavailable; actual
 zero readings stay zero. Current and partially recorded weeks can be incomplete. Manage
-definitions and primary sources in Metrics.
+definitions and primary sources in Metrics. The summary names the selected source/device and
+shows its shortened source ID.
 
 Writing is optional and autosaves. A new weekly reflection is an ordinary Reflection dated
 Monday, initially titled with that week, and is also available in Reflection and Monday's
@@ -291,6 +313,30 @@ task edits or cleanup do not rewrite the report. Undo/reopen removes a completio
 totals. Activity lists initially show up to 200 entries; **Load more** reveals additional
 entries up to 10,000, while the totals always include the full day.
 
+**Day Replay** uses one cursor through that selected local day. Choose **Play** / **Pause**,
+**Restart**, a playback speed, or move the time slider. With the slider focused, arrow keys
+move by one minute and Page Up/Down by one hour. Date or timezone changes reset playback.
+Source checkboxes control the timeline; the scheduled-calendar layer is off initially and
+always labeled Scheduled. Activate a timeline row to open its owning review page or Activity
+detail. Existing task lists, charts and reflection writing remain below the replay.
+
+App and website counters accumulate recorded interval overlap through the cursor and remain
+separate because their times can overlap. Timestamped step buckets count only when their
+interval ends. Companion 0.8.1 adds completed 15-minute Health Connect buckets. A phone sensor
+or older source supplying just a daily total stays a day-level value; phone app totals also
+remain outside the exact-time timeline. Daily values retain the source reporting date and
+timezone. Counts from different step sources are not added together. Coverage text explains
+missing, untracked, paused, unshared, disconnected and incomplete sources; gaps do not mean
+inactivity. Sleep is Not tracked.
+
+Recorded travel appears on an offline coordinate overview and reveals only samples reached
+by the cursor. The current-position marker is the latest revealed sample. Sessions, gaps
+and poor fixes break the route. **Load online street map** is explicit and unavailable while
+network refresh is paused. Hiding the page, masking, lock or shutdown closes that renderer.
+Exact timestamps, coordinates, accuracy and additional route history remain in
+**Metrics → Travel history**. Replay is local, offline-capable and does not start collection,
+enable sharing, geocode coordinates or infer a travel mode.
+
 Write directly in the overview's **Reflection** space. It uses the same records as the
 Reflection page: select an existing reflection for that date or **New reflection** to add
 another. Simply opening a day does not create an empty reflection. Writing autosaves after
@@ -298,7 +344,7 @@ a short pause and before changing days or leaving the page. Failed saves preserv
 draft and keep you on the current day. Reflections retain their original date when edited.
 The overview works offline and respects privacy masking, lock, backup, export, and existing
 reflection sync choices. Duration is only the sum of minutes you entered manually; it shows
-as not tracked when no entered or timed duration was saved. Screen-time collection is not included.
+as not tracked when no entered or timed duration was saved. Screen time is a separate measure.
 
 **Activity** shows work grouped by local date, newest first. Choose **Log progress** for an
 unplanned accomplishment or work on an open task. Enter a description and optionally notes,

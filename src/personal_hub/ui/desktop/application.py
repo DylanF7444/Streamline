@@ -48,7 +48,9 @@ from personal_hub.notifications import (
 )
 from personal_hub.sources import SourceResult, SourceState, safe_state_message
 from personal_hub.startup import WindowsStartupRegistration
+from personal_hub.storage.usage import format_storage_size, measure_local_storage
 from personal_hub.sync import SyncError
+from personal_hub.sync.calendar_source import ProviderRelayCalendarSource
 from personal_hub.tasks import Recurrence
 from personal_hub.ui.desktop.calendar_item_dialog import CalendarItemDialog
 from personal_hub.ui.desktop.connection_dialog import ExternalPlatformDialog
@@ -67,6 +69,7 @@ from personal_hub.ui.desktop.main_window import (
     FeedSubscriptionView,
     IcalFeedView,
     InboxItemView,
+    LocalStorageView,
     MessageBodyView,
     MessageSourceView,
     MessageSummaryView,
@@ -635,6 +638,7 @@ class HubDesktopCoordinator(QObject):
         self.container = container
         self.window = window
         self.application = application
+        self.window.set_local_device_id(container.controller.sync_service.device_id())
         self._startup_registration = startup_registration or WindowsStartupRegistration()
         self._global_refresh_thread: _GlobalRefreshThread | None = None
         self._global_refresh_pending = False
@@ -666,6 +670,8 @@ class HubDesktopCoordinator(QObject):
 
         self.lifecycle_event.connect(self._handle_lifecycle_event)
         window.refresh_requested.connect(self.refresh_all)
+        window.destination_changed.connect(self._destination_changed)
+        window.storage_usage_refresh_requested.connect(self._refresh_local_storage_usage)
         window.network_pause_changed.connect(self.set_network_paused)
         window.quit_requested.connect(application.quit)
         window.task_created.connect(self._task_created)
@@ -767,6 +773,10 @@ class HubDesktopCoordinator(QObject):
         self._system_notification_timer.setInterval(0)
         self._system_notification_timer.setSingleShot(True)
         self._system_notification_timer.timeout.connect(self._flush_system_notifications)
+        self._storage_usage_timer = QTimer(self)
+        self._storage_usage_timer.setInterval(60_000)
+        self._storage_usage_timer.timeout.connect(self._refresh_storage_usage_if_visible)
+        self._storage_usage_timer.start()
 
     def render_all(self) -> None:
         """Render the durable Phase 1 projections without performing provider I/O."""
@@ -813,6 +823,7 @@ class HubDesktopCoordinator(QObject):
                 network_refresh_paused=self.container.lifecycle.network_paused,
             )
         )
+        self._refresh_local_storage_usage()
         self.window.render_sync_status(self.container.controller.sync_status())
         self.window.render_inbox(
             tuple(_inbox_view(item) for item in self.container.controller.list_inbox())
@@ -829,6 +840,30 @@ class HubDesktopCoordinator(QObject):
         self.render_sources()
         self.render_diagnostics()
         self.places_coordinator.refresh()
+
+    def _destination_changed(self, destination: str) -> None:
+        if destination == "Settings":
+            self._refresh_local_storage_usage()
+
+    def _refresh_storage_usage_if_visible(self) -> None:
+        if self.window.active_destination == "Settings":
+            self._refresh_local_storage_usage()
+
+    @Slot()
+    def _refresh_local_storage_usage(self) -> None:
+        settings = self.container.controller.settings
+        try:
+            usage = measure_local_storage(settings.data_dir, settings.database_path)
+        except (OSError, RuntimeError):
+            usage = None
+        else:
+            usage = LocalStorageView(
+                total=format_storage_size(usage.total_bytes),
+                database=format_storage_size(usage.database_bytes),
+                backups=format_storage_size(usage.backups_bytes),
+                other_files=format_storage_size(usage.other_bytes),
+            )
+        self.window.render_local_storage_usage(usage)
 
     def render_task_surfaces(self) -> None:
         if hasattr(self, "focus_coordinator"):
@@ -1021,6 +1056,18 @@ class HubDesktopCoordinator(QObject):
                 if isinstance(result, CalendarResult)
             )
         explicit_selection = _saved_calendar_selection(self.container)
+        controller = self.container.controller
+        local_device_id = controller.sync_service.device_id()
+        relay_snapshot = (
+            controller.provider_relay_repository.get()
+            if controller.provider_relay_role() == "consumer"
+            else None
+        )
+        relay_device_id = (
+            relay_snapshot.collector_device_id
+            if relay_snapshot is not None and relay_snapshot.expires_at > datetime.now(UTC)
+            else None
+        )
         events: list[CalendarEventView] = []
         calendars: list[CalendarSourceView] = []
         seen_events: set[tuple[str, str, str]] = set()
@@ -1036,6 +1083,11 @@ class HubDesktopCoordinator(QObject):
             result = selected_results.get(source_id)
             source = self.container.calendar_service.source(source_id)
             source_name = str(getattr(source, "display_name", source_id))
+            source_device_id = (
+                relay_device_id
+                if isinstance(source, ProviderRelayCalendarSource)
+                else local_device_id
+            )
             if result is None or result.snapshot is None:
                 calendar_key = _calendar_selection_key(source_id, "*")
                 if calendar_key not in seen_calendars:
@@ -1046,6 +1098,7 @@ class HubDesktopCoordinator(QObject):
                             display_name=source_name,
                             source_id=source_id,
                             source_name=source_name,
+                            origin_device_id=source_device_id,
                             selected=(
                                 _calendar_selection_applies(
                                     source_id,
@@ -1073,6 +1126,7 @@ class HubDesktopCoordinator(QObject):
                         source_id=source_id,
                         source_name=source_name,
                         account=_calendar_account_label(snapshot.events, calendar_id),
+                        origin_device_id=source_device_id,
                         selected=_calendar_selection_applies(
                             source_id,
                             calendar_id,
@@ -1108,6 +1162,7 @@ class HubDesktopCoordinator(QObject):
                         source_id=source_id,
                         source_name=event.source.display_name,
                         account=event.source.connection_id or "",
+                        origin_device_id=source_device_id,
                         location=event.location or "",
                         navigation_target=event.deep_link or "",
                         sensitive=event.sensitive,
@@ -1117,7 +1172,10 @@ class HubDesktopCoordinator(QObject):
                 )
         query = self._calendar_query()
         local_import_records = self.container.controller.list_calendar_imports()
-        local_import_names = {str(item.import_id): item.name for item in local_import_records}
+        local_imports_by_id = {str(item.import_id): item for item in local_import_records}
+        local_import_names = {
+            identifier: item.name for identifier, item in local_imports_by_id.items()
+        }
         local_import_views = tuple(
             CalendarImportView(
                 import_id=str(item.import_id),
@@ -1148,6 +1206,7 @@ class HubDesktopCoordinator(QObject):
                         source_name="Local calendar"
                         if imported.source_format == "manual"
                         else "Local import",
+                        origin_device_id=imported.origin_device_id,
                         selected=_calendar_selection_applies(
                             LOCAL_IMPORT_PROVIDER_ID,
                             import_id,
@@ -1181,6 +1240,11 @@ class HubDesktopCoordinator(QObject):
                     source_name="Local calendar"
                     if import_id == str(LOCAL_CALENDAR_ID)
                     else "Local import",
+                    origin_device_id=(
+                        local_imports_by_id[import_id].origin_device_id
+                        if import_id in local_imports_by_id
+                        else None
+                    ),
                     location=imported.location,
                     description=imported.description,
                     navigation_target=imported.deep_link,
@@ -2509,6 +2573,7 @@ class HubDesktopCoordinator(QObject):
         except (OSError, RuntimeError, ValueError):
             self.window.set_settings_status("Database backup failed safely.")
             return
+        self._refresh_local_storage_usage()
         self.window.set_settings_status("Database backup completed.")
 
     @Slot()
@@ -2577,6 +2642,7 @@ class HubDesktopCoordinator(QObject):
         except (OSError, RuntimeError, TypeError, ValueError):
             self.window.set_settings_status("Local data export failed safely.")
             return
+        self._refresh_local_storage_usage()
         self.window.set_settings_status(
             "Local data exported without credentials or message bodies."
         )
@@ -3640,6 +3706,8 @@ class HubDesktopCoordinator(QObject):
             return
         self.container.lifecycle.set_network_paused(paused)
         self.container.controller.set_network_paused(paused)
+        if paused:
+            self.window.logging_workspace.daily.replay.stop_map()
         with QSignalBlocker(self.window):
             self.window.set_network_refresh_paused(paused)
         if paused and self._global_refresh_thread is not None:
@@ -3747,6 +3815,7 @@ class HubDesktopCoordinator(QObject):
         self._closed = True
         self.places_coordinator.close()
         self.window.metrics_page.travel.stop_map()
+        self.window.logging_workspace.daily.replay.clear()
         self.window.screen_time_page.close_runtime()
         self._scheduler_timer.stop()
         self._system_notification_timer.stop()
@@ -3893,6 +3962,8 @@ def _task_view(task: Any, *, lists: Mapping[str, str]) -> TaskView:
         created_at=task.created_at,
         updated_at=task.updated_at,
         completed_at=task.completed_at,
+        source_label=("Canvas" if native_platform else task.source_label or "Personal Hub"),
+        origin_device_id=task.origin_device_id,
     )
 
 
@@ -3912,7 +3983,8 @@ def _calendar_task_view(task: Any) -> CalendarEventView:
         timezone=task.timezone,
         calendar_name="Canvas assignments" if is_canvas else "To-do list",
         source_id="personal-hub-tasks",
-        source_name="Canvas" if is_canvas else "Personal Hub",
+        source_name=("Canvas" if is_canvas else task.source_label or "Personal Hub"),
+        origin_device_id=task.origin_device_id,
         description=task.notes,
         navigation_target=external_url or "",
         native_platform="canvas" if is_canvas else "",
@@ -3942,6 +4014,7 @@ def _today_item_view(item: Any) -> TodayItemView:
         due_at=item.due_at,
         severity=item.severity,
         source=item.source.display_name,
+        origin_device_id=item.origin_device_id,
         navigation_target=item.navigation_target,
         sensitive=item.sensitive,
         due_is_all_day=item.due_is_all_day,

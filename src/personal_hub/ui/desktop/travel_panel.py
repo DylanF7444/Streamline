@@ -50,8 +50,14 @@ class RoutePreview(QWidget):
             coordinates = feature["geometry"]["coordinates"]
             if feature["geometry"]["type"] == "Point":
                 coordinates = [coordinates]
-            segments.append((coordinates, COLORS[feature["properties"]["color"]]))
-        points = [p for segment, _ in segments for p in segment]
+            segments.append(
+                (
+                    coordinates,
+                    COLORS[feature["properties"]["color"]],
+                    feature["properties"].get("current", False),
+                )
+            )
+        points = [p for segment, _, _ in segments for p in segment]
         painter.setPen(self.palette().text().color())
         if not points:
             painter.drawText(
@@ -61,7 +67,7 @@ class RoutePreview(QWidget):
         left, right = min(p[0] for p in points), max(p[0] for p in points)
         bottom, top = min(p[1] for p in points), max(p[1] for p in points)
         xspan, yspan = max(right - left, 0.0002), max(top - bottom, 0.0002)
-        for coordinates, color in segments:
+        for coordinates, color, current in segments:
             painter.setPen(QPen(QColor(color), 3))
             previous = None
             for lon, lat in coordinates:
@@ -71,7 +77,7 @@ class RoutePreview(QWidget):
                 )
                 if previous is not None:
                     painter.drawLine(previous, point)
-                painter.drawEllipse(point, 3, 3)
+                painter.drawEllipse(point, 8 if current else 3, 8 if current else 3)
                 previous = point
         painter.setPen(self.palette().text().color())
         painter.drawText(8, 18, f"North ↑   {top:.4f}°")
@@ -218,7 +224,10 @@ class TravelPanel(QScrollArea):
         self.owner.populate(
             self.source,
             [
-                (s.name + (" (revoked)" if s.revoked else ""), s.source_id)
+                (
+                    f"{s.name} · ID {s.source_id[:12]}" + (" (revoked)" if s.revoked else ""),
+                    s.source_id,
+                )
                 for s in self.controller.metrics_repository.sources()
             ],
         )
@@ -240,7 +249,16 @@ class TravelPanel(QScrollArea):
         )
         self.preview.set_features(self.features)
         count = repository.count(source, start, end) if source else 0
+        selected_source = self.controller.metrics_repository.source(source) if source else None
+        source_label = (
+            f"{selected_source.name} · ID {selected_source.source_id[:12]}"
+            if selected_source is not None
+            else f"Source ID {source[:12]}"
+            if source
+            else "No device/source selected"
+        )
         self.summary.setText(
+            f"Device/source: {source_label}\n"
             f"{start.date()} through {(end - timedelta(days=1)).date()} · {self.controller.settings.default_timezone}\n"
             f"{count:,} recorded fixes; {len(self.records):,} displayed. Approximate connected distance: {distance / 1000:.2f} km.\n"
             "Lines connect samples only; gaps, pauses and poor accuracy break routes. Days use different colors. No data means unrecorded travel, not staying home."

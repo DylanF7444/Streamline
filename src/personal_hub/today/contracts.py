@@ -36,16 +36,18 @@ class TodayItem(BaseModel):
     title: str = Field(min_length=1, max_length=240)
     summary: str | None = Field(default=None, max_length=1_000)
     starts_at: datetime | None = None
+    ends_at: datetime | None = None
     due_at: datetime | None = None
     severity: str = Field(default="info", pattern=r"^(?:info|attention|urgent)$")
     source: SourceRef
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     navigation_target: str = Field(min_length=1, max_length=512)
     sensitive: bool = False
     due_is_all_day: bool = False
     is_completed: bool = False
     completed_at: datetime | None = None
 
-    @field_validator("starts_at", "due_at", "completed_at")
+    @field_validator("starts_at", "ends_at", "due_at", "completed_at")
     @classmethod
     def _timestamps_are_aware(cls, value: datetime | None) -> datetime | None:
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):

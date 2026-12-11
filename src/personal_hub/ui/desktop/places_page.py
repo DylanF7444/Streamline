@@ -35,6 +35,7 @@ from personal_hub.ui.desktop.controls import (
     WheelSafeDateEdit,
     WheelSafeDoubleSpinBox,
 )
+from personal_hub.ui.desktop.device_labels import device_origin_label
 from personal_hub.ui.desktop.readable import ReadableDetails, ReadableList, present_item
 from personal_hub.ui.desktop.status_label import StatusLabel
 
@@ -183,6 +184,7 @@ class PlacesPage(QScrollArea):
         self.configured = False
         self._starting_map = False
         self.timezone = "UTC"
+        self.local_device_id = ""
         self.dialog = None
         self.browser = None
         self._allowed = lambda: False
@@ -502,12 +504,23 @@ class PlacesPage(QScrollArea):
             self.items.clear()
             for place in self.filtered_places():
                 state = "Visited" if place.place_id in visited else "Want to visit"
-                item = QListWidgetItem(f"{'★ ' if place.favorite else ''}{place.name} · {state}")
+                device = device_origin_label(place.origin_device_id, self.local_device_id)
+                item = QListWidgetItem(
+                    f"{'★ ' if place.favorite else ''}{place.name} · {state} · {device}"
+                )
                 item.setData(Qt.ItemDataRole.UserRole, str(place.place_id))
                 present_item(
                     item,
                     ("★ " if place.favorite else "") + place.name,
-                    " · ".join(part for part in (place.category, state) if part),
+                    " · ".join(
+                        part
+                        for part in (
+                            place.category,
+                            state,
+                            device,
+                        )
+                        if part
+                    ),
                 )
                 self.items.addItem(item)
                 if selected and selected.place_id == place.place_id:
@@ -545,13 +558,19 @@ class PlacesPage(QScrollArea):
                 ("Category", place.category),
                 ("History", f"{len(visits)} visits"),
                 ("Coordinates", f"{place.latitude:.6f}, {place.longitude:.6f}"),
+                ("Created on", device_origin_label(place.origin_device_id, self.local_device_id)),
             ),
             place.notes,
         )
         for visit in visits:
-            item = QListWidgetItem(f"{visit.visited_on.isoformat()}  {visit.notes}")
+            device = device_origin_label(visit.origin_device_id, self.local_device_id)
+            item = QListWidgetItem(f"{visit.visited_on.isoformat()}  {visit.notes} · {device}")
             item.setData(Qt.ItemDataRole.UserRole, str(visit.visit_id))
-            present_item(item, visit.visited_on.strftime("%A, %B %d, %Y"), visit.notes)
+            present_item(
+                item,
+                visit.visited_on.strftime("%A, %B %d, %Y"),
+                " · ".join(value for value in (visit.notes, device) if value),
+            )
             self.history.addItem(item)
         if self.browser and focus:
             self.browser.go_to(

@@ -55,6 +55,7 @@ _RELAY_ROLE_KEY: Final[str] = "sync.provider_relay_role"
 _RELAY_CATEGORIES_KEY: Final[str] = "sync.provider_relay_categories"
 _RELAY_LAST_SYNC_KEY: Final[str] = "sync.provider_relay_last_sync_at"
 _RELAY_ITEM_COUNT_KEY: Final[str] = "sync.provider_relay_item_count"
+_RELAY_DEVICE_ID_KEY: Final[str] = "sync.provider_relay_device_id"
 _SAFE_ERROR: Final[str] = "Sync could not be completed safely."
 _RELAY_FILE_RE: Final[re.Pattern[str]] = re.compile(r"collector-([a-f0-9]{32})\.relay\Z")
 
@@ -659,12 +660,19 @@ class SyncService:
         *,
         at: datetime,
         item_count: int,
+        collector_device_id: str | None = None,
     ) -> None:
         timestamp = _utc(at)
         if not 0 <= item_count <= 50_000:
             raise SyncConfigurationError("Provider relay item count is invalid.")
+        if collector_device_id is not None and not _DEVICE_ID_RE.fullmatch(collector_device_id):
+            raise SyncConfigurationError("Provider relay device identity is invalid.")
         self.settings_repository.set(_RELAY_LAST_SYNC_KEY, timestamp.isoformat())
         self.settings_repository.set(_RELAY_ITEM_COUNT_KEY, item_count)
+        if collector_device_id is None:
+            self.settings_repository.delete(_RELAY_DEVICE_ID_KEY)
+        else:
+            self.settings_repository.set(_RELAY_DEVICE_ID_KEY, collector_device_id)
         self.settings_repository.delete(_SYNC_LAST_ERROR_KEY)
 
     def record_provider_relay_error(self, message: str = _SAFE_ERROR) -> None:
@@ -714,6 +722,9 @@ class SyncService:
         relay_item_count = self.settings_repository.get(_RELAY_ITEM_COUNT_KEY, 0)
         if type(relay_item_count) is not int or not 0 <= relay_item_count <= 50_000:
             relay_item_count = 0
+        relay_device_id = self.settings_repository.get(_RELAY_DEVICE_ID_KEY)
+        if not isinstance(relay_device_id, str) or not _DEVICE_ID_RE.fullmatch(relay_device_id):
+            relay_device_id = None
         state = "not_configured"
         if enabled and (endpoint is not None or configuration_error):
             state = "error" if last_error or configuration_error else "ready"
@@ -734,6 +745,7 @@ class SyncService:
             relay_categories=tuple(relay_categories),
             relay_last_sync_at=relay_last_sync,
             relay_item_count=relay_item_count,
+            relay_device_id=relay_device_id,
         )
 
     def synchronize(

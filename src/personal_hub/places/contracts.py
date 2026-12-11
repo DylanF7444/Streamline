@@ -26,6 +26,7 @@ class Place(HubContract):
     notes: str = Field(default="", max_length=4_000)
     favorite: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
     @field_validator("name", "category")
     @classmethod
@@ -44,6 +45,7 @@ class Visit(HubContract):
     visited_on: date
     notes: str = Field(default="", max_length=2_000)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
     _utc = field_validator("created_at")(utc)
 

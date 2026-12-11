@@ -50,6 +50,40 @@ def pair(receiver):
     ]
 
 
+def test_v2_buckets_survive_pinned_receiver_import_and_duplicate_retry(root):
+    from datetime import timedelta
+
+    from personal_hub.metrics.contracts import StepBucket
+
+    container, receiver = root
+    credential = pair(receiver)
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    record = Measurement(
+        record_id="steps:UTC:2026-11-01",
+        metric_id="steps",
+        revision=1,
+        value=100,
+        unit="count",
+        start=start,
+        end=start + timedelta(days=1),
+        timezone="UTC",
+        reporting_date=start.date(),
+        step_buckets=(StepBucket(start=start, end=start + timedelta(minutes=15), count=70),),
+    )
+    batch = MeasurementBatch(format="personal-hub-metrics-v2", source_id="phone", records=(record,))
+    data = batch.model_dump(mode="json")
+    assert (
+        request(receiver, "/v1/measurements/batches", data, credential=credential)["accepted"] == 1
+    )
+    assert (
+        request(receiver, "/v1/measurements/batches", data, credential=credential)["unchanged"] == 1
+    )
+    assert container.controller.metrics_repository.records()[0][1] == record
+    receiver.revoke("phone")
+    with pytest.raises(urllib.error.HTTPError):
+        request(receiver, "/v1/measurements/batches", data, credential=credential)
+
+
 def test_pairing_identity_and_credentials_survive_container_restart(root):
     container, receiver = root
     credential = pair(receiver)

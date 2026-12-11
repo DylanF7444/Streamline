@@ -165,8 +165,9 @@ class TodayProjector:
             source=SourceRef(
                 provider_id="local-tasks",
                 resource_id=task_id,
-                display_name="Tasks",
+                display_name=_task_source_label(task),
             ),
+            origin_device_id=_task_value(task, "origin_device_id", None),
             navigation_target=f"hub://tasks/{task_id}",
             sensitive=False,
             due_is_all_day=due_is_all_day,
@@ -250,6 +251,13 @@ def _task_value(task: TaskLike, name: str, default: Any) -> Any:
     if isinstance(task, Mapping):
         return task.get(name, default)
     return getattr(task, name, default)
+
+
+def _task_source_label(task: TaskLike) -> str:
+    source = _safe_text(_task_value(task, "source_label", "Personal Hub"), max_length=160)
+    if source == "Personal Hub" and "canvas" in _task_value(task, "tags", ()):
+        return "Canvas"
+    return source or "Personal Hub"
 
 
 def _task_id(task: TaskLike) -> str:

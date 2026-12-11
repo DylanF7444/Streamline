@@ -10,6 +10,14 @@
 
 ## Executive Decision
 
+December 10, 2026: Logging → Daily overview now includes local Day Replay with a single
+UTC cursor across the configured local day, interval-based app/site counters, elapsed
+step buckets, source/device/precision labels, optional cached schedules and cursor-revealed
+offline routes. Metrics v2 and companion 0.8.1 add bounded revisioned Health Connect step
+buckets while preserving daily summaries and daily-only phone sources. Existing collection,
+sharing, deletion, privacy and online-map controls remain in force. See
+`PERSONAL_HUB_DAY_REPLAY_PLAN.md` for delivered behavior and acceptance limits.
+
 Build Personal Hub as a separate desktop application beside Local Assistant. Do not
 replace, rebrand, or modify the current assistant experience while the Hub is being
 validated.
@@ -150,7 +158,9 @@ new cloud service.
 November 30, 2026: full Windows peers can opt into shared app/site/phone usage, metrics,
 travel and Places/visits through the existing encrypted folder transport. Schema 22 keeps
 original identities, revision-aware merging, deletion/restoration clocks and history-only
-source registrations without sharing collection permissions or vault material. Optional
+source registrations without sharing collection permissions or vault material. Schema 23 adds
+origin-device attribution for tasks, calendars, Activity, reflections, Places and visits, plus
+connection-health and phone-upload status in Settings. Optional
 background exchange uses a device-vault secret and honors pause/lock/masking. Companion
 0.7.0 adds separately approved daily phone app totals over existing LAN/cloud delivery.
 This explicitly supersedes the older manual-only and history-exclusion boundaries when

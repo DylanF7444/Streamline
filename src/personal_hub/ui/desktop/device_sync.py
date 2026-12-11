@@ -1,5 +1,7 @@
 """Desktop peer setup and source-separated shared usage review."""
 
+from zoneinfo import ZoneInfo
+
 from PySide6.QtCore import QDate, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from personal_hub.sync.automation import SyncAutomation
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
+from personal_hub.ui.desktop.device_labels import device_origin_label
 
 
 def label(text):
@@ -44,6 +47,9 @@ class DeviceSyncCoordinator:
                 "Turning sharing off leaves previously shared copies in place."
             )
         )
+        self.connection_status = label("")
+        self.connection_status.setAccessibleName("Cross-device connection health")
+        layout.addWidget(self.connection_status)
         self.categories = {}
         for category, title in (
             ("usage", "Share PC and phone usage"),
@@ -103,6 +109,7 @@ class DeviceSyncCoordinator:
         self.phone.currentIndexChanged.connect(self.phone_changed)
         layout.addWidget(self.phone_allowed)
         self.phone_status = label("")
+        self.phone_status.setAccessibleName("Phone screen-time connection health")
         layout.addWidget(self.phone_status)
         approve = QPushButton("Save phone usage permission")
         approve.clicked.connect(self.approve_phone)
@@ -140,6 +147,83 @@ class DeviceSyncCoordinator:
             bool(self.phone.currentData())
             and self.hub.phone_usage_repository.permission(self.phone.currentData())
         )
+        self._refresh_phone_status()
+
+    def _format_time(self, value):
+        if value is None:
+            return ""
+        zone = ZoneInfo(self.hub.settings.default_timezone)
+        return value.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
+
+    def _refresh_connection_status(self):
+        if self.private():
+            self.connection_status.setText("Cross-device connection status is hidden.")
+            return
+        status = self.hub.sync_status()
+        if status.state == "error":
+            shared = (
+                f"Cross-device sync needs attention: {status.last_error}"
+                if status.last_error
+                else "Cross-device sync needs attention: the configured folder is unavailable. "
+                "Check the folder path, then sync again."
+            )
+        elif not status.enabled:
+            shared = (
+                "Shared-folder sync is disabled."
+                if status.endpoint
+                else "Shared-folder sync is not configured."
+            )
+        elif status.last_sync_at is not None:
+            shared = (
+                f"Shared-folder sync last succeeded {self._format_time(status.last_sync_at)} · "
+                f"{status.remote_device_count} other PC(s) · {status.record_count} records."
+            )
+        else:
+            shared = "Shared-folder sync is configured, but no successful exchange is recorded yet."
+        lines = [shared]
+        if status.relay_role in {"collector", "consumer"}:
+            action = "published" if status.relay_role == "collector" else "received"
+            relay_device = (
+                "This PC"
+                if status.relay_role == "collector"
+                else device_origin_label(
+                    status.relay_device_id,
+                    self.hub.sync_service.device_id(),
+                )
+            )
+            if status.relay_last_sync_at is not None:
+                lines.append(
+                    f"Provider snapshots from {relay_device} last {action} "
+                    f"{self._format_time(status.relay_last_sync_at)} · "
+                    f"{status.relay_item_count} item(s)."
+                )
+            else:
+                lines.append(
+                    f"Provider snapshots: waiting for the first successful transfer to be {action}."
+                )
+        if self.hub.network_refresh_paused:
+            lines.append("Transfers are currently paused by network settings.")
+        self.connection_status.setText("\n".join(lines))
+
+    def _refresh_phone_status(self):
+        if self.private():
+            self.phone_status.setText("Phone screen-time status is hidden.")
+            return
+        source_id = self.phone.currentData()
+        source = self.hub.metrics_repository.source(source_id) if source_id else None
+        if source is None:
+            self.phone_status.setText("Phone screen time: select a registered source.")
+        elif source.revoked:
+            self.phone_status.setText("Phone screen time: this source was revoked.")
+        elif not self.hub.phone_usage_repository.permission(source_id):
+            self.phone_status.setText("Phone screen time: receipt is not approved on this PC.")
+        else:
+            received = self.hub.phone_usage_repository.last_received_at(source_id)
+            self.phone_status.setText(
+                f"Phone screen time: approved · Last phone upload {self._format_time(received)}."
+                if received is not None
+                else "Phone screen time: approved · Waiting for the first phone upload."
+            )
 
     def approve_phone(self):
         if self.private():
@@ -182,6 +266,8 @@ class DeviceSyncCoordinator:
                         self.phone.addItem(text, s)
                     self.phone.setCurrentIndex(max(0, self.phone.findData(chosen)))
                 self.phone_changed()
+        self._refresh_connection_status()
+        self._refresh_phone_status()
         if self.automation.completed and not self.private() and not self.hub.network_refresh_paused:
             self.automation.completed = False
             if not self.private():
@@ -260,11 +346,15 @@ class SharedUsagePanel(QGroupBox):
         values = self.hub.history_sync.usage_summary(start, end, self.hub.settings.default_timezone)
         selected = self.device.currentData()
         names = {
-            s.source_id: f"{s.name} · {s.source_id}" for s in self.hub.metrics_repository.sources()
+            s.source_id: f"{s.name} · ID {s.source_id[:12]}"
+            for s in self.hub.metrics_repository.sources()
         }
         local = self.hub.sync_service.device_id()
         for source, _, _ in values:
-            names.setdefault(source, ("This PC" if source == local else "PC") + " · " + source)
+            names.setdefault(
+                source,
+                ("This PC" if source == local else "Other device/source") + f" · ID {source[:12]}",
+            )
         with QSignalBlocker(self.device):
             self.device.clear()
             self.device.addItem("All devices", None)

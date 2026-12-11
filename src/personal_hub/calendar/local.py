@@ -7,7 +7,7 @@ from a file or pasted list.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Literal, cast
 from urllib.parse import urlsplit
@@ -108,6 +108,7 @@ class CalendarImport(HubContract):
     import_id: UUID = Field(default_factory=uuid4)
     name: str = Field(min_length=1, max_length=160)
     source_format: LocalCalendarImportFormat
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -196,7 +197,12 @@ class ImportedCalendarEvent(HubContract):
             raise ValueError("local calendar event updated_at cannot precede created_at")
         return self
 
-    def as_calendar_event(self, *, calendar_name: str) -> CalendarEvent:
+    def as_calendar_event(
+        self,
+        *,
+        calendar_name: str,
+        origin_device_id: str | None = None,
+    ) -> CalendarEvent:
         """Project this local row into the normal read-only calendar contract."""
 
         return CalendarEvent(
@@ -207,6 +213,7 @@ class ImportedCalendarEvent(HubContract):
             ends_at=self.ends_at,
             all_day=self.all_day,
             timezone=self.timezone,
+            origin_device_id=origin_device_id,
             source=SourceRef(
                 provider_id=LOCAL_IMPORT_PROVIDER_ID,
                 resource_id=str(self.import_id),
@@ -221,11 +228,18 @@ class ImportedCalendarEvent(HubContract):
 class CalendarImportRepository:
     """Persist and replace bounded local calendar import batches."""
 
-    def __init__(self, database: HubDatabase, *, max_events: int = 5_000) -> None:
+    def __init__(
+        self,
+        database: HubDatabase,
+        *,
+        max_events: int = 5_000,
+        origin_device_id_getter: Callable[[], str] | None = None,
+    ) -> None:
         if not 1 <= max_events <= 5_000:
             raise ValueError("local calendar import max_events must be between 1 and 5000")
         self.database = database
         self.max_events = max_events
+        self.origin_device_id_getter = origin_device_id_getter
 
     def list_imports(self, *, limit: int = 1_000) -> list[CalendarImport]:
         if not 1 <= limit <= 5_000:
@@ -313,6 +327,8 @@ class CalendarImportRepository:
         source_format: LocalCalendarImportFormat,
         events: Iterable[ImportedCalendarEvent],
         import_id: UUID | str | None = None,
+        origin_device_id: str | None = None,
+        stamp_origin_device: bool = True,
         remove_missing: bool = True,
         now: datetime | None = None,
     ) -> tuple[CalendarImport, tuple[ImportedCalendarEvent, ...]]:
@@ -328,10 +344,21 @@ class CalendarImportRepository:
             if import_id is not None
             else uuid4()
         )
+        selected_origin = origin_device_id
+        if selected_origin is None and batch is not None:
+            selected_origin = batch.origin_device_id
+        if (
+            selected_origin is None
+            and batch is None
+            and stamp_origin_device
+            and self.origin_device_id_getter is not None
+        ):
+            selected_origin = self.origin_device_id_getter()
         batch = CalendarImport(
             import_id=selected_id,
             name=normalized_name,
             source_format=source_format,
+            origin_device_id=selected_origin,
             created_at=batch.created_at if batch is not None else timestamp,
             updated_at=timestamp,
         )
@@ -352,6 +379,7 @@ class CalendarImportRepository:
                 session.add(row)
             row.name = batch.name
             row.source_format = batch.source_format
+            row.origin_device_id = batch.origin_device_id
             row.created_at = _db_time(batch.created_at)
             row.updated_at = _db_time(batch.updated_at)
             existing_rows = session.scalars(
@@ -426,6 +454,7 @@ class CalendarImportRepository:
             import_id=UUID(row.import_id),
             name=row.name,
             source_format=cast(LocalCalendarImportFormat, row.source_format),
+            origin_device_id=row.origin_device_id,
             created_at=created_at,
             updated_at=updated_at,
         )

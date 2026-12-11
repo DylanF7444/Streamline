@@ -98,6 +98,15 @@
           ],
           "default": null,
           "title": "Reporting Date"
+        },
+        "step_buckets": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/StepBucket"
+          },
+          "maxItems": 1500,
+          "title": "Step Buckets",
+          "type": "array"
         }
       },
       "required": [
@@ -114,8 +123,11 @@
       "additionalProperties": false,
       "properties": {
         "format": {
-          "const": "personal-hub-metrics-v1",
           "default": "personal-hub-metrics-v1",
+          "enum": [
+            "personal-hub-metrics-v1",
+            "personal-hub-metrics-v2"
+          ],
           "title": "Format",
           "type": "string"
         },
@@ -264,8 +276,11 @@
       "additionalProperties": false,
       "properties": {
         "format": {
-          "const": "personal-hub-metrics-snapshot-v1",
           "default": "personal-hub-metrics-snapshot-v1",
+          "enum": [
+            "personal-hub-metrics-snapshot-v1",
+            "personal-hub-metrics-snapshot-v2"
+          ],
           "title": "Format",
           "type": "string"
         },
@@ -296,6 +311,35 @@
       ],
       "title": "Snapshot",
       "type": "object"
+    },
+    "StepBucket": {
+      "additionalProperties": false,
+      "description": "A source-supplied interval total; revision belongs to its owning day report.",
+      "properties": {
+        "start": {
+          "format": "date-time",
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "format": "date-time",
+          "title": "End",
+          "type": "string"
+        },
+        "count": {
+          "maximum": 10000000,
+          "minimum": 0,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "count"
+      ],
+      "title": "StepBucket",
+      "type": "object"
     }
   },
   "anyOf": [
@@ -310,5 +354,5 @@
     }
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Personal Hub Metrics v1"
+  "title": "Personal Hub Metrics v1 and v2"
 }

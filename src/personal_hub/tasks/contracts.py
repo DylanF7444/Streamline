@@ -129,6 +129,8 @@ class HubTask(HubContract):
     title: str = Field(min_length=1, max_length=240)
     notes: str = Field(default="", max_length=_MAX_NOTES_LENGTH)
     external_url: str | None = Field(default=None, max_length=_MAX_EXTERNAL_URL_LENGTH)
+    source_label: str = Field(default="Personal Hub", min_length=1, max_length=160)
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     state: TaskState = "open"
     time_mode: Literal["none", "goal", "estimate"] = "none"
     target_minutes: int | None = Field(default=None, ge=1, le=1440)
@@ -151,6 +153,16 @@ class HubTask(HubContract):
         normalized = " ".join(value.split())
         if not normalized:
             raise ValueError("task title cannot be blank")
+        return normalized
+
+    @field_validator("source_label")
+    @classmethod
+    def _source_label_is_safe(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if not normalized or len(normalized) > 160:
+            raise ValueError("task source label must be a bounded non-empty string")
+        if any(ord(character) < 32 or ord(character) == 127 for character in normalized):
+            raise ValueError("task source label contains control characters")
         return normalized
 
     @field_validator("notes")

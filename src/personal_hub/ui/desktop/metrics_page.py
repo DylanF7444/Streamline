@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -308,7 +308,7 @@ class MetricsPage(QWidget):
         heading = QLabel("Metrics")
         heading.setObjectName("pageTitle")
         layout.addWidget(heading)
-        description = QLabel("Review measurements and travel.")
+        description = QLabel("Review measurements and travel by source and device.")
         description.setTextFormat(Qt.TextFormat.PlainText)
         description.setWordWrap(True)
         layout.addWidget(description)
@@ -341,7 +341,7 @@ class MetricsPage(QWidget):
         overview.addWidget(filters)
         for name, control in (
             ("Metric", self.metric_choice),
-            ("Source", self.source),
+            ("Source and device", self.source),
             ("From", self.start),
             ("Through", self.end),
         ):
@@ -589,6 +589,10 @@ class MetricsPage(QWidget):
 
     def bind(self, controller, daily):
         self.controller, self.receiver = controller, controller.metrics_receiver
+        today = QDate(datetime.now(ZoneInfo(controller.settings.default_timezone)).date())
+        with QSignalBlocker(self.start), QSignalBlocker(self.end):
+            self.start.setDate(today.addDays(-6))
+            self.end.setDate(today)
         self.daily = daily
         self.travel.bind(controller)
         self.daily_label = SummaryCards()
@@ -911,7 +915,11 @@ class MetricsPage(QWidget):
         self.populate(
             self.source,
             [("Primary source", None)]
-            + [(s.name, s.source_id) for s in sources if metric in s.metric_ids],
+            + [
+                (f"{source.name} · ID {source.source_id[:12]}", source.source_id)
+                for source in sources
+                if metric in source.metric_ids
+            ],
         )
         chosen = self.source.currentData() or repo.primary(metric)
         start, end = self.start.date().toPython(), self.end.date().toPython()
@@ -928,6 +936,16 @@ class MetricsPage(QWidget):
             else "No measurements for this metric, source and date range. Try another source or "
             "date range, or open Devices and transfer to register a source and import readings."
         )
+        source_by_id = {source.source_id: source for source in sources}
+        selected_source = source_by_id.get(summary.source_id)
+        source_label = (
+            f"{selected_source.name} · ID {selected_source.source_id[:12]}"
+            if selected_source is not None
+            else f"ID {summary.source_id[:12]}"
+            if summary.source_id
+            else "No source selected"
+        )
+        self.summary.setText(self.summary.text() + f"\nSource/device: {source_label}")
         daily, points = [], []
         for index in range(min((end - start).days + 1, 366)):
             day = start + timedelta(days=index)
@@ -967,6 +985,14 @@ class MetricsPage(QWidget):
                     (
                         definitions.get(identifier, identifier),
                         f"{item.value:g} {item.unit}" if item.value is not None else "Unavailable",
+                        (
+                            f"Source/device: {source_by_id[item.source_id].name} · "
+                            f"ID {item.source_id[:12]}"
+                            if item.source_id in source_by_id
+                            else f"Source ID {item.source_id[:12]}"
+                            if item.source_id
+                            else "Source/device: not recorded"
+                        ),
                     )
                 )
             except (ValueError, StopIteration):

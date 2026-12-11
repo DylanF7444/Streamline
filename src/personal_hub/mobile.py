@@ -406,6 +406,12 @@ class MobileWorkspace:
         now = datetime.now(UTC)
         if capture.occurred_at > now + timedelta(minutes=5):
             raise ValueError("phone clock is ahead")
+        source = self.hub.metrics_repository.source(source_id)
+        source_label = (
+            f"Android companion · {source.name} · ID {source_id[:12]}"
+            if source is not None
+            else "Android companion"
+        )
         with self.lock, self.hub.database.session() as session:
             # Serialize against desktop writers as well as other companion requests.
             session.execute(text("BEGIN IMMEDIATE"))
@@ -431,6 +437,7 @@ class MobileWorkspace:
                     task_id=identifier,
                     title=capture.title,
                     notes=capture.body,
+                    source_label=source_label,
                     timezone=self.hub.settings.default_timezone,
                     created_at=now,
                     updated_at=now,
@@ -439,7 +446,11 @@ class MobileWorkspace:
                     ),
                     due_is_all_day=True,
                 )
-                self.hub.task_repository._save_in_session(session, task)
+                self.hub.task_repository._save_in_session(
+                    session,
+                    task,
+                    stamp_origin_device=False,
+                )
             elif capture.kind == "progress":
                 save_activity(
                     session,
@@ -447,6 +458,7 @@ class MobileWorkspace:
                         entry_id=identifier,
                         description=capture.title,
                         notes=capture.body,
+                        source_label=source_label,
                         duration_minutes=capture.duration_minutes,
                         occurred_at=capture.occurred_at,
                         created_at=now,

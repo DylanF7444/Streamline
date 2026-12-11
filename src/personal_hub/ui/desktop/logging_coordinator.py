@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QDate, QSignalBlocker
+from PySide6.QtCore import QDate, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QLabel,
@@ -26,6 +26,11 @@ class LoggingCoordinator:
         self.controller = controller
         self.window = window
         self.view = window.logging_workspace
+        self.view.local_device_id = controller.sync_service.device_id()
+        self.view.daily.local_device_id = self.view.local_device_id
+        self.view.daily.replay.controller = controller
+        self.view.daily.replay.local_device_id = self.view.local_device_id
+        self.view.weekly.local_device_id = self.view.local_device_id
         self.refresh_home = refresh_home
         self._reflection_day_initialized = False
         self.view.requested.connect(self.handle)
@@ -218,6 +223,7 @@ class LoggingCoordinator:
                     self.controller.list_reflections(options.model_copy(update={"limit": 10_000})),
                 )
                 self.render_usage(self.view.daily)
+                self.render_replay()
                 self.view.statuses[name].setText("")
                 return
             options = self.view.filters[name].options(
@@ -235,8 +241,21 @@ class LoggingCoordinator:
             self.view.statuses[name].setText("Logging could not be loaded. Try again.")
 
     def clear_usage(self, name):
+        if name == "Summary":
+            self.view.daily.replay.clear()
         if name in ("Summary", "Weekly review"):
             (self.view.daily if name == "Summary" else self.view.weekly).clear_usage()
+
+    def render_replay(self):
+        panel = self.view.daily.replay
+        panel.sync_provider_filters()
+        panel.set_projection(
+            self.controller.day_replay(
+                self.view.daily.day,
+                visible_sources=panel.sources(),
+                limit=panel.limit,
+            )
+        )
 
     def render_usage(self, page, *, apps=None, sites=None):
         options = page.options()
@@ -271,7 +290,42 @@ class LoggingCoordinator:
         if self.view.masked:
             return
         try:
-            if action == "query":
+            if action == "replay_query":
+                self.render_replay()
+            elif action == "replay_open":
+                self.window.show_destination(payload.destination)
+                if payload.destination == "Activity":
+                    entry = self.controller.activity_repository.get(payload.record_id)
+                    if entry:
+                        self.view.render_activity([entry])
+                        for index in range(self.view.activity_list.count()):
+                            item = self.view.activity_list.item(index)
+                            if item.data(Qt.ItemDataRole.UserRole) == payload.record_id:
+                                self.view.activity_list.setCurrentItem(item)
+                                self.view.edit_activity()
+                                break
+                elif payload.kind == "travel":
+                    travel = self.window.metrics_page.travel
+                    travel.source.setCurrentIndex(travel.source.findData(payload.device_id))
+                    travel.day.setDate(QDate(self.view.daily.day))
+                    travel.period.setCurrentIndex(0)
+                    self.window.metrics_page.tabs.setCurrentWidget(travel)
+                elif payload.destination == "Screen time":
+                    page = self.window.screen_time_page
+                    with QSignalBlocker(page.start_date), QSignalBlocker(page.end_date):
+                        page.start_date.setDate(QDate(self.view.daily.day))
+                        page.end_date.setDate(QDate(self.view.daily.day))
+                    page.refresh()
+                elif payload.kind == "steps":
+                    page = self.window.metrics_page
+                    page.metric_choice.setCurrentIndex(page.metric_choice.findData("steps"))
+                    page.source.setCurrentIndex(page.source.findData(payload.device_id))
+                    page.start.setDate(QDate(self.view.daily.day))
+                    page.end.setDate(QDate(self.view.daily.day))
+                    page.tabs.setCurrentIndex(0)
+                elif payload.kind == "calendar":
+                    self.window._open_calendar_date(self.view.daily.day)
+            elif action == "query":
                 self.query(payload)
             elif action == "refresh_weekly_review":
                 self.refresh()

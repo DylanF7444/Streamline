@@ -65,7 +65,7 @@ window.startMap = position => {
             paint: {"line-color": travelColor, "line-width": 4, "line-opacity": 0.9}});
         map.addLayer({id: "travel-points", type: "circle", source: "travel",
             filter: ["==", ["geometry-type"], "Point"],
-            paint: {"circle-color": travelColor, "circle-radius": 5,
+            paint: {"circle-color": travelColor, "circle-radius": ["case", ["boolean", ["get", "current"], false], 9, 5],
                 "circle-stroke-color": "#fff", "circle-stroke-width": 1}});
         window.setTravel(travel, fitTravel);
         hub.mapStatus(true);

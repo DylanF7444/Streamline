@@ -1,9 +1,21 @@
 # Personal Hub privacy and data boundary
 
+December 10, 2026: Day Replay is a read-only local projection over existing Activity,
+app/site intervals, metrics, phone daily totals, travel and optional cached schedules.
+It stores no combined history, initiates no collection/refresh/transfer, and does not enter
+notifications, provider requests or diagnostics. Masking and lock clear replay facts,
+statistics, routes and online renderers. The default coordinate overview makes no network
+request; street tiles remain an explicit action under network pause and visibility gates.
+Coordinates are not geocoded and no movement mode, address, sleep or missing activity is
+inferred. Step buckets belong to the existing source/day report and follow its approval,
+revision, retention, deletion and opt-in sharing rules. Daily-only phone values retain
+their source reporting date/timezone and cannot be accumulated within the day.
+
 November 30, 2026 shared-device extension: [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md)
 adds separate, initially off folder-sharing choices for PC/phone usage, metrics, precise travel
 and Places/visits. Schema 22 preserves native histories and content-free ownership/deletion
-metadata. Imported source registrations are history-only; collection permissions and credentials
+metadata; schema 23 adds origin labels for tasks, calendars, Activity, reflections, Places and
+visits. Imported source registrations are history-only; collection permissions and credentials
 never replicate. Optional automatic sync saves its passphrase only in the local DPAPI vault,
 bound to folder, protection and profile, and pauses before access on lock, masking or network
 pause. Companion 0.7.0 can send retained phone app totals with separate phone and PC approval

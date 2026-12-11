@@ -239,6 +239,16 @@ class SettingsView:
 
 
 @dataclass(frozen=True, slots=True)
+class LocalStorageView:
+    """Formatted, content-free local storage measurements for Settings."""
+
+    total: str
+    database: str
+    backups: str
+    other_files: str
+
+
+@dataclass(frozen=True, slots=True)
 class SyncView:
     """Safe presentation data for the shared-folder sync card."""
 
@@ -255,6 +265,7 @@ class SyncView:
     relay_categories: tuple[str, ...] = ("calendar", "messages", "feeds", "watches")
     relay_last_sync_at: str = ""
     relay_item_count: int = 0
+    relay_device_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +317,9 @@ class TaskView:
     completed_at: datetime | None = None
     external_url: str = ""
     native_platform: str = ""
+    source_label: str = "Personal Hub"
+    origin_device_id: str | None = None
+    origin_device_label: str = ""
     time_mode: str = "none"
     target_minutes: int | None = None
     log_focus_duration: bool = False
@@ -368,6 +382,7 @@ class TodayItemView:
     due_at: datetime | date | str | None = None
     severity: str = "info"
     source: str = ""
+    origin_device_id: str | None = None
     navigation_target: str = ""
     sensitive: bool = False
     due_is_all_day: bool = False
@@ -448,6 +463,7 @@ class CalendarEventView:
     external_event_id: str = ""
     external_calendar_id: str = ""
     native_platform: str = ""
+    origin_device_id: str | None = None
 
     @property
     def id(self) -> str:
@@ -495,6 +511,7 @@ class CalendarSourceView:
     source_id: str = ""
     source_name: str = ""
     account: str = ""
+    origin_device_id: str | None = None
     selected: bool = True
     status: str = "ready"
     sensitive: bool = False
@@ -1154,6 +1171,7 @@ def _coerce_sync(value: SyncView | Mapping[str, object] | None) -> SyncView:
         relay_categories=relay_categories,
         relay_last_sync_at=_safe_text(_field(data, "relay_last_sync_at", ""), limit=120),
         relay_item_count=max(0, _int_value(_field(data, "relay_item_count", 0), 0)),
+        relay_device_id=_safe_text(_field(data, "relay_device_id", ""), limit=32),
     )
 
 
@@ -1409,6 +1427,13 @@ def _coerce_int_tuple(value: object, *, max_items: int = 16) -> tuple[int, ...]:
     return tuple(result)
 
 
+def _coerce_device_id(value: object) -> str | None:
+    candidate = _safe_text(value, limit=32).casefold()
+    if len(candidate) != 32 or any(character not in "0123456789abcdef" for character in candidate):
+        return None
+    return candidate
+
+
 def _coerce_task(value: object, index: int) -> TaskView:
     if isinstance(value, TaskView):
         return value
@@ -1453,6 +1478,12 @@ def _coerce_task(value: object, index: int) -> TaskView:
             _field(value, "native_platform", _field(value, "platform", "")),
             limit=64,
         ).casefold(),
+        source_label=_safe_text(
+            _field(value, "source_label", "Personal Hub"),
+            fallback="Personal Hub",
+            limit=160,
+        ),
+        origin_device_id=_coerce_device_id(_field(value, "origin_device_id", None)),
         state=state,
         time_mode=_safe_text(_field(value, "time_mode", "none")),
         target_minutes=_field(value, "target_minutes", None),
@@ -1506,6 +1537,9 @@ def _coerce_today_item(value: object, index: int) -> TodayItemView:
         due_at=_coerce_datetime(_field(value, "due_at", _field(value, "due", None))),
         severity=severity,
         source=_source_display_name(source),
+        origin_device_id=_coerce_device_id(
+            _field(value, "origin_device_id", _field(value, "device_id", None))
+        ),
         navigation_target=_safe_text(_field(value, "navigation_target", ""), limit=240),
         sensitive=_bool_value(_field(value, "sensitive", False)),
         due_is_all_day=_bool_value(
@@ -1625,6 +1659,7 @@ def _coerce_calendar_event(value: object, index: int) -> CalendarEventView:
             description=_safe_text(value.description),
             navigation_target=_safe_text(value.navigation_target, limit=512),
             native_platform=_safe_text(value.native_platform, limit=64).casefold(),
+            origin_device_id=_coerce_device_id(value.origin_device_id),
             sensitive=value.sensitive,
             item_kind=("task" if value.item_kind == "task" else "event"),
             task_id=_safe_text(value.task_id, limit=_MAX_ID_LENGTH),
@@ -1720,6 +1755,9 @@ def _coerce_calendar_event(value: object, index: int) -> CalendarEventView:
             _field(value, "native_platform", _field(value, "platform", "")),
             limit=64,
         ).casefold(),
+        origin_device_id=_coerce_device_id(
+            _field(value, "origin_device_id", _field(value, "device_id", None))
+        ),
         sensitive=_bool_value(_field(value, "sensitive", True), default=True),
         item_kind=(
             "task"
@@ -1763,6 +1801,7 @@ def _coerce_calendar_source(value: object, index: int) -> CalendarSourceView:
             source_id=_safe_text(value.source_id, limit=_MAX_ID_LENGTH),
             source_name=_safe_text(value.source_name, limit=180),
             account=_safe_text(value.account, limit=180),
+            origin_device_id=_coerce_device_id(value.origin_device_id),
             selected=value.selected,
             status=_safe_text(value.status, fallback="ready", limit=48),
             sensitive=value.sensitive,
@@ -1796,6 +1835,9 @@ def _coerce_calendar_source(value: object, index: int) -> CalendarSourceView:
                 value, "account", _field(value, "account_name", _field(value, "account_label", ""))
             ),
             limit=180,
+        ),
+        origin_device_id=_coerce_device_id(
+            _field(value, "origin_device_id", _field(value, "device_id", None))
         ),
         selected=_bool_value(
             _field(value, "selected", _field(value, "enabled", True)), default=True
@@ -2290,6 +2332,7 @@ def _calendar_view_with_derived_sources(view: CalendarView) -> CalendarView:
                     source_id=event.source_id or "",
                     source_name=event.source_name,
                     account=event.account,
+                    origin_device_id=event.origin_device_id,
                 )
             )
         calendars = tuple(derived)
@@ -3393,6 +3436,8 @@ class TaskRowWidget(QFrame):
             details.append("No date")
         if task.list_id:
             details.append(task.list_id)
+        details.append(f"Source: {task.source_label or 'Personal Hub'}")
+        details.append(f"Device: {task.origin_device_label or 'Origin device not recorded'}")
         if task.tags:
             details.append("#" + " #".join(task.tags))
         self.details_label = QLabel(" · ".join(details), body)
@@ -3630,6 +3675,7 @@ class PersonalHubMainWindow(QMainWindow):
     backup_requested = Signal()
     restore_requested = Signal()
     export_requested = Signal()
+    storage_usage_refresh_requested = Signal()
     sync_configure_requested = Signal(str)
     sync_folder_browse_requested = Signal()
     sync_requested = Signal(str)
@@ -3694,6 +3740,7 @@ class PersonalHubMainWindow(QMainWindow):
         self._quitting = False
         self._locked = False
         self._privacy_masked = False
+        self._local_device_id = ""
         self._network_refresh_paused = False
         self._text_scale = max(1.0, min(float(text_scale), 1.75))
         self._high_contrast = bool(high_contrast)
@@ -4812,6 +4859,11 @@ class PersonalHubMainWindow(QMainWindow):
             details.append(view.summary)
         if view.source:
             details.append(view.source)
+        if view.kind in {"task", "event"}:
+            details.append(
+                "Device: "
+                + self._device_origin_label(view.origin_device_id, sensitive=view.sensitive)
+            )
         if view.due_at is not None:
             due = _coerce_datetime(view.due_at)
             if due is not None:
@@ -4883,7 +4935,23 @@ class PersonalHubMainWindow(QMainWindow):
                 else:
                     hour, minute_part = divmod(int(minute), 60)
                     when = f"{hour:02d}:{minute_part:02d}"
-                item = MiniCalendarItem(title=title, metadata=f"{when} · {kind}")
+                metadata = f"{when} · {kind}"
+                if not (event.sensitive and (self._privacy_masked or self._locked)):
+                    source_parts = tuple(
+                        dict.fromkeys(
+                            value for value in (event.calendar_name, event.source_name) if value
+                        )
+                    )
+                    if source_parts:
+                        metadata += " · " + " · ".join(
+                            self._display_text(value, sensitive=event.sensitive)
+                            for value in source_parts
+                        )
+                    metadata += " · " + self._device_origin_label(
+                        event.origin_device_id,
+                        sensitive=event.sensitive,
+                    )
+                item = MiniCalendarItem(title=title, metadata=metadata)
                 day_items.setdefault(placement.day, []).append((minute, item))
         freshness = self._calendar_view.freshness
         ready = freshness in {"ready", "empty"} and not self._network_refresh_paused
@@ -5552,7 +5620,9 @@ class PersonalHubMainWindow(QMainWindow):
         ):
             if value and value not in parts:
                 parts.append(value)
-        return f"Calendar: {' · '.join(parts) if parts else 'Source not provided'}"
+        source = " · ".join(parts) if parts else "Source not provided"
+        device = self._device_origin_label(event.origin_device_id, sensitive=event.sensitive)
+        return f"Calendar: {source} · Device: {device}"
 
     def _calendar_event_native_target(self, event: CalendarEventView) -> str:
         """Return only a safe HTTP(S) target eligible for external navigation."""
@@ -5681,9 +5751,17 @@ class PersonalHubMainWindow(QMainWindow):
         location = self._calendar_event_location(event)
         if location:
             parts.append(location)
-        source = event.calendar_name or event.source_name
-        if source:
-            parts.append(source)
+        source_parts = tuple(
+            dict.fromkeys(value for value in (event.calendar_name, event.source_name) if value)
+        )
+        if not (event.sensitive and (self._privacy_masked or self._locked)):
+            if source_parts:
+                parts.extend(
+                    self._display_text(value, sensitive=event.sensitive) for value in source_parts
+                )
+            parts.append(
+                f"Device: {self._device_origin_label(event.origin_device_id, sensitive=event.sensitive)}"
+            )
         return " · ".join(parts)
 
     def _calendar_events_for_selected(self) -> tuple[CalendarEventView, ...]:
@@ -6067,6 +6145,13 @@ class PersonalHubMainWindow(QMainWindow):
                 )
             if source.account:
                 indicators.append(self._display_text(source.account, sensitive=source.sensitive))
+            indicators.append(
+                "Device: "
+                + self._device_origin_label(
+                    source.origin_device_id,
+                    sensitive=source.sensitive,
+                )
+            )
             if source.status and source.status != "ready":
                 indicators.append(source.status)
             checkbox = QCheckBox(" · ".join(part for part in indicators if part))
@@ -7161,7 +7246,16 @@ class PersonalHubMainWindow(QMainWindow):
         for task in visible_tasks:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, task.task_id)
-            row = TaskRowWidget(task)
+            display_task = replace(
+                task,
+                source_label=self._display_text(
+                    task.source_label or "Personal Hub", sensitive=True, fallback="Personal Hub"
+                ),
+                origin_device_label=self._device_origin_label(
+                    task.origin_device_id, sensitive=True
+                ),
+            )
+            row = TaskRowWidget(display_task)
             row.focus_requested.connect(self.focus_start_requested.emit)
             row.complete_requested.connect(self.complete_task)
             row.edit_requested.connect(self.open_task_editor)
@@ -9543,6 +9637,31 @@ class PersonalHubMainWindow(QMainWindow):
         self.settings_save_status_label.setWordWrap(True)
         self.settings_save_status_label.hide()
         settings_actions.addWidget(self.settings_save_status_label)
+        storage_heading = QLabel("Local storage")
+        storage_heading.setObjectName("sectionTitle")
+        storage_heading.setTextFormat(Qt.TextFormat.PlainText)
+        settings_actions.addWidget(storage_heading)
+        self.settings_storage_usage_label = QLabel("Local storage usage has not been measured.")
+        self.settings_storage_usage_label.setObjectName("readingSummaryValue")
+        self.settings_storage_usage_label.setAccessibleName("Local storage used by Personal Hub")
+        self.settings_storage_usage_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.settings_storage_usage_label.setWordWrap(True)
+        settings_actions.addWidget(self.settings_storage_usage_label)
+        self.settings_storage_breakdown_label = QLabel(
+            "Approximate file sizes for the database (including local metrics), backups, "
+            "and other files in the Personal Hub data folder."
+        )
+        self.settings_storage_breakdown_label.setObjectName("pageSubtitle")
+        self.settings_storage_breakdown_label.setAccessibleName("Local storage size breakdown")
+        self.settings_storage_breakdown_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.settings_storage_breakdown_label.setWordWrap(True)
+        settings_actions.addWidget(self.settings_storage_breakdown_label)
+        self.settings_storage_refresh_button = QPushButton("Refresh storage usage")
+        self.settings_storage_refresh_button.setAccessibleName("Refresh local storage usage")
+        self.settings_storage_refresh_button.clicked.connect(
+            lambda _checked=False: self.storage_usage_refresh_requested.emit()
+        )
+        settings_actions.addWidget(self.settings_storage_refresh_button)
         backup_heading = QLabel("Backups and export")
         backup_heading.setObjectName("sectionTitle")
         backup_heading.setTextFormat(Qt.TextFormat.PlainText)
@@ -10122,6 +10241,31 @@ class PersonalHubMainWindow(QMainWindow):
         if sensitive and (self._privacy_masked or self._locked):
             return "Hidden by privacy settings"
         return _safe_text(value, fallback=fallback)
+
+    def set_local_device_id(self, device_id: str | None) -> None:
+        """Set the current PC identity used in task and calendar origin labels."""
+
+        normalized = _coerce_device_id(device_id)
+        value = normalized or ""
+        if value == self._local_device_id:
+            return
+        self._local_device_id = value
+        if hasattr(self, "_tasks"):
+            self._render_task_list()
+        if hasattr(self, "_calendar_view"):
+            self._render_calendar_views()
+        if hasattr(self, "_today_sections"):
+            self._render_today_sections()
+
+    def _device_origin_label(self, device_id: str | None, *, sensitive: bool = False) -> str:
+        if sensitive and (self._privacy_masked or self._locked):
+            return "Hidden by privacy settings"
+        normalized = _coerce_device_id(device_id)
+        if normalized is None:
+            return "Origin device not recorded"
+        if normalized == self._local_device_id:
+            return "This PC"
+        return f"Other PC · ID {normalized[:12]}"
 
     @property
     def inbox_mode(self) -> str:
@@ -10712,20 +10856,29 @@ class PersonalHubMainWindow(QMainWindow):
             del blocker
         self.sync_passphrase_input.setEnabled(view.passphrase_required)
         self.sync_protection_notice.setVisible(not view.passphrase_required)
-        state_labels = {
-            "not_configured": "Not configured",
-            "disabled": "Disabled",
-            "ready": "Ready to sync",
-            "error": "Needs attention",
-        }
-        state = state_labels.get(view.state, "Unavailable")
-        detail = view.last_error or (
-            f"{view.record_count} record(s) · {view.remote_device_count} other device(s)"
-            if view.last_sync_at
-            else "Choose a shared folder and sync protection."
-        )
-        if view.last_sync_at:
-            detail = f"{detail} · Last sync {view.last_sync_at}"
+        if view.state == "error":
+            state = "Needs attention"
+        elif view.state == "disabled":
+            state = "Disabled"
+        elif view.state == "not_configured":
+            state = "Not configured"
+        elif view.last_sync_at:
+            state = "Last sync succeeded"
+        else:
+            state = "Configured · not yet verified"
+        if view.last_error:
+            detail = view.last_error
+        elif view.state == "error":
+            detail = "The configured shared folder is unavailable. Check its path, then sync again."
+        elif view.last_sync_at:
+            detail = (
+                f"Last successful exchange {view.last_sync_at} · {view.record_count} record(s) · "
+                f"{view.remote_device_count} other device(s)"
+            )
+        elif view.endpoint:
+            detail = "No successful exchange yet. Use Sync now to verify the folder and protection on each PC."
+        else:
+            detail = "Choose a shared folder and sync protection."
         role_labels = {
             "local": "This device only",
             "collector": "Provider collector",
@@ -10744,16 +10897,18 @@ class PersonalHubMainWindow(QMainWindow):
                 del blocker
         role_detail = role_labels.get(view.relay_role, "This device only")
         if view.relay_role == "collector":
+            relay_device = "This PC"
             relay_detail = (
-                f" · Published {view.relay_item_count} item(s)"
+                f" · Last successful publish from {relay_device}: {view.relay_item_count} item(s)"
                 if view.relay_last_sync_at
-                else " · No provider snapshot published yet"
+                else " · No successful provider snapshot publish yet"
             )
         elif view.relay_role == "consumer":
+            relay_device = self._device_origin_label(view.relay_device_id)
             relay_detail = (
-                f" · Received {view.relay_item_count} item(s)"
+                f" · Last successful receive from {relay_device}: {view.relay_item_count} item(s)"
                 if view.relay_last_sync_at
-                else " · No collector snapshot received yet"
+                else " · No successful collector snapshot receive yet"
             )
         else:
             relay_detail = ""
@@ -10927,6 +11082,23 @@ class PersonalHubMainWindow(QMainWindow):
         """Render settings view data and apply display/lifecycle hooks."""
 
         self._render_settings_view(_coerce_settings(settings), apply_preferences=True)
+
+    def render_local_storage_usage(self, usage: LocalStorageView | None) -> None:
+        """Render a safe aggregate of files stored in the Hub data directory."""
+
+        if usage is None:
+            self.settings_storage_usage_label.setText("Local storage usage is unavailable.")
+            self.settings_storage_breakdown_label.setText(
+                "Could not read the Personal Hub data folder."
+            )
+            return
+        self.settings_storage_usage_label.setText(
+            f"{usage.total} used by Personal Hub on this device"
+        )
+        self.settings_storage_breakdown_label.setText(
+            f"Database (includes metrics): {usage.database} · Backups: {usage.backups} · "
+            f"Other local files: {usage.other_files}"
+        )
 
     update_settings = render_settings
 

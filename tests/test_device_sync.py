@@ -86,6 +86,40 @@ def exchange(a, b):
     a.sync_now(PASSWORD)
 
 
+def test_replay_keeps_peer_usage_origins_and_revisioned_buckets(peers):
+    from personal_hub.metrics.contracts import StepBucket
+
+    a, b = (peer.controller for peer in peers)
+    share(a, b)
+    phone(a)
+    report = measurement().records[0]
+    report = report.model_copy(
+        update={
+            "step_buckets": (
+                StepBucket(start=report.start, end=report.start + timedelta(minutes=15), count=60),
+            )
+        }
+    )
+    a.metrics_repository.ingest(
+        MeasurementBatch(format="personal-hub-metrics-v2", source_id="phone", records=(report,))
+    )
+    a.screen_time_repository.save(
+        ScreenTimeSession(app="reader.exe", start=STAMP, end=STAMP + timedelta(minutes=1))
+    )
+    exchange(a, b)
+    replay = b.day_replay(DAY)
+    app = next(item for item in replay.items if item.kind == "app_usage")
+    assert app.device_id == a.sync_service.device_id()
+    assert app.device_id != b.sync_service.device_id()
+    assert any(
+        p.through(replay.upper) == 60
+        for p in replay.providers
+        if p.definition.aggregation == "elapsed_buckets"
+    )
+    assert not b.location_repository.permission("phone")[0]
+    assert not b.phone_usage_repository.permission("phone")
+
+
 def test_two_full_hubs_share_native_history_and_preserve_source_authority(peers):
     desktop, laptop = peers
     a, b = desktop.controller, laptop.controller

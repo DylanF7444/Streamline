@@ -1,5 +1,6 @@
 """Transactional local places and repeat visits with explicit storage bounds."""
 
+from collections.abc import Callable
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -9,8 +10,14 @@ from personal_hub.storage.database import HubDatabase, HubPlaceRow, HubVisitRow
 
 
 class PlacesRepository:
-    def __init__(self, database: HubDatabase) -> None:
+    def __init__(
+        self,
+        database: HubDatabase,
+        *,
+        origin_device_id_getter: Callable[[], str] | None = None,
+    ) -> None:
         self.database = database
+        self.origin_device_id_getter = origin_device_id_getter
 
     def places(self) -> tuple[Place, ...]:
         with self.database.session() as session:
@@ -29,8 +36,15 @@ class PlacesRepository:
             if row is None:
                 if session.scalar(select(func.count()).select_from(HubPlaceRow)) >= MAX_PLACES:
                     raise ValueError("The saved-place limit has been reached")
+                if place.origin_device_id is None and self.origin_device_id_getter is not None:
+                    place = place.model_copy(
+                        update={"origin_device_id": self.origin_device_id_getter()}
+                    )
                 row = HubPlaceRow(place_id=str(place.place_id))
                 session.add(row)
+            elif place.origin_device_id is None:
+                existing = Place.model_validate_json(row.payload_json)
+                place = place.model_copy(update={"origin_device_id": existing.origin_device_id})
             row.name = place.name
             row.payload_json = place.model_dump_json()
         return place
@@ -43,6 +57,8 @@ class PlacesRepository:
 
     def add_visit(self, visit: Visit) -> Visit:
         visit = Visit.model_validate(visit.model_dump())
+        if visit.origin_device_id is None and self.origin_device_id_getter is not None:
+            visit = visit.model_copy(update={"origin_device_id": self.origin_device_id_getter()})
         with self.database.session() as session:
             if session.get(HubPlaceRow, str(visit.place_id)) is None:
                 raise ValueError("Save a place before logging a visit")

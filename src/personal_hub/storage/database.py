@@ -222,6 +222,8 @@ class HubTaskRow(HubBase):
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     external_url: Mapped[str | None] = mapped_column(String(1_024))
+    source_label: Mapped[str] = mapped_column(String(160), nullable=False, default="Personal Hub")
+    origin_device_id: Mapped[str | None] = mapped_column(String(32))
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
     time_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
     target_minutes: Mapped[int | None] = mapped_column(Integer)
@@ -577,6 +579,7 @@ class HubCalendarImportRow(HubBase):
     import_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     source_format: Mapped[str] = mapped_column(String(8), nullable=False)
+    origin_device_id: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
@@ -738,7 +741,8 @@ class HubDatabase:
     # Version 16 adds personal metric definitions, sources and measurements.
     # Version 17 adds focus sessions; version 18 adds local screen-time intervals.
     # Version 21 adds hidden device deletion markers without changing the wire contract.
-    CURRENT_SCHEMA_VERSION: ClassVar[int] = 22
+    # Version 23 records origin devices for tasks, calendars, Activity, Reflection and place history.
+    CURRENT_SCHEMA_VERSION: ClassVar[int] = 23
     REQUIRED_TABLES: ClassVar[frozenset[str]] = frozenset(
         {
             "hub_schema_migrations",
@@ -881,7 +885,8 @@ class HubDatabase:
         "hub_history_sync",
         "hub_phone_usage",
     }
-    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[22]
+    REQUIRED_TABLES_BY_VERSION[23] = REQUIRED_TABLES_BY_VERSION[22]
+    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[23]
 
     def __init__(self, path: Path | str) -> None:
         self.operation_lock = RLock()
@@ -945,6 +950,7 @@ class HubDatabase:
         self._ensure_feed_subscription_columns()
         self._ensure_message_summary_columns()
         self._ensure_task_columns()
+        self._ensure_calendar_import_columns()
         self._ensure_metric_source_columns()
 
         with self.session() as session:
@@ -1003,6 +1009,8 @@ class HubDatabase:
         existing = {column["name"] for column in inspector.get_columns("hub_tasks")}
         additions = {
             "external_url": "VARCHAR(1024)",
+            "source_label": "VARCHAR(160) NOT NULL DEFAULT 'Personal Hub'",
+            "origin_device_id": "VARCHAR(32)",
             "time_mode": "VARCHAR(16) NOT NULL DEFAULT 'none'",
             "target_minutes": "INTEGER",
             "log_focus_duration": "BOOLEAN NOT NULL DEFAULT 0",
@@ -1013,6 +1021,19 @@ class HubDatabase:
                     connection.exec_driver_sql(
                         f"ALTER TABLE hub_tasks ADD COLUMN {name} {definition}"
                     )
+
+    def _ensure_calendar_import_columns(self) -> None:
+        inspector = sqlalchemy_inspect(self.engine)
+        table_names = set(inspector.get_table_names())
+        if "hub_calendar_imports" not in table_names:
+            return
+        existing = {column["name"] for column in inspector.get_columns("hub_calendar_imports")}
+        if "origin_device_id" in existing:
+            return
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "ALTER TABLE hub_calendar_imports ADD COLUMN origin_device_id VARCHAR(32)"
+            )
 
     def _ensure_metric_source_columns(self) -> None:
         inspector = sqlalchemy_inspect(self.engine)

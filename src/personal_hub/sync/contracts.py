@@ -199,6 +199,7 @@ class SyncStatus(HubContract):
     )
     relay_last_sync_at: datetime | None = None
     relay_item_count: int = Field(default=0, ge=0, le=50_000)
+    relay_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
     @field_validator("device_id")
     @classmethod

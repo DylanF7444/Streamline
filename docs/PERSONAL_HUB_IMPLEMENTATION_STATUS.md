@@ -1,5 +1,74 @@
 # Personal Hub implementation status
 
+## Day Replay — December 10, 2026
+
+Implemented the six delivery phases in `PERSONAL_HUB_DAY_REPLAY_PLAN.md`: audited native
+precision/permissions and origins; added read-only local-day projections and a registered
+stat-provider interface; extended revisioned metrics with v2 step buckets; integrated native
+playback, filters, timeline and route reveal in Daily overview; retained privacy, source
+deletion, independent device-sharing and online-map gates; added deterministic acceptance
+coverage. Existing date controls, charts, Activity details and reflection drafts are retained.
+
+Intervals clip at configured-timezone day boundaries in UTC, including 23/25-hour days.
+Usage counters query complete intervals independently of detail pagination. Bucket counters
+step only at source interval ends; daily-only phone values retain their reporting date and
+timezone. Routes reveal only reached samples and preserve session/gap/accuracy boundaries.
+Source detail and stat metadata remain separate; sleep/music collection is deferred.
+
+Metrics v2 stores up to 1,500 ordered, disjoint buckets in the owning step day report and
+inherits its identity, revision, approval, deletion and retention behavior. Daily summaries
+continue counting `value` once. Old daily-only v1 senders and exports remain compatible.
+Exports split by bytes and rows. Companion 0.8.1 (versionCode 13) supplies completed
+15-minute Health Connect aggregations under existing consent; sensor totals stay daily-only.
+
+Validation in this working tree (existing user edits preserved):
+
+- `python -m pytest tests --ignore=tests/ui -q`: **538 passed** in 284.11 seconds.
+- Focused replay/metrics/travel/LAN/cloud/peer tests: **136 passed**; a later final
+  replay/metrics run including scheduled intervals, provider registration and v1 serialization
+  passed **44 tests**. These runs overlap the complete core suite.
+- Complete UI coverage: **177 passed** across fresh pytest processes and focused reruns.
+  The first run passed 175; the two failures were a pre-existing origin-label expectation
+  and a Metrics initial-date bug at the UTC/local date boundary. Both final cases pass
+  together in `.benchmark-data/day-replay-ui-reruns.log`. All **20** Logging, Weekly review
+  and Replay UI cases also pass together after the final desktop changes.
+  The monolithic all-lane invocation was interrupted after accumulated Qt windows caused
+  substantial slowdown, as documented for previous work. No passing monolithic run is claimed.
+- `scripts/build_android_steps.ps1`: **44 JVM tests passed**, Android lint **0 errors,
+  56 warnings**, debug APK assembled. `:app:assembleDebugAndroidTest` also passed.
+  `adb devices` reports no attached device; instrumentation execution is not claimed.
+- Ruff lint/format, documentation consistency, whitespace, import isolation, entry-point
+  help and editable installation pass. The Node route-renderer tests pass **3 cases**.
+- Accelerated seven-day reliability passes with six restarts and bounded retained state;
+  this does not constitute a real 24-hour soak.
+- Final main/helper executables and Inno installer compile in `dist/day-replay-build/`.
+  Packaged archive/analysis inspection passes with no forbidden Assistant entries or
+  missing required packages, and the packaged `--help` smoke exits 0. Checksums, SBOM,
+  release manifest and provenance are generated. The candidates are unsigned; no installer
+  was run against the user's live installation. The running helper kept its original file;
+  delivery builds use the separate output directory.
+
+The companion was delivered through the verified `dafuh@illinois.edu` connector by replacing
+the existing private APK in place. Readback confirmed its name, folder, size **38,808,017**,
+SHA-256 `ab88370d1cb5620fe1c0c224550e41de926e0918d80e2de103371275f2728c14`,
+and owner-only sharing. `dist/android/drive-upload.json` is marked uploaded with verification
+time. The stable download link remains
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+
+Physical Health Connect recording/permission revocation, phone/PC acceptance, and manual
+screen-reader review remain external checks. Production signing, clean-VM lifecycle and
+real-time soak gates elsewhere in this document remain unchanged.
+
+## Source and device attribution — November 30, 2026
+
+Schema 23 records the originating PC for newly created and imported tasks, calendars, places and
+visits; Activity and Reflection payloads retain the PC where an entry was logged. Shared records
+preserve their origin, while older records without an origin are labeled as unrecorded. Task rows,
+calendar views, Today items, Activity history, metric summaries and travel history expose the
+source/device context that is available. Local Windows app and browser screen time is identified
+as this PC, and shared usage retains per-device/source identities. Existing provider, feed,
+message, news and watch views already identify their source.
+
 ## Desktop, laptop and phone history — November 30, 2026
 
 Implemented schema-22 native history exchange through the existing protected shared folder,

@@ -1,5 +1,38 @@
 # Personal metrics center
 
+December 10, 2026: Day Replay accepts metrics v2 timestamped step buckets alongside
+existing daily-only v1 reports. Companion 0.8.1 supplies completed 15-minute Health Connect
+aggregations using the existing step-read grant; phone sensor counts remain daily-only.
+Install this desktop update before transferring bucket-bearing reports.
+
+### Metrics v2 step resolution
+
+Use `personal-hub-metrics-v2` batches and `personal-hub-metrics-snapshot-v2` snapshots
+when a day report includes `step_buckets`. Each bucket has timezone-aware UTC-normalized
+`start`, `end`, and a nonnegative integer `count`. A report accepts at most 1,500 buckets,
+ordered without overlap and contained within the report's exact local day. Their sum may
+be less than the daily `value`, never greater. No interpolation is performed. The public
+schema at `metrics-v1.schema.json` retains its existing URL and now describes both versions.
+
+Buckets inherit the source ID, stable daily record ID and revision. A newer revision
+replaces the entire day's bucket set transactionally; same-revision conflicts are rejected,
+older revisions ignored, and suppressed days remain suppressed. Existing Metrics and
+Weekly review use the daily `value` once, so bucket counts never duplicate those totals.
+The replay counter includes a bucket only when its interval has ended and shows its
+resolution/source; unbucketed daily counts stay in a separate day-level summary with their
+original reporting date/timezone. Source and range deletion remove buckets with their
+owning day. Existing encrypted exports now split by serialized bytes as well as row count.
+JSON import, pinned LAN, encrypted snapshots, encrypted cloud and opted-in peer histories
+all use the same measurement validation, source approvals and deletion suppression.
+Companion LAN/cloud queues select byte-bounded prefixes and preserve pending revisions;
+manual snapshot parts advance by the actual number exported, preserving every queued day
+when bucket-bearing reports require smaller parts.
+
+Health Connect buckets use its
+[duration-grouped aggregation API](https://developer.android.com/reference/kotlin/androidx/health/connect/client/HealthConnectClient#aggregateGroupByDuration(androidx.health.connect.client.request.AggregateGroupByDurationRequest)).
+They describe source aggregation intervals, not individual step timestamps. Replay does not
+change Android read grants, collect sleep/music, or infer routes from step counts.
+
 November 30, 2026: separately enabled shared history forwards received metrics/travel to
 other full PC hubs. Copied sources are history-only and cannot pair/upload directly until
 explicitly approved locally. Phone app totals have their own receipt permission and storage;

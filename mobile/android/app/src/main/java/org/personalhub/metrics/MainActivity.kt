@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var exporting by mutableStateOf(false)
     private var exportOffset = 0
+    private var exportCount = 0
+    private var exportPart = 1
     private var exportPassphrase = ""
     private var exportBytes: ByteArray? = null
     private var exportLocations = false
@@ -91,7 +93,8 @@ class MainActivity : ComponentActivity() {
                         }
                     contentResolver.openOutputStream(uri, "w")!!.use { it.write(bytes) }
                     exportBytes = null
-                    exportOffset += 1000
+                    exportOffset += exportCount
+                    exportPart += 1
                     prepareExport()
                 }
             }
@@ -356,6 +359,7 @@ class MainActivity : ComponentActivity() {
                                 export = { selected ->
                                     exportPassphrase = selected
                                     exportOffset = 0
+                                    exportPart = 1
                                     exportLocations = true
                                     exporting = true
                                     action { prepareExport() }
@@ -560,6 +564,7 @@ class MainActivity : ComponentActivity() {
                                         exportLocations = false
                                         passphrase = ""
                                         exportOffset = 0
+                                        exportPart = 1
                                         exporting = true
                                         action {
                                             require(exportPassphrase.length in 12..1024)
@@ -646,6 +651,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun prepareExport() {
         if (exportLocations) {
             val records = LocationDatabase.get(this).locations().page(exportOffset)
+            exportCount = records.size
             if (records.isEmpty()) {
                 exportPassphrase = ""
                 exporting = false
@@ -662,12 +668,13 @@ class MainActivity : ComponentActivity() {
                 Wire.encrypt(raw, exportPassphrase, format = "personal-hub-locations-encrypted-v1")
             withContext(Dispatchers.Main) {
                 createDocument.launch(
-                    "travel-${StepProfile.phoneSource(this@MainActivity)}-${exportOffset/1000+1}.phlocations",
+                    "travel-${StepProfile.phoneSource(this@MainActivity)}-$exportPart.phlocations",
                 )
             }
             return
         }
-        val records = StepProfile.database(this).readings().page(1000, exportOffset)
+        val records = Wire.transferPage(StepProfile.database(this).readings().page(1000, exportOffset), 8 * 1024 * 1024)
+        exportCount = records.size
         if (records.isEmpty()) {
             exportPassphrase = ""
             exporting = false
@@ -680,7 +687,7 @@ class MainActivity : ComponentActivity() {
         exportBytes = Wire.encrypt(raw, exportPassphrase)
         withContext(Dispatchers.Main) {
             createDocument.launch(
-                "metrics-${StepProfile.source(this@MainActivity)}-${exportOffset/1000+1}.phmetrics",
+                "metrics-${StepProfile.source(this@MainActivity)}-$exportPart.phmetrics",
             )
         }
     }

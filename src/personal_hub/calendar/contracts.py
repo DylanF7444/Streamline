@@ -187,6 +187,7 @@ class CalendarEvent(CalendarContract):
     all_day: bool = False
     timezone: str = "UTC"
     source: SourceRef
+    origin_device_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     deep_link: str | None = Field(default=None, max_length=1_024)
     location: str | None = Field(default=None, max_length=_MAX_EVENT_LOCATION_LENGTH)
     sensitive: bool = True

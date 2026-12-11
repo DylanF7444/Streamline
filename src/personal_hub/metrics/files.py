@@ -80,17 +80,36 @@ def export_snapshots(repository, source_id):
         raise ValueError("unknown source")
     definitions = tuple(d for d in repository.definitions() if d.metric_id in source.metric_ids)
     offset = 0
-    # Deliberately small independent parts, well below the 16 MiB bound even
-    # with maximum-length names/IDs. Parts never imply deletion by omission.
+    # Bucket-bearing days are larger than v1 reports. Bound both row count and
+    # serialized bytes; parts never imply deletion by omission.
     while True:
         page = repository.records(source_id=source_id, limit=1000, offset=offset)
         if not page:
             break
-        yield Snapshot(
-            source=source,
-            definitions=definitions,
-            batches=(MeasurementBatch(source_id=source_id, records=tuple(r for _, r in page)),),
-        )
+        parts, part, size = [], [], 0
+        for _, record in page:
+            record_size = len(record.model_dump_json().encode()) + 1
+            if part and size + record_size > MAX_PLAINTEXT // 2:
+                parts.append(tuple(part))
+                part, size = [], 0
+            part.append(record)
+            size += record_size
+        if part:
+            parts.append(tuple(part))
+        for records in parts:
+            version = "v2" if any(r.step_buckets for r in records) else "v1"
+            yield Snapshot(
+                format=f"personal-hub-metrics-snapshot-{version}",
+                source=source,
+                definitions=definitions,
+                batches=(
+                    MeasurementBatch(
+                        format=f"personal-hub-metrics-{version}",
+                        source_id=source_id,
+                        records=records,
+                    ),
+                ),
+            )
         offset += len(page)
 
 

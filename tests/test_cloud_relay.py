@@ -235,6 +235,33 @@ async def test_cloud_upload_is_not_delivery_pc_commit_creates_receipt(pc, relay)
     assert (await http(client, "GET", path + "/batches", config["read_token"]))["batches"] == []
 
 
+async def test_v2_bucket_revision_survives_encrypted_cloud_delivery(pc, relay):
+    from datetime import timedelta
+
+    from personal_hub.metrics.contracts import StepBucket
+
+    container, service, config = pc
+    record = steps().records[0]
+    record = record.model_copy(
+        update={
+            "step_buckets": (
+                StepBucket(start=record.start, end=record.start + timedelta(minutes=15), count=50),
+            )
+        }
+    )
+    batch = MeasurementBatch(
+        format="personal-hub-metrics-v2", source_id="cloud-phone", records=(record,)
+    )
+    client, _, _ = relay
+    value = envelope(config, batch)
+    path = "/v1/mailboxes/" + config["mailbox"]
+    await http(client, "PUT", path + "/batches/" + value["id"], config["upload_token"], value)
+    await service.import_envelope(config, value)
+    assert container.controller.metrics_repository.records()[0][1] == record
+    await service.import_envelope(config, value)
+    assert len(container.controller.metrics_repository.records()) == 1
+
+
 async def test_lost_receipt_retry_revisions_deletion_and_restart(pc):
     container, service, config = pc
     repo = container.controller.metrics_repository

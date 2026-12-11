@@ -17,6 +17,7 @@ from personal_hub.logging.contracts import LogFilter, ReflectionEntry
 from personal_hub.logging.weekly_review import WeeklyReview, week_bounds
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.daily_overview import DailyOverview
+from personal_hub.ui.desktop.device_labels import device_origin_label
 from personal_hub.ui.desktop.readable import ReadableList, SummaryCards, present_item
 
 
@@ -180,6 +181,7 @@ class WeeklyReviewPage(DailyOverview):
                 widget.item(0).setText(empty)
         self.caption.setText(
             f"{review.start:%b %d, %Y} – {review.end:%b %d, %Y} · Monday–Sunday · {review.timezone}"
+            " · App and website usage recorded on this PC"
         )
         today = datetime.now(ZoneInfo(self.timezone)).date()
         if review.start <= today <= review.end:
@@ -192,11 +194,11 @@ class WeeklyReviewPage(DailyOverview):
                 ("Entered work duration", minutes_text(durations.get("entered"))),
                 ("Timed work saved to Activity", minutes_text(durations.get("timer"))),
                 (
-                    "App foreground time",
+                    "This PC · App foreground time",
                     seconds_text(sum(review.apps.values()) if review.apps else None),
                 ),
                 (
-                    "Website foreground time",
+                    "This PC · Website foreground time",
                     seconds_text(sum(review.sites.values()) if review.sites else None),
                 ),
             )
@@ -208,7 +210,7 @@ class WeeklyReviewPage(DailyOverview):
             detail = (
                 f"{day.completed} tasks completed · {day.manual} progress entries\n"
                 f"Entered: {minutes_text(day.entered_minutes)} · Timed: {minutes_text(day.timed_minutes)}\n"
-                f"Apps: {seconds_text(day.app_seconds)} · Sites: {seconds_text(day.site_seconds)}"
+                f"This PC apps: {seconds_text(day.app_seconds)} · This PC sites: {seconds_text(day.site_seconds)}"
             )
             title = f"{day.day:%A, %b %d}" + (" · Future date" if day.day > today else "")
             item = QListWidgetItem(f"{title}\n{detail}")
@@ -252,7 +254,13 @@ class WeeklyReviewPage(DailyOverview):
             )
             detail = (
                 f"{value} · {metric.definition.aggregation} · {summary.count} records\n"
-                f"Primary source: {metric.source_name or 'Not selected'}"
+                "Primary source/device: "
+                + (
+                    f"{metric.source_name} · ID {summary.source_id[:12]}"
+                    if metric.source_name and summary.source_id
+                    else metric.source_name
+                    or (f"ID {summary.source_id[:12]}" if summary.source_id else "Not selected")
+                )
             )
             if metric.reporting_timezone:
                 detail += f" · Reporting timezone: {metric.reporting_timezone}"
@@ -265,11 +273,15 @@ class WeeklyReviewPage(DailyOverview):
         for widget, kind in ((self.completed, "task_completion"), (self.progress, "manual")):
             for index, entry in enumerate(e for e in review.entries if e.kind == kind):
                 local = entry.occurred_at.astimezone(ZoneInfo(self.timezone))
-                context = f"{local:%a, %b %d · %H:%M} · {entry.list_name or 'No list'}"
+                context = (
+                    f"{local:%a, %b %d · %H:%M} · {entry.source_label} · "
+                    f"{entry.list_name or 'No list'}"
+                )
                 if entry.tags:
                     context += " · " + " ".join(f"#{tag}" for tag in entry.tags)
                 if entry.duration_minutes is not None:
                     context += f" · {entry.duration_minutes} minutes ({entry.duration_source})"
+                context += " · " + device_origin_label(entry.origin_device_id, self.local_device_id)
                 widget.item(index).setText(f"{entry.description}\n{context}")
                 present_item(widget.item(index), entry.description, context)
         with QSignalBlocker(self.chooser):
