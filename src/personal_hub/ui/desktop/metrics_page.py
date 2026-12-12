@@ -518,6 +518,10 @@ class MetricsPage(QWidget):
 
         self.travel = TravelPanel(self)
         self.tabs.addTab(self.travel, "Travel history")
+        from personal_hub.ui.desktop.combined_metrics import CombinedMetricsPanel
+
+        self.combined = CombinedMetricsPanel(self, self.tab("Combined metrics"))
+        self.combined_tab = self.tabs.widget(self.tabs.count() - 1)
         self.tabs.currentChanged.connect(self._section_changed)
         self.section_choice.addItems(
             [self.tabs.tabText(index) for index in range(self.tabs.count())]
@@ -553,6 +557,8 @@ class MetricsPage(QWidget):
     def _section_changed(self, _index):
         if self.tabs.currentWidget() is self.travel:
             self.safe(self.travel.refresh)
+        elif self.tabs.currentWidget() is self.combined_tab and self.combined.service:
+            self.combined.refresh_choices()
 
     @staticmethod
     def disclosure(layout, title):
@@ -595,6 +601,7 @@ class MetricsPage(QWidget):
             self.end.setDate(today)
         self.daily = daily
         self.travel.bind(controller)
+        self.combined.bind(controller)
         self.daily_label = SummaryCards()
         self.daily_label.setAccessibleName("Selected personal metrics for this day")
         daily.layout().insertWidget(2, self.daily_label)
@@ -683,8 +690,14 @@ class MetricsPage(QWidget):
             dialog.deleteLater()
 
     def set_state(self, *, private, locked):
+        was_private = self.private
         self.private, self.locked = private, locked
         self.travel.set_private(private)
+        if private:
+            self.combined.clear_private()
+        elif was_private and self.combined.service:
+            self.combined.reload_saved()
+            self.combined.load()
         self.pairing.clear()
         self.cloud_pairing.clear()
         self.cloud_status.clear()
@@ -997,8 +1010,11 @@ class MetricsPage(QWidget):
                 )
             except (ValueError, StopIteration):
                 continue
+        lines.extend(self.combined.daily_cards(self.daily.day))
         self.daily_label.set_cards(lines)
         self.daily_label.set_compact(self.daily.width() < 650)
+        if self.tabs.currentWidget() is self.combined_tab:
+            self.combined.preview()
 
     def save_card(self, enabled):
         if self.private or not self.controller:

@@ -11,8 +11,8 @@ android {
         applicationId = "org.personalhub.metrics"
         minSdk = 28
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.8.1"
+        versionCode = 16
+        versionName = "0.8.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     packaging { resources.excludes.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF") }
@@ -35,6 +35,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.7.1")
     kapt("androidx.room:room-compiler:2.7.1")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     testImplementation("junit:junit:4.13.2")

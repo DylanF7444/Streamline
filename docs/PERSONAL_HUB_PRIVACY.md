@@ -1,5 +1,13 @@
 # Personal Hub privacy and data boundary
 
+December 12, 2026: Combined metrics are local projections of existing approved history.
+Saved names, source selections and Daily overview card preferences stay in this PC's
+settings and database backups; they are not shared preferences. Totals and per-source
+contributions are computed from native records, without another stored copy, new collection,
+device contact or permission. Native retention, revision and deletion controls still apply.
+Masking and lock clear the editor, names, source identities, breakdowns and daily cards.
+See [Combined metrics](PERSONAL_HUB_METRICS.md#combined-metrics--december-12-2026).
+
 December 10, 2026: Day Replay is a read-only local projection over existing Activity,
 app/site intervals, metrics, phone daily totals, travel and optional cached schedules.
 It stores no combined history, initiates no collection/refresh/transfer, and does not enter

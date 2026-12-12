@@ -1,11 +1,11 @@
 # Desktop, laptop and phone
 
-Implemented November 30, 2026. Use Companion **0.7.1 (versionCode 11)**, including durable
-delivery-cache deletion. Companion 0.7.0 introduced separately approved
-phone screen-time delivery. Desktop schema 23 adds task, calendar, Activity, Reflection, Places
-and visit origin labels to the existing phone totals and content-free shared-history metadata.
-Both Windows installations remain full, independently useful hubs with separate
-databases and vaults. No AI, Personal Hub account, public desktop port or always-on PC is needed.
+Updated December 12, 2026. Companion **0.8.4 (versionCode 16)** can publish its own encrypted
+phone-history shard directly into the selected Windows shared-sync folder. This includes
+opt-in phone steps, app usage and travel history. Neither PC needs to be online while the phone
+uploads; the cloud-folder provider must then sync the file to each PC. Both Windows installations
+remain full, independently useful hubs with separate databases and vaults. No Personal Hub
+account, public desktop port or always-on PC is needed.
 
 ## Set up both PCs
 
@@ -30,6 +30,47 @@ databases and vaults. No AI, Personal Hub account, public desktop port or always
    saves the secret only in that Windows user's Hub DPAPI vault. The field is cleared.
    Hub must remain running, including in its tray. Folder, profile or protection changes
    require enabling automatic sync again. Disabling it removes the saved secret for its context.
+
+## Upload phone data directly to the shared folder
+
+On Android, update to Companion **0.8.4**, then open **Phone & connection → Connect to Personal
+Hub / Settings → Direct shared-folder upload**.
+
+1. Choose the same logical shared-sync folder selected by both Windows installations. Use the
+   Android system folder picker to grant access through your cloud-folder provider. Do not pick
+   the APK update/distribution folder.
+2. Select the same protection used by Windows. For passphrase encryption, enter the Windows sync
+   passphrase; the phone stores it encrypted with Android Keystore. If the Windows folder is
+   unencrypted, explicitly select that option. Anyone with access to an unencrypted folder can
+   read or change its phone shard.
+3. Separately choose **Share phone step history**, **Share phone app usage**, and/or **Share phone
+   travel history**. These controls are off by default and do not start collection. The Android
+   share choice and the corresponding Windows **Device sync** category must both be enabled.
+4. Choose **Upload selected phone data now**. The phone writes one `device-<id>.sync` shard under
+   `.personal-hub-sync`. PCs read and merge it on **Sync now** or their next automatic folder
+   exchange. The Android upload retains phone originals and does not mark LAN/cloud transfer
+   queues as acknowledged.
+5. Optionally enable **Automatic folder upload** and select 15, 30 or 60 minutes. Android
+   background scheduling is best effort. The cloud-folder provider may require its own account
+   sign-in, network access or later retry.
+
+The direct path uses the shared-folder snapshot format, Scrypt passphrase derivation and
+AES-256-GCM encryption already used by Windows. On first upload the phone checks existing shard
+protection and profile identity before publishing. Phone steps keep their source ID; app usage
+retains up to 30 days and travel up to 90 days. Shared snapshots retain the existing 50,000-record,
+16 MiB plaintext and 20 MiB encrypted-file bounds. Provider credentials, PC collection settings,
+phone sensor credentials and unrelated phone data are never written.
+
+**Remove phone shard and disconnect** removes the phone-owned shard and its saved folder grant and
+passphrase. It leaves phone originals, copies already imported by either PC, and provider version
+history intact. Turning a phone share category off stops future publication of that category; it
+does not erase a copy a PC already imported. PC history deletion continues to use the desktop's
+shared deletion markers and history controls.
+
+The direct folder path does not require phone pairing to a PC. Existing LAN and encrypted-cloud
+phone delivery remain available as separate transports. They are still useful when you want
+immediate import to a running PC or delivery while the phone's selected folder provider is
+unavailable.
 
 Under **Device sync**, the connection-health summary shows the last successful shared-folder
 exchange, peer and record counts, provider snapshot transfers and collector PC, and whether network

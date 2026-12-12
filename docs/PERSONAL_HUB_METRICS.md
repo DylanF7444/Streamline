@@ -1,5 +1,36 @@
 # Personal metrics center
 
+## Combined metrics — December 12, 2026
+
+Open **Logging → Metrics → Combined metrics**, or use **Create or review a total across
+devices** in Screen time. Choose **Screen time (PC and phone apps)**, name the total,
+and leave **Include all devices** checked to follow current and future devices. Uncheck
+it to choose a fixed subset of source identities. Choose a date range, then **Save
+combined metric**. Select a saved metric to edit its name, sources or Daily overview card.
+Deleting a combined metric removes its definition and card, preserving collected history.
+
+The total includes each PC's foreground app intervals and received phone daily app totals.
+The table shows every device/source identity, contribution, percentage, record count and
+reporting timezone. Matching display names remain distinguishable by their full identities.
+PC intervals clip to the Hub's timezone boundaries, including daylight-saving days. Phone
+daily totals retain their original reporting date/timezone; Hub does not infer hourly phone
+usage. Website intervals are excluded because they overlap PC browser app time. Simultaneous
+use on multiple devices counts for each device, so totals describe device usage rather than
+elapsed time. A recorded zero differs from **No data**; totals show how many sources have data.
+
+Other metrics whose aggregation is **sum** or **duration** can also be saved as combined
+totals. Primary-source summaries remain independent. For steps, select sources with separate
+histories: summing phone counting and Health Connect for the same activity can count steps
+twice. Latest/min/max/mean metrics are not offered as additive totals.
+
+These definitions stay on this PC in its settings (up to 64 saved totals); review ranges
+are limited to 366 days. **Show this combined metric in Daily overview** adds that day's
+total and source contributions to its cards. Totals query complete stored history rather
+than a limited detail page, honor revisions/deletions, and refresh without contacting devices.
+Use the existing approved phone transfer and PC history sync to bring history onto this PC.
+No collection, permission, transport, Android update or database migration is added.
+Masking and lock clear names, selections, breakdowns and daily cards.
+
 December 10, 2026: Day Replay accepts metrics v2 timestamped step buckets alongside
 existing daily-only v1 reports. Companion 0.8.1 supplies completed 15-minute Health Connect
 aggregations using the existing step-read grant; phone sensor counts remain daily-only.

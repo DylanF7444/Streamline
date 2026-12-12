@@ -1,5 +1,63 @@
 # Personal Hub implementation status
 
+## Combined metrics and per-device contributions — December 12, 2026
+
+Metrics → Combined metrics now saves named sums across all current/future devices or
+an explicit source subset. Screen time combines PC foreground app intervals and received
+phone daily app totals, excluding overlapping website time. Additive numeric/session metrics
+are also supported; primary-source summaries are retained. Breakdowns show names, full source
+identities, values, percentage shares, record counts and reporting timezones. Optional Daily
+overview cards include source contributions. Definitions stay in local settings and deleting
+one preserves native history. No Android, transfer, collection or schema changes are required.
+
+The complete SQL screen-time sums and paged numeric sums honor native revision/deletion
+behavior and preserve missing-versus-zero data. PC intervals clip at Hub timezone boundaries;
+phone daily values keep their reporting dates/timezones. Privacy masking/lock clear the editor,
+breakdowns and daily cards. Screen time links directly to the new section.
+
+Validation:
+
+- `python -m pytest tests --ignore=tests/ui -q`: **546 passed** (before the final two
+  additional aggregate regression cases were added).
+- `python -m pytest tests/test_combined_metrics.py tests/ui/test_combined_metrics_ui.py -q`:
+  **11 passed** on the final feature code, including the two additional cases.
+- Focused Metrics, Screen time, device sync, Logging, Weekly review and aggregate UI suite:
+  **43 passed**. Full and compact layouts were rendered locally with synthetic data.
+- Final aggregate core/UI and Metrics UI rerun after preserving unsaved edits across repeated
+  privacy-state updates: **24 passed**.
+- `python -m ruff check .`, documentation consistency and Git whitespace checks passed.
+  Repository-wide format checking identifies only the pre-existing user-edited
+  `tests/test_device_sync.py`; the feature's files pass formatting. That unrelated edit was
+  preserved. Physical multi-device collection/transfer remains covered by its existing
+  separate device-acceptance procedures; these totals add no new transfer path.
+
+## Android direct shared-folder upload — December 12, 2026
+
+Companion 0.8.4 (versionCode 16) adds a user-selected Android document-provider folder target
+that writes the phone's own `device-<id>.sync` shard to the existing `.personal-hub-sync`
+directory. It uses the Windows Scrypt/AES-GCM snapshot format and checks existing folder
+protection and profile identity before writing. Android Keystore protects the saved passphrase;
+separate opt-ins publish retained phone steps, daily app usage and travel samples. PCs still
+control receipt through their existing opt-in history categories. The phone retains local data,
+and direct folder uploads do not acknowledge or clear the LAN/cloud delivery queues.
+
+The direct path supports passphrase-protected and explicitly unencrypted desktop folders,
+retains the shared snapshot byte/record limits, and can run manually or on Android's best-effort
+15/30/60-minute WorkManager schedule. Removing the phone shard removes only its folder copy;
+already imported PC copies and cloud-folder version history remain. Folder-picker recovery fails
+closed if Android recreates the activity before the selected passphrase is applied.
+
+Folder switches now reload the saved defaults when a folder is changed or disconnected. Validation:
+the Android build script passed its **48 JVM tests**, Android lint and APK assembly.
+`python -m pytest tests/test_device_sync.py::test_android_shared_folder_shard_reaches_both_pc_peers -q`
+passed. The stable private Drive APK was replaced and read back with the same ID, name and folder;
+its **38,922,890-byte** size and owner-only permission were verified. SHA-256:
+`24ce1bcd0e1749abce9d332c7145bbe65e38425b8747f980089eb5d0d393ccea`.
+`dist/android/drive-upload.json` is marked uploaded with verification time. Real Android document-provider
+upload and two-PC cloud-folder behavior remain manual device acceptance checks.
+The stable download link remains
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+
 ## Day Replay — December 10, 2026
 
 Implemented the six delivery phases in `PERSONAL_HUB_DAY_REPLAY_PLAN.md`: audited native

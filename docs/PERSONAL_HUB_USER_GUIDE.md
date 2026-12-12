@@ -1,5 +1,13 @@
 # Personal Hub user guide
 
+To add screen time across your devices, open **Logging → Metrics → Combined metrics**
+(also linked from Screen time). Name the metric, choose all devices or a subset, and
+save it. The total includes PC and phone app usage, with each device's contribution and
+percentage listed below. You can also show it in Daily overview or combine other additive
+metrics. History must already be collected and transferred to this PC. See
+[Combined metrics](PERSONAL_HUB_METRICS.md#combined-metrics--december-12-2026) for counting
+rules, timezone behavior and setup.
+
 For two full PC hubs sharing collected history, optional automatic synchronization and separate
 phone screen-time delivery, follow [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md).
 In Settings, the new **Shared history and automatic sync** controls supplement the existing

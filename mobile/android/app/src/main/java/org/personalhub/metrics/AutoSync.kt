@@ -34,8 +34,11 @@ object AutoSync {
 
     fun isDue(context: Context, now: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
-        return prefs.getBoolean("auto_sync", true) &&
-            prefs.getString("mode", "snapshot") in setOf("lan", "cloud") &&
+        val pairedTransfer = prefs.getBoolean("auto_sync", true) &&
+            prefs.getString("mode", "snapshot") in setOf("lan", "cloud")
+        val folderTransfer = prefs.getBoolean("folder_sync_automatic", false) &&
+            prefs.getBoolean("folder_sync_configured", false)
+        return (pairedTransfer || folderTransfer) &&
             SyncInterval.due(
                 now,
                 prefs.getLong("last_auto_attempt", 0),
@@ -55,7 +58,11 @@ object AutoSync {
     fun schedule(context: Context): Operation {
         val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
         val manager = WorkManager.getInstance(context)
-        if (!prefs.getBoolean("auto_sync", true) || prefs.getString("mode", "snapshot") !in setOf("lan", "cloud")) {
+        val pairedTransfer = prefs.getBoolean("auto_sync", true) &&
+            prefs.getString("mode", "snapshot") in setOf("lan", "cloud")
+        val folderTransfer = prefs.getBoolean("folder_sync_automatic", false) &&
+            prefs.getBoolean("folder_sync_configured", false)
+        if (!pairedTransfer && !folderTransfer) {
             return manager.cancelUniqueWork(WORK_NAME)
         }
         val interval = SyncInterval.minutes(prefs.getInt("sync_interval_minutes", 15))
@@ -77,33 +84,49 @@ object AutoSync {
         steps: suspend () -> Unit = { Collector(context).transferPending(automatic = true) },
         travel: suspend () -> Unit = { LocationHistory.sync(context, automatic = true) },
         usage: suspend () -> Unit = { ScreenTimeTransfer.sync(context, automatic = true) },
+        folder: suspend () -> String = { PhoneFolderSync.upload(context, automatic = true) },
     ): String? =
         guard.withLock {
             val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
             if (!isDue(context, now)) return null
-            // Check transport before accessing credentials, resolving DNS or contacting the PC.
-            if (!networkAvailable()) return null
+            val pairedTransfer = prefs.getBoolean("auto_sync", true) &&
+                prefs.getString("mode", "snapshot") in setOf("lan", "cloud")
+            val folderTransfer = prefs.getBoolean("folder_sync_automatic", false) &&
+                prefs.getBoolean("folder_sync_configured", false)
+            val pairedNetworkAvailable = pairedTransfer && networkAvailable()
+            if (!folderTransfer && pairedTransfer && !pairedNetworkAvailable) return null
             prefs.edit().putLong("last_auto_attempt", now).commit()
             var failed = false
-            for (transfer in listOf(steps, travel, usage)) {
-                // A user can pause transfers while an earlier batch is in flight.
-                if (
-                    !prefs.getBoolean("auto_sync", true) ||
-                        prefs.getString("mode", "snapshot") !in setOf("lan", "cloud")
-                )
-                    return null
+            if (folderTransfer) {
                 try {
-                    transfer()
+                    if (folder().startsWith("Shared-folder upload failed.")) failed = true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     failed = true
                 }
             }
+            if (pairedNetworkAvailable) {
+                for (transfer in listOf(steps, travel, usage)) {
+                    // A user can pause transfers while an earlier batch is in flight.
+                    if (
+                        !prefs.getBoolean("auto_sync", true) ||
+                            prefs.getString("mode", "snapshot") !in setOf("lan", "cloud")
+                    )
+                        break
+                    try {
+                        transfer()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        failed = true
+                    }
+                }
+            }
             val message =
                 if (failed)
-                    "Auto sync could not reach or authenticate with the destination. Readings stay queued; retrying at the next interval. Check the connection and pairing."
-                else "Auto sync checked steps and separately permitted travel and screen-time uploads."
+                    "Automatic sync could not reach a selected destination. Phone history is preserved; retrying at the next interval. Check folder access or the PC connection."
+                else "Automatic sync checked the enabled folder and paired-PC destinations."
             prefs.edit().putString("last_auto_status", message).apply()
             message
         }

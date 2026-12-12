@@ -1,6 +1,21 @@
 # Android APK delivery through Google Drive
 
-Latest November 30 delivery: **0.7.1, versionCode 11** additionally clears encrypted usage
+Latest December 12 delivery: **0.8.4, versionCode 16** adds direct upload to a user-selected
+shared folder for phone steps, app usage and travel. Each phone sharing choice is off by
+default and separate from collection. Android's document picker grants folder access; passphrase
+protection matches the Windows sync folder, while unencrypted mode requires an explicit choice.
+If Android recreates the activity before folder setup completes, the passphrase is not guessed
+or dropped: setup stops and asks the user to choose the folder and protection again. Folder
+switches reload the saved sharing defaults after setup changes. The build's 48 JVM tests,
+lint and APK assembly passed. The stable Drive file was replaced in place and read
+back with the same name, folder, ID and owner-only permission. Size **38,922,890 bytes**; SHA-256
+`24ce1bcd0e1749abce9d332c7145bbe65e38425b8747f980089eb5d0d393ccea`. The upload manifest is
+marked uploaded, verified December 12, 2026 at 11:03 UTC. The existing download link is
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+Real document-provider and cloud-folder exchange still need acceptance on an Android phone and
+the two PCs.
+
+Previous November 30 delivery: **0.7.1, versionCode 11** additionally clears encrypted usage
 acknowledgements under the transfer lock when phone history is deleted. Synchronous preference
 writes prevent an in-flight transfer or restart from restoring that delivery cache. The stable
 APK was replaced and read back at **39,522,556 bytes**, with the same name, folder and owner-only

@@ -88,6 +88,9 @@ class ScreenTimePage(QScrollArea):
         )
         help_text.setWordWrap(True)
         self.layout_box.addWidget(help_text)
+        self.combined_button = QPushButton("Create or review a total across devices")
+        self.combined_button.clicked.connect(self.open_combined_metrics)
+        self.layout_box.addWidget(self.combined_button)
         self.toggle = QPushButton("Start recording screen time")
         self.toggle.clicked.connect(self.toggle_recording)
         self.layout_box.addWidget(self.toggle)
@@ -201,6 +204,12 @@ class ScreenTimePage(QScrollArea):
         self.timer = QTimer(self)
         self.timer.setInterval(5000)
         self.timer.timeout.connect(self.tick)
+
+    def open_combined_metrics(self):
+        if self.window and not self.private and not self.locked:
+            self.window.show_destination("Metrics")
+            page = self.window.metrics_page
+            page.tabs.setCurrentWidget(page.combined_tab)
 
     def table(self, title, headers):
         self.layout_box.addWidget(QLabel(title))

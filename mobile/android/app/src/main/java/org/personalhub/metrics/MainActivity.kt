@@ -52,6 +52,37 @@ class MainActivity : ComponentActivity() {
     private var exportPassphrase = ""
     private var exportBytes: ByteArray? = null
     private var exportLocations = false
+    private var pendingFolderPassphrase: String? = null
+    private var pendingFolderPassphraseRequired = true
+    private var folderConfigRefresh by mutableIntStateOf(0)
+    private val folderPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val selectedPassphrase = pendingFolderPassphrase
+            val passphraseRequired = pendingFolderPassphraseRequired
+            pendingFolderPassphrase = null
+            pendingFolderPassphraseRequired = true
+            if (uri == null) {
+                status = "Shared-folder selection canceled. No phone data was uploaded."
+            } else if (passphraseRequired != (selectedPassphrase != null)) {
+                status = "Folder setup was interrupted. Choose the folder again and re-enter its protection. No phone data was uploaded."
+            } else {
+                action {
+                    try {
+                        PhoneFolderSync.configure(this@MainActivity, uri, selectedPassphrase)
+                        withContext(Dispatchers.Main) {
+                            folderConfigRefresh += 1
+                            status = "Shared folder saved. Choose phone data categories, then upload when ready."
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        withContext(Dispatchers.Main) {
+                            status = "Folder setup failed. Choose the same shared folder and protection used by Windows, then retry."
+                        }
+                    }
+                }
+            }
+        }
     private val locationPermission =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
             if (
@@ -135,10 +166,7 @@ class MainActivity : ComponentActivity() {
                 launch {
                     while (isActive) {
                         if (
-                            !busy &&
-                                !exporting &&
-                                AutoSync.isDue(this@MainActivity) &&
-                                AutoSync.localNetwork(this@MainActivity)
+                            !busy && !exporting && AutoSync.isDue(this@MainActivity)
                         )
                             action { AutoSync.run(this@MainActivity)?.let { status = it } }
                         delay(5_000)
@@ -539,6 +567,18 @@ class MainActivity : ComponentActivity() {
                                             message = { status = it },
                                         )
                                     }
+                                FolderSyncControls(
+                                    context = this@MainActivity,
+                                    available = available,
+                                    refreshKey = folderConfigRefresh,
+                                    chooseFolder = { selectedPassphrase ->
+                                        pendingFolderPassphrase = selectedPassphrase
+                                          pendingFolderPassphraseRequired = selectedPassphrase != null
+                                        folderPicker.launch(null)
+                                    },
+                                    action = { block -> action(block) },
+                                    message = { status = it },
+                                )
                                 if (mode != "cloud")
                                     Button(
                                         enabled = available,

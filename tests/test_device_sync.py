@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -669,3 +670,26 @@ def test_phone_usage_real_tls_authorization_and_pause(peers):
     with pytest.raises(urllib.error.HTTPError) as error:
         post("/v1/phone-usage/batches", batch.model_dump(mode="json"), credential)
     assert error.value.code == 503
+
+
+def test_android_shared_folder_shard_reaches_both_pc_peers(peers, tmp_path):
+    desktop, laptop = peers
+    a, b = desktop.controller, laptop.controller
+    share(a, b)
+    fixture = json.loads(Path("contracts/phone-folder-sync.fixture.json").read_text())
+    fixture_day = date.fromisoformat("2026-12-11")
+    sync_directory = tmp_path / "shared" / ".personal-hub-sync"
+    sync_directory.mkdir(parents=True)
+    shard = sync_directory / ("device-" + "b" * 32 + ".sync")
+    shard.write_text(json.dumps(fixture["bundle"], separators=(",", ":")), encoding="ascii")
+
+    exchange(a, b)
+
+    for hub in (a, b):
+        assert hub.metrics_repository.summary("steps", fixture_day, fixture_day).value == 8123
+        assert len(hub.location_repository.records("fixture-phone")) == 1
+        assert hub.phone_usage_repository.records(fixture_day, fixture_day)[0][1].app == "org.example.reader"
+        source = hub.metrics_repository.source("fixture-phone")
+        assert source is not None and source.history_only
+        assert not hub.phone_usage_repository.permission("fixture-phone")
+        assert not hub.location_repository.permission("fixture-phone")[0]

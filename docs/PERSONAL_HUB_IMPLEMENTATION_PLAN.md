@@ -10,6 +10,18 @@
 
 ## Executive Decision
 
+December 12, 2026: Metrics → Combined metrics saves named additive totals across all devices
+or a chosen source subset, including PC and phone app screen time. Source contribution tables
+and optional Daily overview cards retain device identities and reporting timezones. Website
+time remains excluded from app totals to avoid overlap. This local projection adds no collection,
+transfer or Android change. See `PERSONAL_HUB_METRICS.md` for counting rules and limits.
+
+December 12, 2026: Android companion 0.8.4 can publish its own encrypted history shard
+directly into a user-selected shared sync folder through Android's document provider. Separate
+phone opt-ins cover steps, app usage and travel; either PC can import the file on its next folder
+exchange without a live phone-to-PC connection. Both sides keep their existing category grants,
+encryption and record limits. See `PERSONAL_HUB_DEVICE_SYNC.md` for setup and bounds.
+
 December 10, 2026: Logging → Daily overview now includes local Day Replay with a single
 UTC cursor across the configured local day, interval-based app/site counters, elapsed
 step buckets, source/device/precision labels, optional cached schedules and cursor-revealed
