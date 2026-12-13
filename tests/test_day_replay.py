@@ -158,6 +158,14 @@ def test_usage_ownership_join_has_bounded_work_and_complete_cursor_totals(hub):
         assert provider.through(lower) == 0
         assert provider.through(upper) == 7500
         assert len(provider.items(3)) == 3
+        # Metrics daily cards must use the same indexed ownership lookup, with
+        # complete aggregates rather than a separate quadratic JSON join.
+        from personal_hub.metrics.combined import SCREEN_TIME, CombinedMetric, CombinedMetrics
+
+        combined = CombinedMetrics(hub).summary(
+            CombinedMetric(name="Usage", metric_id=SCREEN_TIME), day, day
+        )
+        assert combined.value == 7500 and combined.contributions[0].count == 1500
         assert steps < 2_000_000
     finally:
         event.remove(hub.database.engine, "before_cursor_execute", start_count)

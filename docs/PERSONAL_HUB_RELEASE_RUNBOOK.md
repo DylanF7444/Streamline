@@ -1,5 +1,12 @@
 # Personal Hub release runbook
 
+For the December 13 Metrics/Travel freeze fix, run the desktop benchmark with
+`--usage-intervals 2500 --travel-fixes 598`. Include visible table population, repeated
+Travel refreshes, a saved combined usage card and Qt event processing. Verify delegate
+sizing work is bounded, selected-section ticks avoid hidden queries, unchanged cells
+retain selection/scroll, masking clears tables and reload works after unmasking. Run
+the combined-usage ownership work-budget and suppression tests before packaging.
+
 December 13 navigation follow-up: add `--usage-intervals 2500 --online-map` to the desktop
 performance benchmark to exercise populated Day Replay and actual map-widget initialization
 with offline fake map responses. Check native-page response separately from online-map

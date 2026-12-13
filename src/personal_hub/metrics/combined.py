@@ -4,11 +4,12 @@ from datetime import date
 from uuid import uuid4
 
 from pydantic import Field, field_validator
-from sqlalchemy import and_, func, literal, select
+from sqlalchemy import func, literal, select
 
 from personal_hub.metrics.contracts import Contract
 from personal_hub.screen_time.repository import bounds
 from personal_hub.storage.database import HubHistorySyncRow, HubPhoneUsageRow, HubScreenTimeRow
+from personal_hub.storage.usage_ownership import usage_ownership
 
 SETTINGS_KEY = "metrics.combined"
 # The virtual usage metric cannot collide with user-defined metric IDs.
@@ -143,9 +144,8 @@ class CombinedMetrics:
         if metric.metric_id == SCREEN_TIME:
             lower, upper = bounds(start, end, self.hub.settings.default_timezone)
             model = HubScreenTimeRow
-            origin = func.coalesce(
-                HubHistorySyncRow.origin, literal(self.hub.sync_service.device_id())
-            )
+            ownership = usage_ownership("app_usage")
+            origin = func.coalesce(ownership.c.origin, literal(self.hub.sync_service.device_id()))
             seconds = (
                 func.julianday(func.min(model.end, upper.replace(tzinfo=None)))
                 - func.julianday(func.max(model.start, lower.replace(tzinfo=None)))
@@ -154,19 +154,12 @@ class CombinedMetrics:
                 rows = session.execute(
                     select(origin, func.sum(seconds), func.count())
                     .select_from(model)
-                    .outerjoin(
-                        HubHistorySyncRow,
-                        and_(
-                            HubHistorySyncRow.collection == "app_usage",
-                            func.json_extract(HubHistorySyncRow.key_json, "$[0]")
-                            == model.session_id,
-                        ),
-                    )
+                    .outerjoin(ownership, ownership.c.session_id == model.session_id)
                     .where(
                         model.end > lower.replace(tzinfo=None),
                         model.start < upper.replace(tzinfo=None),
                         # Never relabel a deleted peer record as local history.
-                        func.coalesce(HubHistorySyncRow.deleted, False).is_(False),
+                        func.coalesce(ownership.c.deleted, False).is_(False),
                     )
                     .group_by(origin)
                 ).all()

@@ -10,6 +10,12 @@
 
 ## Executive Decision
 
+December 13, 2026: Metrics and Travel history batch read-only table updates to prevent
+automatic column sizing on every cell insertion. Section navigation/ticks avoid hidden
+Overview and Daily overview work, and combined usage totals share the indexed ownership
+lookup with Day Replay. Existing record/detail bounds, suppression, retention, map and
+privacy behavior remain in force. See `PERSONAL_HUB_PERFORMANCE.md` for freeze reproduction.
+
 December 13, 2026: Daily overview/review uses an indexed temporary ownership projection for
 Day Replay usage queries. Places initializes TLS transport in its resource worker and starts
 Chromium after the native page paints, with cancellable visibility/privacy/network gates.

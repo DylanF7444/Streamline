@@ -10,15 +10,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from unittest.mock import patch
+from uuid import uuid4
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtCore import QSignalBlocker, QTimer
+from PySide6.QtCore import QDate, QSignalBlocker, QTimer
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QStyleOptionViewItem
 from sqlalchemy import event
 
 from personal_hub.bootstrap import build_hub_container
 from personal_hub.config import HubSettings
+from personal_hub.location_history.contracts import LocationBatch, LocationSample
+from personal_hub.metrics.combined import SCREEN_TIME, CombinedMetric, CombinedMetrics
+from personal_hub.metrics.contracts import MetricSource
 from personal_hub.screen_time.collector import Observation, WindowsObserver
 from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.storage.database import HubHistorySyncRow, HubScreenTimeRow
@@ -61,7 +65,40 @@ def seed_usage(container, count):
             )
 
 
-def run(task_count: int, *, usage_intervals=0, online_map=False) -> dict[str, object]:
+def seed_travel(container, count):
+    hub = container.controller
+    source = "benchmark-phone"
+    hub.metrics_repository.enroll(
+        MetricSource(source_id=source, name="Synthetic phone", metric_ids=("steps",))
+    )
+    hub.location_repository.configure(source, enabled=True)
+    now = datetime.now(UTC)
+    start = (now - timedelta(days=now.weekday() + 7)).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+    session = uuid4()
+    records = tuple(
+        LocationSample(
+            record_id=uuid4(),
+            session_id=session,
+            recorded_at=start + timedelta(seconds=index),
+            latitude=41 + (index % 20) * 0.0001,
+            longitude=-87 + (index % 15) * 0.0001,
+            accuracy_m=10,
+            timezone="UTC",
+        )
+        for index in range(count)
+    )
+    for offset in range(0, count, 1000):
+        hub.location_repository.ingest(
+            LocationBatch(source_id=source, records=records[offset : offset + 1000])
+        )
+    return start.date()
+
+
+def run(
+    task_count: int, *, usage_intervals=0, online_map=False, travel_fixes=0
+) -> dict[str, object]:
     application = QApplication.instance() or QApplication([])
     results: dict[str, object] = {"synthetic_tasks": task_count, "platform": "offscreen"}
 
@@ -77,6 +114,12 @@ def run(task_count: int, *, usage_intervals=0, online_map=False) -> dict[str, ob
     ):
         container = build_hub_container(HubSettings(data_dir=Path(root)))
         seed_usage(container, usage_intervals)
+        if travel_fixes:
+            travel_day = seed_travel(container, travel_fixes)
+            if usage_intervals:
+                CombinedMetrics(container.controller).save(
+                    CombinedMetric(name="Synthetic usage", metric_id=SCREEN_TIME, daily_card=True)
+                )
         window = create_main_window(close_to_tray=False)
         coordinator = HubDesktopCoordinator(container, window, application)
         window.set_reduced_motion(True)
@@ -112,6 +155,25 @@ def run(task_count: int, *, usage_intervals=0, online_map=False) -> dict[str, ob
                 results["synthetic_usage_intervals"] = usage_intervals
                 window.show_destination("Home")
                 measure("daily_review_navigation", lambda: window.show_destination("Summary"))
+            if travel_fixes:
+                results["synthetic_travel_fixes"] = travel_fixes
+                travel = window.metrics_page.travel
+                travel.day.setDate(QDate(travel_day))
+                travel.period.setCurrentIndex(1)
+                measure(
+                    "metrics_navigation_with_history",
+                    lambda: (window.show_destination("Metrics"), application.processEvents()),
+                )
+                measure(
+                    "travel_navigation",
+                    lambda: (
+                        window.metrics_page.tabs.setCurrentWidget(travel),
+                        application.processEvents(),
+                    ),
+                )
+                measure("travel_refresh", lambda: (travel.refresh(), application.processEvents()))
+                results["rendered_travel_details"] = travel.details.rowCount()
+                window.show_destination("Home")
             if online_map:
                 # Exercise real Chromium construction, while all map resource
                 # fetches are replaced with failures before DNS or transport.
@@ -192,6 +254,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tasks", type=int, default=300)
     parser.add_argument("--usage-intervals", type=int, default=0)
+    parser.add_argument("--travel-fixes", type=int, default=0)
     parser.add_argument("--online-map", action="store_true", help="Use offline fake map responses")
     parser.add_argument(
         "--output", type=Path, default=Path(".benchmark-data/desktop-performance.json")
@@ -201,7 +264,14 @@ def main():
         parser.error("--tasks must be between 1 and 10000")
     if not 0 <= args.usage_intervals <= 10_000:
         parser.error("--usage-intervals must be between 0 and 10000")
-    results = run(args.tasks, usage_intervals=args.usage_intervals, online_map=args.online_map)
+    if not 0 <= args.travel_fixes <= 20_000:
+        parser.error("--travel-fixes must be between 0 and 20000")
+    results = run(
+        args.tasks,
+        usage_intervals=args.usage_intervals,
+        online_map=args.online_map,
+        travel_fixes=args.travel_fixes,
+    )
     report = json.dumps(results, indent=2) + "\n"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(report, encoding="utf-8")

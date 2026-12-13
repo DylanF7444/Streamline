@@ -1,5 +1,50 @@
 # Desktop responsiveness — December 12, 2026
 
+## Metrics and Travel history freeze — December 13, 2026
+
+A synthetic 598-fix route reproduced the reported Travel history freeze. Opening or
+refreshing the visible table took **7.0–9.3 seconds**. Of 46.6 seconds across six
+refreshes, **45.9 seconds** was in `QTableWidget.setItem`: automatic content sizing
+repeatedly measured the table while its 1,200 visible cells were being replaced.
+The five-second refresh timer could therefore spend longer refreshing than its interval.
+Route shaping and offline painting were small parts of the measured cost.
+
+Metrics measurement tables and travel details now batch updates with automatic sizing
+held until the complete batch is present. Existing cells are updated in place; identical
+text is left alone, preserving selection and scroll. Column modes are restored and
+measurement-row heights are sized once. The helper retains only font/geometry state,
+without an extra cache of sensitive cell text. Privacy clearing removes the native cells.
+The route overview still uses all displayed fixes and details still show the first 200.
+
+Metrics navigation and timer ticks refresh the selected section. Travel navigation,
+refresh and map actions no longer rebuild the hidden Overview; Overview navigation
+does not recalculate hidden Daily overview cards. Explicit card-setting actions continue
+to update those cards. Retention, route boundaries, source labels, map controls, response
+bounds and privacy clearing retain their existing behavior.
+
+Combined screen-time cards had a separate quadratic JSON ownership join. With 2,500
+synthetic intervals, the aggregate took **4,759 ms** before and **18 ms** after sharing
+the indexed ownership projection with Day Replay. Both returned the complete 12,500-second
+total. Deleted-peer suppression, legacy-local attribution and per-device contributions
+remain unchanged; no persistent index or schema migration was added.
+
+The profiled 598-fix case improved to **117 ms on the first Travel switch, 49–50 ms on
+subsequent switches and 42 ms per refresh**. An unprofiled benchmark with 2,500 usage
+intervals, a saved combined card and 598 route fixes measured **52 ms for Metrics,
+48 ms for Travel and 28 ms for a Travel refresh**. These are development samples,
+including Qt event processing, not physical-device frame-rate or p95 guarantees.
+
+```powershell
+$env:PYTHONPATH = Join-Path (Get-Location) 'src'
+python scripts/benchmark_desktop_performance.py --usage-intervals 2500 --travel-fixes 598 --output .benchmark-data/metrics-travel-performance.json
+python -m pytest tests/ui/test_metric_table_performance_ui.py tests/ui/test_metrics_ui.py tests/ui/test_travel_ui.py tests/test_combined_metrics.py tests/test_day_replay.py -q
+```
+
+Tests bound native delegate measurement work instead of wall time, check unchanged-cell
+reuse and privacy reload, exercise 598 route fixes and the 200-row detail bound, prevent
+hidden Overview/card refreshes, and apply the SQLite work budget to combined usage totals.
+
+
 ## Daily review and Places follow-up — December 13, 2026
 
 The remaining Daily overview/review delay came from Day Replay's usage ownership join.

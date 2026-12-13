@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QTableWidget,
-    QTableWidgetItem,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -45,6 +44,7 @@ from personal_hub.ui.desktop.controls import (
 )
 from personal_hub.ui.desktop.readable import SummaryCards
 from personal_hub.ui.desktop.status_label import StatusLabel
+from personal_hub.ui.desktop.tables import set_readonly_rows
 
 
 class MeasurementValues(QTabWidget):
@@ -103,13 +103,7 @@ class MeasurementValues(QTabWidget):
 
     def set_rows(self, daily, records):
         for table, rows in zip(self.tables, (daily, records), strict=True):
-            table.setRowCount(len(rows))
-            for row, values in enumerate(rows):
-                for column, value in enumerate(values):
-                    item = QTableWidgetItem(str(value))
-                    item.setToolTip(str(value))
-                    table.setItem(row, column, item)
-            table.resizeRowsToContents()
+            set_readonly_rows(table, rows, tooltips=True, resize_rows=True)
         self.setTabText(1, f"Measurement records ({len(records)} shown, up to 200)")
 
     def clear(self):
@@ -331,10 +325,17 @@ class MetricsPage(QWidget):
         self.tabs.tabBar().setVisible(not compact)
 
     def _section_changed(self, _index):
+        self._refresh_current_section(background=True)
+
+    def _refresh_current_section(self, *, background=False):
         if self.tabs.currentWidget() is self.travel:
-            self.safe(self.travel.refresh)
+            self.safe(self.travel.refresh, refresh_after=False)
         elif self.tabs.currentWidget() is self.combined_tab and self.combined.service:
-            self.combined.refresh_choices()
+            self.safe(self.combined.refresh_choices, refresh_after=False)
+        elif self.tabs.currentIndex() == 0:
+            self.safe(lambda: self.refresh(background=background), refresh_after=False)
+        elif self.tabs.currentIndex() == 1:
+            self.safe(self.refresh_folder_status, refresh_after=False)
 
     @staticmethod
     def disclosure(layout, title):
@@ -362,10 +363,10 @@ class MetricsPage(QWidget):
         layout.addWidget(group)
         return QVBoxLayout(group)
 
-    def button(self, layout, name, handler):
+    def button(self, layout, name, handler, *, refresh_after=True):
         button = QPushButton(name)
         button.setAccessibleName(name)
-        button.clicked.connect(lambda: self.safe(handler))
+        button.clicked.connect(lambda: self.safe(handler, refresh_after=refresh_after))
         layout.addWidget(button)
         return button
 
@@ -387,7 +388,7 @@ class MetricsPage(QWidget):
         if hasattr(window, "destination_changed"):
             window.destination_changed.connect(
                 lambda destination: (
-                    self.safe(self.refresh, refresh_after=False)
+                    self._refresh_current_section(background=True)
                     if destination == "Metrics"
                     else None
                 )
@@ -507,10 +508,10 @@ class MetricsPage(QWidget):
             self.timer.stop()
             return
         if not self.private:
-            if self.isVisible() or self.daily.isVisible():
+            if self.isVisible():
+                self._refresh_current_section(background=True)
+            elif self.daily.isVisible():
                 self.safe(lambda: self.refresh(background=True), refresh_after=False)
-            if self.travel.isVisible():
-                self.safe(self.travel.refresh, refresh_after=False)
 
     def open_folder_settings(self):
         window = self.window()
@@ -631,7 +632,8 @@ class MetricsPage(QWidget):
         cards = self.controller.settings_repository.get("metrics.daily_cards", [])
         with QSignalBlocker(self.card):
             self.card.setChecked(metric in cards)
-        self.refresh_daily_cards(definitions, sources)
+        if not background or self.daily.isVisible():
+            self.refresh_daily_cards(definitions, sources)
         if self.tabs.currentWidget() is self.combined_tab:
             self.combined.preview()
 

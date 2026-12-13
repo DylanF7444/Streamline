@@ -1,5 +1,31 @@
 # Personal Hub implementation status
 
+## Metrics and Travel history freeze — December 13, 2026
+
+A comparable 598-fix route reproduced 7–9-second stalls. Qt table cell insertion consumed
+45.9 of 46.6 profiled seconds across six refreshes because automatic column sizing was
+active during each insertion. Metrics and Travel tables now batch sizing and reuse unchanged
+cells. Section navigation, timer ticks and Travel actions avoid hidden Overview/card work.
+Combined usage totals now share Day Replay's indexed ownership lookup, reducing a
+2,500-interval aggregate from 4,759 ms to 18 ms with its complete total preserved.
+
+Profiled Travel switches now take 49–117 ms and refreshes about 42 ms. A benchmark including
+Qt event processing measured Metrics/Travel/refresh at 52/48/28 ms. Existing route geometry,
+full display bounds, the first-200 detail limit, retention, deleted-source suppression,
+privacy clearing and online-map gates remain intact. See
+[Desktop responsiveness](PERSONAL_HUB_PERFORMANCE.md) for reproduction and limits.
+
+Focused verification passed 41 existing replay/combined/metrics/travel/readability/performance
+cases, then 18 table/replay cases, 12 final navigation/privacy cases and the final manual-refresh
+button case. The complete Hub lane passed **735 tests** in 825.02 seconds, with one existing Qt
+deprecation warning. Format/lint, documentation consistency, whitespace and import isolation
+checks passed. The final executable passed archive/analysis inspection with no forbidden
+dependencies and its packaged `--help` exited zero. The installer compiled successfully at
+`dist/metrics-travel-update/PersonalHub-0.1.0-MetricsTravel-Setup.exe`. Live history was not used
+or modified for profiling. Physical-window acceptance with the user's workload remains a
+manual check; the updated source/build requires a full quit/reopen.
+
+
 ## Daily review and Places navigation — December 13, 2026
 
 Profiling reproduced a quadratic JSON ownership join in Day Replay (4,555 ms with 2,500

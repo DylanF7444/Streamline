@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Literal, Protocol
 
-from sqlalchemy import String, func, literal, select
+from sqlalchemy import func, literal, select
 
 from personal_hub.location_history.routes import route_features
 from personal_hub.logging.contracts import LogFilter
@@ -21,6 +21,7 @@ from personal_hub.storage.database import (
     HubHistorySyncRow,
     HubScreenTimeRow,
 )
+from personal_hub.storage.usage_ownership import usage_ownership
 
 CoverageState = Literal[
     "Recorded",
@@ -127,23 +128,7 @@ class UsageStatProvider:
 
     def query(self):
         model = self.model
-        # Extract native IDs once. Joining directly against json_extract makes
-        # SQLite scan every history row for every usage interval (quadratic).
-        # Materialization lets SQLite build an automatic index on session_id.
-        ownership = (
-            select(
-                func.json_extract(HubHistorySyncRow.key_json, "$[0]")
-                .cast(String)
-                .label("session_id"),
-                HubHistorySyncRow.origin,
-            )
-            .where(
-                HubHistorySyncRow.collection == self.collection,
-                HubHistorySyncRow.deleted.is_(False),
-            )
-            .cte("usage_ownership")
-            .prefix_with("MATERIALIZED")
-        )
+        ownership = usage_ownership(self.collection, active_only=True)
         origin = func.coalesce(ownership.c.origin, literal(self.hub.sync_service.device_id()))
         return (
             select(model, origin.label("origin"))

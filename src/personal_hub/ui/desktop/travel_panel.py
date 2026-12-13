@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QScrollArea,
     QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -23,6 +22,7 @@ from personal_hub.location_history.files import MAX_FILE, decrypt_batch
 from personal_hub.location_history.routes import period_bounds, route_features
 from personal_hub.places.contracts import MapPosition
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit, WheelSafeSpinBox
+from personal_hub.ui.desktop.tables import set_readonly_rows
 
 COLORS = ("#58bfa5", "#62a6ef", "#e6a45d", "#bf87e8", "#ef7991", "#a4b857", "#7bc8da")
 
@@ -126,7 +126,7 @@ class TravelPanel(QScrollArea):
             ("Today / this week", self.today),
             ("Refresh travel history", self.refresh),
         ):
-            owner.button(layout, text, handler)
+            owner.button(layout, text, handler, refresh_after=False)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
@@ -135,8 +135,12 @@ class TravelPanel(QScrollArea):
         layout.addWidget(self.preview)
         self.map_layout = QVBoxLayout()
         layout.addLayout(self.map_layout)
-        self.load_map_button = owner.button(layout, "Load online street map", self.load_map)
-        self.close_map_button = owner.button(layout, "Close online map", self.stop_map)
+        self.load_map_button = owner.button(
+            layout, "Load online street map", self.load_map, refresh_after=False
+        )
+        self.close_map_button = owner.button(
+            layout, "Close online map", self.stop_map, refresh_after=False
+        )
         self.close_map_button.setEnabled(False)
         credits = QLabel(
             "Online basemap: OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors. Map tiles reveal the viewed area to the provider. Offline overview sends nothing."
@@ -163,14 +167,16 @@ class TravelPanel(QScrollArea):
         retention_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         retention_form.addRow("Keep location history (days)", self.retention)
         permissions.addLayout(retention_form)
-        self.configure_button = owner.button(permissions, "Save location settings", self.configure)
+        self.configure_button = owner.button(
+            permissions, "Save location settings", self.configure, refresh_after=False
+        )
         self.configure_button.setAccessibleName("Save location retention")
         files = owner.disclosure(layout, "Location files and deletion")
         for text, handler in (
             ("Export displayed route (GeoJSON)", self.export_file),
             ("Delete history for selected period…", self.delete),
         ):
-            owner.button(files, text, handler)
+            owner.button(files, text, handler, refresh_after=False)
         self.source.currentIndexChanged.connect(self.refresh)
         self.period.currentIndexChanged.connect(self.refresh)
         self.day.dateChanged.connect(self.refresh)
@@ -272,19 +278,21 @@ class TravelPanel(QScrollArea):
             )
         )
         self.configure_button.setEnabled(bool(source))
-        self.details.setRowCount(min(200, len(self.records)))
         zone = ZoneInfo(self.controller.settings.default_timezone)
-        for row, record in enumerate(self.records[:200]):
-            values = (
-                record.recorded_at.astimezone(zone).isoformat(timespec="seconds"),
-                f"{record.latitude:.6f}",
-                f"{record.longitude:.6f}",
-                f"±{record.accuracy_m:g} m",
-                record.provider + (" (mock)" if record.mocked else ""),
-                record.timezone,
-            )
-            for column, value in enumerate(values):
-                self.details.setItem(row, column, QTableWidgetItem(value))
+        set_readonly_rows(
+            self.details,
+            (
+                (
+                    record.recorded_at.astimezone(zone).isoformat(timespec="seconds"),
+                    f"{record.latitude:.6f}",
+                    f"{record.longitude:.6f}",
+                    f"±{record.accuracy_m:g} m",
+                    record.provider + (" (mock)" if record.mocked else ""),
+                    record.timezone,
+                )
+                for record in self.records[:200]
+            ),
+        )
         if self.browser:
             if not self.map_allowed():
                 self.stop_map()
@@ -306,6 +314,7 @@ class TravelPanel(QScrollArea):
                 enabled=self.controller.location_repository.permission(source)[0],
                 retention_days=self.retention.value(),
             )
+            self.refresh()
             self.owner.status.setText("Location retention saved on this PC.")
 
     def map_allowed(self):
