@@ -68,16 +68,10 @@ class MapResourceClient:
     ) -> None:
         self.allowed = allowed
         self.resolver = resolver
-        self._opener = (
-            opener
-            or urllib.request.build_opener(
-                urllib.request.ProxyHandler({}),
-                _NoRedirects(),
-                urllib.request.HTTPSHandler(
-                    context=ssl.create_default_context(cafile=certifi.where())
-                ),
-            ).open
-        )
+        # Certificate loading is expensive on Windows. Construct transport lazily
+        # in get(), which the map bridge runs in its resource worker pool.
+        self._opener = opener
+        self._opener_lock = threading.Lock()
         self._cache: OrderedDict[str, bytes] = OrderedDict()
         self._cache_size = 0
         self._lock = threading.Lock()
@@ -107,7 +101,19 @@ class MapResourceClient:
                     "Accept": "*/*",
                 },
             )
-            with self._opener(request, timeout=15) as response:
+            with self._opener_lock:
+                check()
+                if self._opener is None:
+                    context = ssl.create_default_context(cafile=certifi.where())
+                    check()
+                    self._opener = urllib.request.build_opener(
+                        urllib.request.ProxyHandler({}),
+                        _NoRedirects(),
+                        urllib.request.HTTPSHandler(context=context),
+                    ).open
+                opener = self._opener
+            check()
+            with opener(request, timeout=15) as response:
                 if getattr(response, "status", 200) != 200:
                     raise MapNetworkError("Map provider is unavailable. Try Reload map.")
                 length = response.headers.get("Content-Length")

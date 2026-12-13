@@ -1,0 +1,175 @@
+"""Deterministic work bounds for navigation, history refresh and scrolling."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
+
+import pytest
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QListWidgetItem, QStyle, QStyleOptionViewItem
+
+from personal_hub.bootstrap import build_hub_container
+from personal_hub.config import HubSettings
+from personal_hub.screen_time.collector import Observation
+from personal_hub.screen_time.contracts import ScreenTimeSession
+from personal_hub.ui.desktop.application import HubDesktopCoordinator
+from personal_hub.ui.desktop.main_window import TaskView, create_main_window
+from personal_hub.ui.desktop.readable import ReadableList, present_item
+
+pytestmark = pytest.mark.ui
+
+
+@pytest.fixture
+def ui(qapp, qtbot, tmp_path):
+    container = build_hub_container(HubSettings(data_dir=tmp_path / "hub"))
+    window = create_main_window(close_to_tray=False)
+    window.set_reduced_motion(True)
+    qtbot.addWidget(window)
+    coordinator = HubDesktopCoordinator(container, window, qapp)
+    for timer in window.findChildren(QTimer) + coordinator.findChildren(QTimer):
+        timer.stop()
+    window.show()
+    yield container.controller, window, coordinator
+    coordinator.shutdown()
+    container.close()
+
+
+def test_hidden_history_ticks_keep_collection_without_querying_history(ui, monkeypatch):
+    hub, window, _ = ui
+    page = window.screen_time_page
+    window.show_destination("Home")
+    for repo in (hub.screen_time_repository, hub.browser_time_repository, hub.metrics_repository):
+        for method in ("summary", "records"):
+            monkeypatch.setattr(
+                repo, method, Mock(side_effect=AssertionError("Hidden history read"))
+            )
+    page.recorder.running = True
+    observation = Observation("editor.exe")
+    monkeypatch.setattr(page.observer, "sample", lambda: observation)
+    observe = Mock()
+    browser_tick = Mock()
+    monkeypatch.setattr(page.recorder, "observe", observe)
+    monkeypatch.setattr(page.browser.runtime, "tick", browser_tick)
+    for _ in range(3):
+        page.tick()
+        window.metrics_page.tick()
+    assert observe.call_count == 3
+    assert browser_tick.call_count == 3
+    assert observe.call_args.args == (observation,)
+    assert page.recorder.running
+
+
+def test_visible_history_ticks_refresh_once_and_hidden_updates_appear_on_navigation(
+    ui, monkeypatch
+):
+    hub, window, _ = ui
+    page = window.screen_time_page
+    day = page.start_date.date().toPython()
+    start = datetime.combine(day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=12)
+    hub.screen_time_repository.save(
+        ScreenTimeSession(app="editor.exe", start=start, end=start + timedelta(minutes=10))
+    )
+    window.show_destination("Screen time")
+    assert page.apps.rowCount() == 1
+    refresh_browser = Mock(wraps=page.browser.refresh)
+    monkeypatch.setattr(page.browser, "refresh", refresh_browser)
+    page.tick()
+    assert refresh_browser.call_count == 1
+    window.show_destination("Metrics")
+    refresh_metrics = Mock(wraps=window.metrics_page.refresh)
+    monkeypatch.setattr(window.metrics_page, "refresh", refresh_metrics)
+    window.metrics_page.tick()
+    assert refresh_metrics.call_count == 1
+
+
+def test_daily_cards_update_without_rebuilding_hidden_history(ui, monkeypatch):
+    hub, window, _ = ui
+    window.show_destination("Summary")
+    page = window.screen_time_page
+    app_summary = Mock(wraps=hub.screen_time_repository.summary)
+    monkeypatch.setattr(hub.screen_time_repository, "summary", app_summary)
+    monkeypatch.setattr(
+        hub.screen_time_repository, "records", Mock(side_effect=AssertionError("Hidden intervals"))
+    )
+    page.tick()
+    assert app_summary.call_count == 1
+    assert app_summary.call_args.args[:2] == (page.window.logging_workspace.daily.day,) * 2
+    window.set_privacy_masked(True)
+    app_summary.reset_mock()
+    page.tick()
+    window.metrics_page.tick()
+    assert not app_summary.called
+    assert not window.logging_workspace.daily.daily_usage_facts.toPlainText()
+
+
+def test_logging_navigation_queries_only_the_requested_projection(ui, monkeypatch):
+    _, window, coordinator = ui
+    query = Mock(wraps=coordinator.logging_coordinator.query)
+    monkeypatch.setattr(coordinator.logging_coordinator, "query", query)
+    for destination in ("Activity", "Reflection", "Summary"):
+        query.reset_mock()
+        window.show_destination(destination)
+        query.assert_called_once_with(destination)
+
+
+def test_desktop_status_timers_do_not_probe_the_shared_folder(ui, monkeypatch):
+    hub, window, coordinator = ui
+    endpoint = Mock(side_effect=AssertionError("Desktop folder probe"))
+    monkeypatch.setattr(hub.sync_service, "endpoint", endpoint)
+    coordinator.device_sync_coordinator.tick()
+    window.show_destination("Metrics")
+    window.metrics_page.tick()
+    endpoint.assert_not_called()
+
+
+def test_ten_thousand_tasks_are_paged_searchable_and_reuse_unchanged_rows(qtbot):
+    window = create_main_window(close_to_tray=False)
+    qtbot.addWidget(window)
+    tasks = tuple(TaskView(task_id=str(i), title=f"Task {i:05d}") for i in range(10_000))
+    window.render_tasks(tasks)
+    assert window.tasks_list.count() == 100
+    assert "of 10000 tasks" in window.task_page_label.text()
+    first = window.tasks_list.itemWidget(window.tasks_list.item(0))
+    window.render_tasks(tasks, preserve_undo=True)
+    window.show_destination("Tasks")
+    assert window.tasks_list.itemWidget(window.tasks_list.item(0)) is first
+    updated = (tasks[0], replace(tasks[1], notes="Changed notes"), *tasks[2:])
+    second = window.tasks_list.itemWidget(window.tasks_list.item(1))
+    window.render_tasks(updated, preserve_undo=True)
+    assert window.tasks_list.itemWidget(window.tasks_list.item(0)) is first
+    assert window.tasks_list.itemWidget(window.tasks_list.item(1)) is not second
+    window.task_next_page.click()
+    assert window.tasks_list.item(0).data(Qt.ItemDataRole.UserRole) == "100"
+    window.task_previous_page.click()
+    assert window.tasks_list.item(0).data(Qt.ItemDataRole.UserRole) == "0"
+    window.set_task_filters(search="Task 09999")
+    assert window.tasks_list.count() == 1
+    assert window.tasks_list.item(0).data(Qt.ItemDataRole.UserRole) == "9999"
+    assert not window.task_next_page.isEnabled()
+
+
+def test_readable_layout_is_cached_remeasured_and_cleared_for_privacy(qtbot):
+    view = ReadableList()
+    qtbot.addWidget(view)
+    view.resize(600, 400)
+    item = QListWidgetItem("Private title")
+    present_item(item, "Private title " * 6, "Context " * 12)
+    view.addItem(item)
+    option = QStyleOptionViewItem()
+    option.font = view.font()
+    index = view.model().index(0, 0)
+    delegate = view.itemDelegate()
+    original = delegate._document(option, index)[0]
+    for _ in range(5):
+        assert delegate._document(option, index)[0] is original
+        delegate.sizeHint(option, index)
+    option.state |= QStyle.StateFlag.State_Selected
+    assert delegate._document(option, index)[0] is not original
+    option.font.setPointSize(option.font.pointSize() + 4)
+    assert delegate._document(option, index)[0] is not original
+    present_item(item, "Revised title")
+    assert not delegate._documents and not delegate._sizes
+    revised = delegate._document(option, index)[0]
+    assert revised.toPlainText() == "Revised title"
+    view.clear()
+    assert not delegate._documents and not delegate._sizes

@@ -142,7 +142,7 @@ class DeviceSyncCoordinator:
         if self.private():
             self.connection_status.setText("Cross-device connection status is hidden.")
             return
-        status = self.hub.sync_status()
+        status = self.hub.sync_status(inspect_folder=False)
         if status.state == "error":
             shared = (
                 f"Cross-device sync needs attention: {status.last_error}"

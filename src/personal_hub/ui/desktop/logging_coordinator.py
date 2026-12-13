@@ -139,9 +139,9 @@ class LoggingCoordinator:
             "workspace_modes", self.window.workspace_mode_preferences()
         )
         if destination in self.view.pages:
-            self.refresh()
+            self.refresh(destination=destination)
 
-    def refresh(self):
+    def refresh(self, *, destination=None):
         view = self.view
         if self.controller.is_closed:
             return
@@ -162,6 +162,11 @@ class LoggingCoordinator:
             today = datetime.now(ZoneInfo(view.timezone)).date()
             if view.weekly.day != week_bounds(today)[0]:
                 view.weekly.show_today()
+        if destination is not None:
+            # Task/list choices are maintained by full mutation refreshes.
+            # Navigation only needs the requested history projection.
+            self.query(destination)
+            return
         if view.reflection and not view.dirty:
             current = self.controller.reflection_repository.get(view.reflection.reflection_id)
             if current != view.reflection:

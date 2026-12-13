@@ -259,7 +259,9 @@ class ScreenTimePage(QScrollArea):
             lambda destination: self.refresh() if destination == "Screen time" else None
         )
         self.daily_label = window.logging_workspace.daily.daily_usage_help
-        window.logging_workspace.daily.date.dateChanged.connect(self.refresh)
+        window.logging_workspace.daily.date.dateChanged.connect(
+            lambda: self.refresh(background=True)
+        )
         self.startup.toggled.connect(self.save_startup_preference)
         if self.settings.start_on_open and self.observer.supported and not window.locked:
             self.recorder.running = True
@@ -316,7 +318,7 @@ class ScreenTimePage(QScrollArea):
                         )
                     self.recorder.observe(observation)
             self.browser.tick(observation)
-            self.refresh()
+            self.refresh(background=True)
         except (OSError, ValueError, SQLAlchemyError):
             self.recorder.pause()
             self.browser.runtime.pause()
@@ -425,9 +427,9 @@ class ScreenTimePage(QScrollArea):
                     item.setIcon(icons[i])
                 table.setItem(i, j, item)
 
-    def refresh(self, *_):
+    def refresh(self, *_, background=False):
         try:
-            self._refresh()
+            self._refresh(background=background)
         except (OSError, ValueError, SQLAlchemyError):
             if hasattr(self, "recorder"):
                 self.recorder.pause()
@@ -440,10 +442,10 @@ class ScreenTimePage(QScrollArea):
             )
             self.window.logging_workspace.daily.clear_usage()
 
-    def _refresh(self):
+    def _refresh(self, *, background=False):
         if not self.controller or self.controller.is_closed:
             return
-        self.browser.refresh()
+        self.browser.refresh(background=background)
         self.indicator.update()
         running = self.recorder.running
         self.toggle.setText("Pause recording" if running else "Start recording screen time")
@@ -465,6 +467,10 @@ class ScreenTimePage(QScrollArea):
             self.card.setChecked(stored.overview_card)
             self.idle.setValue(stored.idle_seconds)
             self.exclusions.setText(", ".join(stored.excluded_apps))
+        if background and not self.isVisible():
+            if self.window.logging_workspace.daily.isVisible():
+                self.refresh_daily_usage()
+            return
         start, end = self.start_date.date().toPython(), self.end_date.date().toPython()
         if end < start:
             self.total.setText("Choose an end date on or after the start date.")
@@ -571,7 +577,12 @@ class ScreenTimePage(QScrollArea):
                 for day in days
             ],
         )
+        self.refresh_daily_usage()
+
+    def refresh_daily_usage(self):
         daily = self.window.logging_workspace.daily
+        repo = self.controller.screen_time_repository
+        zone_name = self.controller.settings.default_timezone
         daily_usage = repo.summary(daily.day, daily.day, zone_name)
         site_usage = self.controller.browser_time_repository.summary(
             daily.day, daily.day, zone_name

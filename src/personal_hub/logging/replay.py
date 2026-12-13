@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Literal, Protocol
 
-from sqlalchemy import and_, func, literal, select
+from sqlalchemy import String, func, literal, select
 
 from personal_hub.location_history.routes import route_features
 from personal_hub.logging.contracts import LogFilter
@@ -127,17 +127,27 @@ class UsageStatProvider:
 
     def query(self):
         model = self.model
-        origin = func.coalesce(HubHistorySyncRow.origin, literal(self.hub.sync_service.device_id()))
+        # Extract native IDs once. Joining directly against json_extract makes
+        # SQLite scan every history row for every usage interval (quadratic).
+        # Materialization lets SQLite build an automatic index on session_id.
+        ownership = (
+            select(
+                func.json_extract(HubHistorySyncRow.key_json, "$[0]")
+                .cast(String)
+                .label("session_id"),
+                HubHistorySyncRow.origin,
+            )
+            .where(
+                HubHistorySyncRow.collection == self.collection,
+                HubHistorySyncRow.deleted.is_(False),
+            )
+            .cte("usage_ownership")
+            .prefix_with("MATERIALIZED")
+        )
+        origin = func.coalesce(ownership.c.origin, literal(self.hub.sync_service.device_id()))
         return (
             select(model, origin.label("origin"))
-            .outerjoin(
-                HubHistorySyncRow,
-                and_(
-                    HubHistorySyncRow.collection == self.collection,
-                    func.json_extract(HubHistorySyncRow.key_json, "$[0]") == model.session_id,
-                    HubHistorySyncRow.deleted.is_(False),
-                ),
-            )
+            .outerjoin(ownership, ownership.c.session_id == model.session_id)
             .where(
                 model.end > self.lower.replace(tzinfo=None),
                 model.start < self.upper.replace(tzinfo=None),
@@ -153,6 +163,8 @@ class UsageStatProvider:
         cursor = min(self.upper, max(self.lower, utc(cursor)))
         if self.definition.coverage != "Recorded":
             return None
+        if cursor == self.lower:
+            return 0
         rows = self.query().subquery()
         seconds = (
             func.julianday(func.min(rows.c.end, cursor.replace(tzinfo=None)))

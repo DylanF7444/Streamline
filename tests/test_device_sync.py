@@ -340,6 +340,43 @@ def test_background_sync_keys_are_vault_only_and_pause_precedes_vault_access(pee
     assert hub.settings_repository.get("sync.automatic") is False
 
 
+def test_background_sync_folder_preflight_never_blocks_the_calling_thread(peers, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    desktop, _ = peers
+    hub = desktop.controller
+    hub.settings_repository.set("sync.automatic", True)
+    auto = SyncAutomation(hub, desktop.secret_vault, clock=lambda: 1000)
+    entered, release = threading.Event(), threading.Event()
+    threads = []
+
+    def blocked_folder_status():
+        threads.append(threading.current_thread())
+        entered.set()
+        assert release.wait(5)
+        return SimpleNamespace(enabled=False)
+
+    monkeypatch.setattr(hub, "sync_status", blocked_folder_status)
+    try:
+        auto.tick()
+        assert entered.wait(2)
+        assert threads == [auto.thread]
+        assert auto.thread is not threading.current_thread()
+        first = auto.thread
+        auto.tick()
+        assert auto.thread is first
+    finally:
+        release.set()
+        auto.close()
+    assert not auto.thread.is_alive()
+    assert auto.status == "Automatic sync is waiting for shared-folder sync to be enabled."
+    # Waiting for the scheduled interval must not probe the folder again.
+    auto.stopping.clear()
+    auto.tick()
+    assert threads == [first]
+
+
 def test_disable_mid_sync_prevents_publication(peers, monkeypatch):
     desktop, _ = peers
     hub = desktop.controller

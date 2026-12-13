@@ -682,10 +682,17 @@ class SyncService:
     def record_error(self, message: str = _SAFE_ERROR) -> None:
         self.settings_repository.set(_SYNC_LAST_ERROR_KEY, " ".join(message.split())[:240])
 
-    def status(self) -> SyncStatus:
+    def status(self, *, inspect_folder: bool = True) -> SyncStatus:
         configuration_error = False
         try:
-            endpoint = self.endpoint()
+            if inspect_folder:
+                endpoint = self.endpoint()
+            else:
+                # Display saved configuration/last-run results without probing
+                # a possibly disconnected SMB or cloud folder on the UI thread.
+                # Configuration and all actual exchanges still validate paths.
+                value = self.settings_repository.get(_SYNC_ENDPOINT_KEY)
+                endpoint = Path(value) if isinstance(value, str) and value.strip() else None
         except SyncConfigurationError:
             # Settings are user-editable database values.  A moved folder or
             # a path that has become a file must not make the Settings page

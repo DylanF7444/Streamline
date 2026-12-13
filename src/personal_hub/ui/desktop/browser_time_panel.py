@@ -215,7 +215,6 @@ class BrowserTimePanel(QGroupBox):
     def tick(self, observation):
         self.runtime.timezone = self.controller.settings.default_timezone
         self.runtime.tick(observation, locked=self.locked)
-        self.refresh()
 
     def save_settings(self):
         if self.private:
@@ -296,7 +295,7 @@ class BrowserTimePanel(QGroupBox):
         self.limit = min(10000, self.limit + 200)
         self.refresh()
 
-    def refresh(self, *_):
+    def refresh(self, *_, background=False):
         if not hasattr(self, "runtime") or self.controller.is_closed:
             return
         self.toggle.setText(
@@ -321,6 +320,10 @@ class BrowserTimePanel(QGroupBox):
                 self.load_settings()
                 self.runtime.settings = self.settings
                 self.runtime.recorder.reset()
+            # Collection and lease maintenance continue on every sample. History
+            # queries and table rebuilding belong only to the visible review.
+            if background and not self.page.isVisible():
+                return
             start, end = (
                 self.page.start_date.date().toPython(),
                 self.page.end_date.date().toPython(),

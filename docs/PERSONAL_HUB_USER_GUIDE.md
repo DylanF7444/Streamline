@@ -1,5 +1,10 @@
 # Personal Hub user guide
 
+Large task lists show 100 matching tasks at a time. Use **Previous tasks** and **Next tasks**
+below the list to move between pages. Search, filters and sorting cover the full task list,
+so you can find older tasks without paging through every row. Screen-time recording continues
+when you navigate elsewhere; history tables refresh when opened and while visible.
+
 To add screen time across your devices, open **Logging → Metrics → Combined metrics**
 (also linked from Screen time). Name the metric, choose all devices or a subset, and
 save it. The total includes PC and phone app usage, with each device's contribution and
@@ -118,6 +123,8 @@ time-card preference also controls its charts; Weekly review always includes usa
 ## Places and visit history
 
 Select **Logging → Places** to browse the online world map. No account or API key is needed.
+Saved-place controls appear first while the online map loads. You can use the list and
+visit history without waiting for map tiles.
 Pan/zoom to your campus or use the labeled latitude and longitude fields and **Go**. Choose
 **Set home view** to bookmark the current view, **Home view** to return, or **World** to zoom
 out. The last map position is remembered locally.

@@ -10,6 +10,18 @@
 
 ## Executive Decision
 
+December 13, 2026: Daily overview/review uses an indexed temporary ownership projection for
+Day Replay usage queries. Places initializes TLS transport in its resource worker and starts
+Chromium after the native page paints, with cancellable visibility/privacy/network gates.
+Unchanged Places records preserve rows and selection. These changes add no schema, collection,
+network scope or transfer changes. See `PERSONAL_HUB_PERFORMANCE.md` for measured results.
+
+December 12, 2026: Windows responsiveness work bounds Tasks to 100 matching rows per page,
+reuses unchanged rows, caches wrapping-list layout and stops hidden history-table refreshes.
+Logging navigation queries its selected projection; sync-folder preflight runs in its worker.
+Existing collection, privacy, transfer and validation boundaries remain in force. See
+`PERSONAL_HUB_PERFORMANCE.md` for measured workloads, regression checks and limitations.
+
 December 12, 2026: Phone delivery now uses shared-folder setup only. Metrics → Shared folder
 replaces registration and LAN/cloud pairing controls; existing history and identities are retained.
 Companion 0.8.5 fixes Android slash-escaped step hashes, and Windows normalizes verified legacy

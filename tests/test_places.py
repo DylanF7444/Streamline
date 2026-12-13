@@ -189,3 +189,30 @@ def test_map_rejects_private_dns_before_transport_and_position_bounds():
     assert not calls
     with pytest.raises(ValidationError):
         MapPosition(zoom=float("inf"))
+
+
+def test_map_tls_setup_is_lazy_and_pause_is_rechecked_after_setup(monkeypatch):
+    from types import SimpleNamespace
+
+    from personal_hub.places import network
+
+    online = True
+    calls = []
+
+    def context(**kwargs):
+        nonlocal online
+        calls.append(("tls", kwargs))
+        online = False  # User pauses while the worker loads certificates.
+        return object()
+
+    monkeypatch.setattr(network.ssl, "create_default_context", context)
+    monkeypatch.setattr(
+        network.urllib.request,
+        "build_opener",
+        lambda *_: SimpleNamespace(open=lambda *_args, **_kwargs: calls.append("transport")),
+    )
+    client = MapResourceClient(allowed=lambda: online, resolver=lambda *_: ["1.1.1.1"])
+    assert not calls  # Construction is on the UI thread and must not load trust stores.
+    with pytest.raises(MapNetworkError, match="paused"):
+        client.get(STYLE_URL)
+    assert calls == [("tls", {"cafile": network.certifi.where()})]

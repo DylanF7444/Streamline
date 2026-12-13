@@ -383,13 +383,23 @@ class MetricsPage(QWidget):
         daily.layout().insertWidget(2, self.daily_label)
         self.timer.start()
         self.refresh()
+        window = self.window()
+        if hasattr(window, "destination_changed"):
+            window.destination_changed.connect(
+                lambda destination: (
+                    self.safe(self.refresh, refresh_after=False)
+                    if destination == "Metrics"
+                    else None
+                )
+            )
 
-    def safe(self, handler):
+    def safe(self, handler, *, refresh_after=True):
         if self.private or not self.controller or self.controller.is_closed:
             return
         try:
             handler()
-            self.refresh()
+            if refresh_after:
+                self.refresh()
         except (ValueError, KeyError, OSError, RuntimeError, ArithmeticError, SQLAlchemyError):
             self.status.setText(
                 "Could not complete this action. Check the source, permissions, file format, and connection."
@@ -497,9 +507,10 @@ class MetricsPage(QWidget):
             self.timer.stop()
             return
         if not self.private:
-            self.safe(self.refresh)
+            if self.isVisible() or self.daily.isVisible():
+                self.safe(lambda: self.refresh(background=True), refresh_after=False)
             if self.travel.isVisible():
-                self.safe(self.travel.refresh)
+                self.safe(self.travel.refresh, refresh_after=False)
 
     def open_folder_settings(self):
         window = self.window()
@@ -507,7 +518,7 @@ class MetricsPage(QWidget):
             window.show_destination("Settings")
 
     def refresh_folder_status(self):
-        status = self.controller.sync_status()
+        status = self.controller.sync_status(inspect_folder=False)
         if status.last_error:
             text = f"Shared-folder sync needs attention: {status.last_error}"
         elif not status.enabled:
@@ -544,14 +555,17 @@ class MetricsPage(QWidget):
             index = combo.findData(selected)
             combo.setCurrentIndex(index if index >= 0 else 0)
 
-    def refresh(self, *_):
+    def refresh(self, *_, background=False):
         if self.private or not self.controller or self.controller.is_closed:
             return
         repo = self.controller.metrics_repository
-        self.refresh_folder_status()
         definitions = repo.definitions()
-        self.populate(self.metric_choice, [(d.name, d.metric_id) for d in definitions])
         sources = repo.sources()
+        if background and not self.isVisible():
+            self.refresh_daily_cards(definitions, sources)
+            return
+        self.refresh_folder_status()
+        self.populate(self.metric_choice, [(d.name, d.metric_id) for d in definitions])
         metric = self.metric_choice.currentData()
         self.populate(
             self.source,
@@ -617,6 +631,14 @@ class MetricsPage(QWidget):
         cards = self.controller.settings_repository.get("metrics.daily_cards", [])
         with QSignalBlocker(self.card):
             self.card.setChecked(metric in cards)
+        self.refresh_daily_cards(definitions, sources)
+        if self.tabs.currentWidget() is self.combined_tab:
+            self.combined.preview()
+
+    def refresh_daily_cards(self, definitions, sources):
+        repo = self.controller.metrics_repository
+        source_by_id = {source.source_id: source for source in sources}
+        cards = self.controller.settings_repository.get("metrics.daily_cards", [])
         lines = []
         definitions = {definition.metric_id: definition.name for definition in definitions}
         for identifier in cards:
@@ -641,8 +663,6 @@ class MetricsPage(QWidget):
         lines.extend(self.combined.daily_cards(self.daily.day))
         self.daily_label.set_cards(lines)
         self.daily_label.set_compact(self.daily.width() < 650)
-        if self.tabs.currentWidget() is self.combined_tab:
-            self.combined.preview()
 
     def save_card(self, enabled):
         if self.private or not self.controller:

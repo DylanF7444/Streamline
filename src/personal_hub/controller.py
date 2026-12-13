@@ -2635,11 +2635,11 @@ class HubController:
     # ------------------------------------------------------------------
     # Optional encrypted cross-device synchronization.
 
-    def sync_status(self) -> SyncStatus:
+    def sync_status(self, *, inspect_folder: bool = True) -> SyncStatus:
         """Return safe local sync configuration and last-run metadata."""
 
         self._ensure_open()
-        return self.sync_service.status()
+        return self.sync_service.status(inspect_folder=inspect_folder)
 
     get_sync_status = sync_status
 

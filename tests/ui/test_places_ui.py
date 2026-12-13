@@ -123,7 +123,7 @@ class FakeBrowser(QWidget):
         self.position = position
 
 
-def test_renderer_lazy_online_navigation_pause_privacy_and_view_persistence(ui, monkeypatch):
+def test_renderer_lazy_online_navigation_pause_privacy_and_view_persistence(ui, monkeypatch, qtbot):
     from types import SimpleNamespace
 
     hub, window, coordinator = ui
@@ -136,6 +136,8 @@ def test_renderer_lazy_online_navigation_pause_privacy_and_view_persistence(ui, 
     window.show_destination("Places")
     assert view.browser is None  # A restored page must not load maps while hidden in tray.
     window.show()
+    assert view.browser is None  # Paint native controls before initializing Chromium.
+    qtbot.waitUntil(lambda: view.browser is not None)
     browser = view.browser
     assert browser is not None and browser.options["allowed"]()
     position = MapPosition(latitude=42, longitude=-88, zoom=14)
@@ -145,20 +147,21 @@ def test_renderer_lazy_online_navigation_pause_privacy_and_view_persistence(ui, 
     window.show_destination("Tasks")
     assert browser.stopped and view.browser is None
     window.set_workspace_mode("Logging")
-    assert window.active_destination == "Places" and view.browser is not None
+    assert window.active_destination == "Places"
+    qtbot.waitUntil(lambda: view.browser is not None)
     window.set_network_refresh_paused(True)
     assert view.browser is None
     window.set_network_refresh_paused(False)
-    assert view.browser is not None
+    qtbot.waitUntil(lambda: view.browser is not None)
     browser = view.browser
     window.hide()
     assert browser.stopped and view.browser is None
     window.show()
-    assert view.browser is not None
+    qtbot.waitUntil(lambda: view.browser is not None)
     window.set_privacy_masked(True)
     assert view.browser is None
     window.set_privacy_masked(False)
-    assert view.browser is not None
+    qtbot.waitUntil(lambda: view.browser is not None)
     coordinator.set_network_paused(True)
     assert view.browser is None
     view.home_button.click()
@@ -181,3 +184,51 @@ def test_coordinate_validation_and_failed_save_preserves_editor(ui, monkeypatch)
     view.dialog.save()
     assert view.dialog.name.text() == "Keep this writing"
     assert "Could not save" in view.dialog.status.text()
+
+
+def test_pending_map_start_is_cancelled_by_navigation_pause_mask_hide_and_close(ui, monkeypatch):
+    from types import SimpleNamespace
+
+    _, window, coordinator = ui
+    created = []
+
+    def browser(*args, **kwargs):
+        created.append(True)
+        return FakeBrowser(*args, **kwargs)
+
+    monkeypatch.setitem(
+        sys.modules, "personal_hub.ui.desktop.map_browser", SimpleNamespace(MapBrowser=browser)
+    )
+    coordinator.set_network_paused(False)
+    view = window.places_page
+    for block in (
+        lambda: window.show_destination("Home"),
+        lambda: window.set_network_refresh_paused(True),
+        lambda: window.set_privacy_masked(True),
+        window.hide,
+        coordinator.places_coordinator.close,
+    ):
+        window.show()
+        window.set_privacy_masked(False)
+        window.set_network_refresh_paused(False)
+        window.show_destination("Places")
+        assert view._map_start_timer.isActive() and view.browser is None
+        block()
+        assert not view._map_start_timer.isActive()
+        # Even a stale queued callback cannot create a renderer after permission loss.
+        view._map_start_timer.timeout.emit()
+        assert not created and view.browser is None
+
+
+def test_unchanged_places_navigation_preserves_rows_selection_and_scroll(ui):
+    hub, window, coordinator = ui
+    place = hub.save_place(Place(name="Library", latitude=41, longitude=-87))
+    coordinator.places_coordinator.refresh()
+    view = window.places_page
+    view.items.setCurrentRow(0)
+    item = view.items.currentItem()
+    window.show_destination("Places")
+    window.show_destination("Home")
+    window.show_destination("Places")
+    assert view.items.currentItem() is item
+    assert view.current_place().place_id == place.place_id

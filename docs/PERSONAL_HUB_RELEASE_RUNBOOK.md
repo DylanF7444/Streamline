@@ -1,5 +1,19 @@
 # Personal Hub release runbook
 
+December 13 navigation follow-up: add `--usage-intervals 2500 --online-map` to the desktop
+performance benchmark to exercise populated Day Replay and actual map-widget initialization
+with offline fake map responses. Check native-page response separately from online-map
+readiness. Regression coverage must retain local/shared/legacy ownership totals, a bounded
+SQLite work count, worker-thread TLS setup and cancellation of pending map startup on
+navigation, hide, pause, masking and shutdown.
+
+For the December 12 desktop responsiveness update, run
+`scripts/benchmark_desktop_performance.py` with 300 and 10,000 synthetic tasks and the full
+Hub test lane. See [Desktop responsiveness](PERSONAL_HUB_PERFORMANCE.md) for baseline
+measurements and limitations. Check real-window scrolling, paging, filters, navigation,
+recording and shared-folder loss/reconnection before release. Metadata-only UI sync status
+shows saved configuration and the last exchange result; it does not probe connectivity.
+
 December 12, 2026 shared-folder-only update: current phone setup uses the shared folder in
 [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md). Metrics → Shared folder replaces
 Devices and transfer. Registration, pairing, per-source upload permission controls and paired

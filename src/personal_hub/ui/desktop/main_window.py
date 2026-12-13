@@ -3760,6 +3760,8 @@ class PersonalHubMainWindow(QMainWindow):
         self._source_failures: dict[str, SourceFailureView] = {}
         self._attention_notification: AttentionNotificationView | None = None
         self._tasks: dict[str, TaskView] = {}
+        self._task_page_index = 0
+        self._task_page_size = 100
         self._task_undo_stack: list[tuple[str, TaskView]] = []
         self._pending_task_scroll_positions: tuple[int, int] | None = None
         self._task_scroll_restore_timer = QTimer(self)
@@ -6638,6 +6640,17 @@ class PersonalHubMainWindow(QMainWindow):
         self.task_content_splitter.setStretchFactor(0, 1)
         self.task_content_splitter.setStretchFactor(1, 0)
         layout.addWidget(self.task_content_splitter, 1)
+        task_paging = QHBoxLayout()
+        self.task_previous_page = QPushButton("Previous tasks")
+        self.task_next_page = QPushButton("Next tasks")
+        self.task_page_label = QLabel()
+        self.task_page_label.setAccessibleName("Task page")
+        self.task_previous_page.clicked.connect(lambda: self._change_task_page(-1))
+        self.task_next_page.clicked.connect(lambda: self._change_task_page(1))
+        task_paging.addWidget(self.task_previous_page)
+        task_paging.addWidget(self.task_page_label, 1)
+        task_paging.addWidget(self.task_next_page)
+        layout.addLayout(task_paging)
         self._sync_task_quick_view()
         self._render_task_list()
         return page
@@ -7058,6 +7071,7 @@ class PersonalHubMainWindow(QMainWindow):
     set_tasks = render_tasks
 
     def _task_filters_changed(self, *_args: object) -> None:
+        self._task_page_index = 0
         self._task_state_filter_value = str(self.task_state_filter.currentData() or "all")
         self._task_due_filter_value = str(self.task_due_filter.currentData() or "all")
         self._task_sort_value = str(self.task_sort_combo.currentData() or "due")
@@ -7197,7 +7211,6 @@ class PersonalHubMainWindow(QMainWindow):
         selected = self.tasks_list.currentItem()
         if selected is not None:
             selected_id = selected.data(Qt.ItemDataRole.UserRole)
-        self.tasks_list.clear()
         if hasattr(self, "task_undo_button"):
             self.task_undo_button.setVisible(bool(self._task_undo_stack))
         if self._workspace_task_list_filter is not None:
@@ -7243,9 +7256,27 @@ class PersonalHubMainWindow(QMainWindow):
                 self.task_status_label.text()
                 + f" · State: {self.task_state_filter.currentText()} · Due: {self.task_due_filter.currentText()}"
             )
-        for task in visible_tasks:
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, task.task_id)
+        total = len(visible_tasks)
+        self._task_page_index = min(
+            self._task_page_index, max(0, (total - 1) // self._task_page_size)
+        )
+        start = self._task_page_index * self._task_page_size
+        page_tasks = visible_tasks[start : start + self._task_page_size]
+        self.task_previous_page.setEnabled(start > 0)
+        self.task_next_page.setEnabled(start + len(page_tasks) < total)
+        self.task_previous_page.setVisible(total > self._task_page_size)
+        self.task_next_page.setVisible(total > self._task_page_size)
+        self.task_page_label.setVisible(total > self._task_page_size)
+        self.task_page_label.setText(
+            f"Showing {start + 1 if total else 0}–{start + len(page_tasks)} of {total} tasks"
+        )
+        identities = [
+            self.tasks_list.item(index).data(Qt.ItemDataRole.UserRole)
+            for index in range(self.tasks_list.count())
+        ]
+        if identities != [task.task_id for task in page_tasks]:
+            self.tasks_list.clear()
+        for index, task in enumerate(page_tasks):
             display_task = replace(
                 task,
                 source_label=self._display_text(
@@ -7255,6 +7286,19 @@ class PersonalHubMainWindow(QMainWindow):
                     task.origin_device_id, sensitive=True
                 ),
             )
+            item = self.tasks_list.item(index)
+            previous_row = self.tasks_list.itemWidget(item) if item is not None else None
+            if previous_row is not None and previous_row.task == display_task:
+                item.setSizeHint(previous_row.sizeHint())
+                continue
+            if item is None:
+                item = QListWidgetItem()
+                item.setData(Qt.ItemDataRole.UserRole, task.task_id)
+                self.tasks_list.addItem(item)
+            elif previous_row is not None:
+                self.tasks_list.removeItemWidget(item)
+                previous_row.hide()
+                previous_row.deleteLater()
             row = TaskRowWidget(display_task)
             row.focus_requested.connect(self.focus_start_requested.emit)
             row.complete_requested.connect(self.complete_task)
@@ -7263,7 +7307,6 @@ class PersonalHubMainWindow(QMainWindow):
             row.archive_requested.connect(self.archive_task)
             row.undo_requested.connect(self.undo_task)
             row.native_open_requested.connect(self.task_native_open_requested.emit)
-            self.tasks_list.addItem(item)
             self.tasks_list.setItemWidget(item, row)
             item.setSizeHint(row.sizeHint())
             if selected_id == task.task_id:
@@ -7273,6 +7316,11 @@ class PersonalHubMainWindow(QMainWindow):
             # when the controller refreshes its task surfaces. Defer restoration
             # until Qt has laid out both redraws and the focus-reveal callback.
             self._task_scroll_restore_timer.start(0)
+
+    def _change_task_page(self, delta: int) -> None:
+        self._task_page_index = max(0, self._task_page_index + delta)
+        self._render_task_list(preserve_scroll=False)
+        self.tasks_list.scrollToTop()
 
     def _restore_task_scroll_positions(self) -> None:
         positions = self._pending_task_scroll_positions
@@ -10036,11 +10084,14 @@ class PersonalHubMainWindow(QMainWindow):
             if entry is not None and entry.collection_kind == "calendar_view"
             else None
         )
+        previous_task_list_filter = self._workspace_task_list_filter
         self._workspace_task_list_filter = (
             entry.collection_id
             if entry is not None and entry.collection_kind == "task_list"
             else None
         )
+        if self._workspace_task_list_filter != previous_task_list_filter:
+            self._task_page_index = 0
         self._workspace_task_list_filter_name = (
             self._workspace_task_list_names.get(entry.route_id)
             if entry is not None and entry.collection_kind == "task_list"

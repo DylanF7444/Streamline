@@ -71,3 +71,42 @@ def test_resource_bridge_cancellation_shutdown_and_typed_events(qapp, qtbot, mon
     finally:
         bridge.close()
         bridge.deleteLater()
+
+
+def test_map_trust_store_initializes_in_the_resource_worker(qapp, qtbot, monkeypatch):
+    import io
+    import threading
+    from types import SimpleNamespace
+
+    from personal_hub.places import network
+    from personal_hub.ui.desktop.map_browser import _Bridge
+
+    threads = []
+
+    def context(**_):
+        threads.append(threading.get_ident())
+        return object()
+
+    def opened(*_args, **_kwargs):
+        response = io.BytesIO(b"map bytes")
+        response.headers = {}
+        return response
+
+    monkeypatch.setattr(network.ssl, "create_default_context", context)
+    monkeypatch.setattr(network.urllib.request, "HTTPSHandler", lambda **_: object())
+    monkeypatch.setattr(
+        network.urllib.request, "build_opener", lambda *_: SimpleNamespace(open=opened)
+    )
+    bridge = _Bridge(qapp, lambda: True)
+    bridge.client.resolver = lambda *_: ["1.1.1.1"]
+    results = []
+    bridge.resourceReady.connect(lambda *args: results.append(args))
+    try:
+        assert not threads
+        bridge.requestResource(1, STYLE_URL)
+        qtbot.waitUntil(lambda: bool(results), timeout=2000)
+        assert not results[0][2]
+        assert len(threads) == 1 and threads[0] != threading.get_ident()
+    finally:
+        bridge.close()
+        bridge.deleteLater()

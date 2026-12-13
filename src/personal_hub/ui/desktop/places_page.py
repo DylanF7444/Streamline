@@ -6,7 +6,7 @@ from datetime import datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QDate, QSignalBlocker, Qt, QUrl, Signal
+from PySide6.QtCore import QDate, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -183,6 +183,11 @@ class PlacesPage(QScrollArea):
         self._visible = False
         self.configured = False
         self._starting_map = False
+        self._map_start_timer = QTimer(self)
+        self._map_start_timer.setSingleShot(True)
+        self._map_start_timer.setInterval(50)
+        self._map_start_timer.timeout.connect(self.start_map)
+        self._records_context = None
         self.timezone = "UTC"
         self.local_device_id = ""
         self.dialog = None
@@ -363,8 +368,11 @@ class PlacesPage(QScrollArea):
             )
         if not self.online_allowed():
             self.stop_map()
-        elif self.browser is None:
-            self.start_map()
+        elif self.browser is None and not self._map_start_timer.isActive():
+            # Let the native page paint before Chromium's first initialization.
+            # The callback rechecks visibility, pause and privacy before loading.
+            self.status.setText("Loading online map…")
+            self._map_start_timer.start()
         if private is False and self.configured:
             self.latitude.setValue(self.position.latitude)
             self.longitude.setValue(self.position.longitude)
@@ -430,6 +438,7 @@ class PlacesPage(QScrollArea):
         self.status.setText("Loading online map…")
 
     def stop_map(self):
+        self._map_start_timer.stop()
         renderers = []
         if self.browser is not None:
             renderers.append(self.browser)
@@ -461,10 +470,17 @@ class PlacesPage(QScrollArea):
             self.browser.go_to(position)
 
     def set_records(self, places, visits, selected=None):
-        self.places, self.visits = (
+        places, visits = (
             (() if self.private else places),
             (() if self.private else visits),
         )
+        context = self.local_device_id, self.timezone
+        if places == self.places and visits == self.visits and context == self._records_context:
+            if selected:
+                self.select_id(str(selected))
+            return
+        self.places, self.visits = places, visits
+        self._records_context = context
         category = self.category.currentData()
         with QSignalBlocker(self.category):
             self.category.clear()

@@ -92,6 +92,127 @@ def test_dst_midnight_clipping_cursor_and_overlap(hub, day, hours):
     assert hub.day_replay(day, limit=10).stats_through(upper) == projection.stats_through(upper)
 
 
+def test_usage_ownership_join_has_bounded_work_and_complete_cursor_totals(hub):
+    import json
+
+    from sqlalchemy import event
+
+    from personal_hub.logging.replay import UsageStatProvider
+    from personal_hub.storage.database import HubHistorySyncRow, HubScreenTimeRow
+    from personal_hub.sync.history import identity
+
+    day = date(2026, 11, 1)
+    lower, upper = bounds(day, day, hub.settings.default_timezone)
+    origin = hub.sync_service.device_id()
+    with hub.database.session() as session:
+        for index in range(1500):
+            record = ScreenTimeSession(
+                app="editor.exe",
+                start=lower + timedelta(seconds=index * 10),
+                end=lower + timedelta(seconds=index * 10 + 5),
+            )
+            identifier = str(record.session_id)
+            session.add(
+                HubScreenTimeRow(
+                    session_id=identifier,
+                    app=record.app,
+                    start=record.start.replace(tzinfo=None),
+                    end=record.end.replace(tzinfo=None),
+                    payload_json=record.model_dump_json(),
+                )
+            )
+            session.add(
+                HubHistorySyncRow(
+                    collection="app_usage",
+                    record_id=identity("app_usage", (identifier,)),
+                    origin=origin,
+                    digest="0" * 64,
+                    key_json=json.dumps([identifier]),
+                    updated_at=lower.replace(tzinfo=None),
+                )
+            )
+
+    # Count SQLite VM work, not wall time. A nested ownership scan takes tens
+    # of millions of instructions here; an indexed lookup is comfortably below
+    # this budget across SQLite builds. Abort a regressed query deterministically.
+    steps = 0
+
+    def progress():
+        nonlocal steps
+        steps += 1000
+        return int(steps > 2_000_000)
+
+    def start_count(connection, *_):
+        connection.connection.driver_connection.set_progress_handler(progress, 1000)
+
+    def stop_count(connection, *_):
+        connection.connection.driver_connection.set_progress_handler(None, 0)
+
+    event.listen(hub.database.engine, "before_cursor_execute", start_count)
+    event.listen(hub.database.engine, "after_cursor_execute", stop_count)
+    try:
+        provider = UsageStatProvider(
+            hub, day, hub.settings.default_timezone, sites=False, device_id=origin
+        )
+        assert provider.count() == 1500
+        assert provider.through(lower) == 0
+        assert provider.through(upper) == 7500
+        assert len(provider.items(3)) == 3
+        assert steps < 2_000_000
+    finally:
+        event.remove(hub.database.engine, "before_cursor_execute", start_count)
+        event.remove(hub.database.engine, "after_cursor_execute", stop_count)
+
+
+def test_replay_usage_ownership_keeps_legacy_local_and_shared_sources_separate(hub):
+    from personal_hub.storage.database import HubHistorySyncRow
+    from personal_hub.sync.history import identity
+
+    day = date(2026, 11, 1)
+    lower, _ = bounds(day, day, hub.settings.default_timezone)
+    origin = hub.sync_service.device_id()
+    records = [
+        ScreenTimeSession(
+            app="editor.exe",
+            start=lower + timedelta(seconds=index * 10),
+            end=lower + timedelta(seconds=index * 10 + 5),
+        )
+        for index in range(3)
+    ]
+    for record in records:
+        hub.screen_time_repository.save(record)
+    site = BrowserTimeSession(
+        session_id=records[0].session_id,
+        browser="chrome",
+        domain="example.com",
+        start=lower,
+        end=lower + timedelta(seconds=2),
+    )
+    hub.browser_time_repository.save(site)
+    with hub.database.session() as session:
+        for collection, record in (("app_usage", records[1]), ("site_usage", site)):
+            session.get(
+                HubHistorySyncRow, (collection, identity(collection, (str(record.session_id),)))
+            ).origin = "other-device"
+        legacy = session.get(
+            HubHistorySyncRow,
+            ("app_usage", identity("app_usage", (str(records[2].session_id),))),
+        )
+        session.delete(legacy)
+    projection = hub.day_replay(day, visible_sources=("app_usage", "site_usage"), limit=1)
+    totals = {
+        (definition.source_id, definition.device_id): value
+        for definition, value in projection.stats_through(projection.upper)
+    }
+    assert totals == {
+        ("app_usage", origin): 10,
+        ("app_usage", "other-device"): 5,
+        ("site_usage", origin): None,
+        ("site_usage", "other-device"): 2,
+    }
+    assert projection.total_items == 4 and len(projection.items) == 1
+
+
 def test_step_buckets_are_revisioned_day_records_and_never_double_counted(hub):
     enroll(hub)
     report = step_report()

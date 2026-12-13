@@ -73,11 +73,7 @@ class SyncAutomation:
                 "Automatic sync is paused while Hub is locked, masked or network refresh is paused."
             )
             return
-        if settings.get("sync.automatic", False) is not True or not self.hub.sync_status().enabled:
-            return
-        context = self.context()
-        if settings.get("sync.automatic_context") != list(context):
-            self.status = "Sync folder or protection changed. Enable automatic sync again."
+        if settings.get("sync.automatic", False) is not True:
             return
         if self.clock() < self.next_attempt:
             return
@@ -87,6 +83,17 @@ class SyncAutomation:
 
         def run():
             try:
+                # Folder validation can block on disconnected network drives.
+                # Keep the entire preflight off the desktop timer's thread.
+                if self.blocked():
+                    return
+                if not self.hub.sync_status().enabled:
+                    self.status = "Automatic sync is waiting for shared-folder sync to be enabled."
+                    return
+                context = self.context()
+                if settings.get("sync.automatic_context") != list(context):
+                    self.status = "Sync folder or protection changed. Enable automatic sync again."
+                    return
                 if self.blocked() or context != self.context():
                     return
                 passphrase = self.vault.get(self.secret_name(context)) if context[1] else ""

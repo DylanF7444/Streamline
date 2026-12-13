@@ -32,6 +32,23 @@ PASSPHRASE = "correct horse battery staple"
 STAMP = datetime(2026, 1, 1, tzinfo=UTC)
 
 
+def test_display_sync_status_uses_metadata_without_probing_the_folder(tmp_path, monkeypatch):
+    from personal_hub.sync import SyncConfigurationError
+
+    with build_hub_container(HubSettings(data_dir=tmp_path / "hub")) as container:
+        hub = container.controller
+        hub.configure_sync(tmp_path / "shared")
+
+        def disconnected():
+            raise SyncConfigurationError("Synthetic disconnected folder")
+
+        monkeypatch.setattr(hub.sync_service, "endpoint", disconnected)
+        display = hub.sync_status(inspect_folder=False)
+        assert display.enabled and display.endpoint == str(tmp_path / "shared")
+        # Actual validation still detects invalid folders and reports safe state.
+        assert hub.sync_status().state == "error"
+
+
 def _snapshot(
     device_id: str,
     *,

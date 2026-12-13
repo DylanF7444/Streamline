@@ -1,5 +1,57 @@
 # Personal Hub implementation status
 
+## Daily review and Places navigation — December 13, 2026
+
+Profiling reproduced a quadratic JSON ownership join in Day Replay (4,555 ms with 2,500
+synthetic intervals). A materialized, text-typed ownership projection enables SQLite's
+automatic index; the same profiled navigation now takes 93 ms. Complete cursor totals,
+source identity, legacy history and DST clipping remain intact without schema changes.
+Places now loads its TLS trust store in the resource worker, initializes its renderer
+after native-page paint, cancels pending starts on permission/visibility loss and reuses
+unchanged records. Profiled navigation improved from 726 ms cold / about 300 ms repeated
+to 12 ms cold / 7 ms repeated. First Chromium initialization still occurs after navigation;
+map readiness and physical-window frame rates are separate from these measurements.
+
+Focused validation: 41 replay/Places core cases passed, then both ownership cases passed
+after adding local/shared/legacy coverage. The final focused UI run passed 32 cases across
+Places, map boundaries, replay, Logging and earlier performance regressions. The complete
+Hub lane passed **733 tests** in 928.69 seconds, with one existing Qt deprecation warning.
+Format/lint, documentation consistency, whitespace and import-isolation checks passed.
+The final executable's archive and analysis checks passed with no forbidden dependencies;
+packaged `--help` exited zero. The Inno Setup installer compiled successfully at
+`dist/navigation-update/PersonalHub-0.1.0-Navigation-Setup.exe`. The live data root was not
+modified. A full quit/reopen is required to load the update; physical-window acceptance
+with the user's own workload remains a manual check. See
+[Desktop responsiveness](PERSONAL_HUB_PERFORMANCE.md) for reproduction and limits.
+
+
+## Windows desktop responsiveness — December 12, 2026
+
+The freeze investigation reproduced repeated widget construction and hidden history refreshes
+with synthetic, isolated data. Tasks now render 100 matching rows per page and reuse unchanged
+rows. App/browser/metric collection retains its cadence while hidden review tables stop
+rebuilding; Logging navigation queries only its destination. Wrapping list documents and size
+hints have bounded memory caches that clear on model/privacy changes. Shared-folder automatic
+preflight runs in its worker; desktop status reads last-run metadata without folder probing.
+
+The 300-task navigation workload improved from 2,742 ms to 54 ms, unchanged task refresh from
+1,129 ms to 2 ms, and hidden-timer SQL counts from 330 to 6. A separate 1,000-row probe reduced
+120 scrolling moves from 746 ms to 351 ms; first display was slower while populating caches.
+See [Desktop responsiveness](PERSONAL_HUB_PERFORMANCE.md) for scenarios, 10,000-task results,
+reproduction commands and limits. These are offscreen development samples, not a real-device
+frame-rate or p95 claim. The live data root was not changed by the diagnosis.
+
+Focused validation passed: 45 existing desktop regression cases; 42 sync/device-sync cases;
+13 final task/performance UI cases; and two final automatic-sync preflight cases. Python
+format/lint, documentation consistency, Git whitespace, editable-install/entry-point smoke
+and import isolation checks passed. The Windows executable and local Inno Setup installer
+are produced in `dist/performance-update/`. The complete Hub lane passed **726 tests** in
+972.32 seconds, with one existing Qt `QDateTime` deprecation warning. Final package archive
+and analysis inspection passed with no forbidden dependencies; packaged `--help` exited zero.
+The final installer compiled successfully. Existing open processes require a normal full
+quit/reopen. Physical-window acceptance with the user's workload remains a manual check.
+
+
 ## Shared-folder phone compatibility and setup — December 12, 2026
 
 Companion 0.8.5 (versionCode 17) hashes history identities with explicit Python-compatible

@@ -824,7 +824,7 @@ class HubDesktopCoordinator(QObject):
             )
         )
         self._refresh_local_storage_usage()
-        self.window.render_sync_status(self.container.controller.sync_status())
+        self.window.render_sync_status(self.container.controller.sync_status(inspect_folder=False))
         self.window.render_inbox(
             tuple(_inbox_view(item) for item in self.container.controller.list_inbox())
         )
@@ -2445,7 +2445,7 @@ class HubDesktopCoordinator(QObject):
         except (OSError, RuntimeError, TypeError, ValueError):
             self.window.set_settings_status("The sync folder could not be configured safely.")
             return
-        self.window.render_sync_status(self.container.controller.sync_status())
+        self.window.render_sync_status(self.container.controller.sync_status(inspect_folder=False))
         self.window.set_settings_status(
             "Sync folder saved. Use the same protection setting on each device."
         )
@@ -2471,7 +2471,7 @@ class HubDesktopCoordinator(QObject):
             result = self.container.controller.sync_now(passphrase)
         except (OSError, RuntimeError, TypeError, ValueError, SyncError):
             self.window.clear_sync_passphrase()
-            status = self.container.controller.sync_status()
+            status = self.container.controller.sync_status(inspect_folder=False)
             self.window.render_sync_status(status)
             self.window.set_settings_status(
                 status.last_error
@@ -2480,7 +2480,7 @@ class HubDesktopCoordinator(QObject):
             return
         self.window.clear_sync_passphrase()
         self.render_all()
-        sync_status = self.container.controller.sync_status()
+        sync_status = self.container.controller.sync_status(inspect_folder=False)
         self.window.render_sync_status(sync_status)
         if sync_status.last_error:
             self.window.set_settings_status(
@@ -2511,10 +2511,12 @@ class HubDesktopCoordinator(QObject):
             self.container.controller.set_provider_relay_role(role)  # type: ignore[arg-type]
         except (RuntimeError, TypeError, ValueError):
             self.window.set_settings_status("Provider relay role could not be changed safely.")
-            self.window.render_sync_status(self.container.controller.sync_status())
+            self.window.render_sync_status(
+                self.container.controller.sync_status(inspect_folder=False)
+            )
             return
         self.container.settings = self.container.controller.settings
-        self.window.render_sync_status(self.container.controller.sync_status())
+        self.window.render_sync_status(self.container.controller.sync_status(inspect_folder=False))
         self.render_all()
         if role == "collector":
             self.window.set_settings_status(
@@ -2537,13 +2539,13 @@ class HubDesktopCoordinator(QObject):
             )
         except (RuntimeError, TypeError, ValueError):
             self.window.set_settings_status("Provider relay content selection could not be saved.")
-        self.window.render_sync_status(self.container.controller.sync_status())
+        self.window.render_sync_status(self.container.controller.sync_status(inspect_folder=False))
         self.render_all()
 
     @Slot(bool)
     def _sync_passphrase_required_changed(self, required: bool) -> None:
         self.container.controller.set_sync_passphrase_required(required)
-        self.window.render_sync_status(self.container.controller.sync_status())
+        self.window.render_sync_status(self.container.controller.sync_status(inspect_folder=False))
 
     @Slot()
     def _sync_disable_requested(self) -> None:
@@ -2552,7 +2554,7 @@ class HubDesktopCoordinator(QObject):
         except (RuntimeError, TypeError, ValueError):
             self.window.set_settings_status("Sync could not be disabled safely.")
             return
-        self.window.render_sync_status(self.container.controller.sync_status())
+        self.window.render_sync_status(self.container.controller.sync_status(inspect_folder=False))
         self.window.set_settings_status("Cross-device sync is disabled.")
 
     @Slot()
