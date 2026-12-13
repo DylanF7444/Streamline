@@ -1,6 +1,4 @@
-"""Companion grants remain explicit and private across desktop UI transitions."""
-
-from PySide6.QtWidgets import QCheckBox, QDialog
+"""Shared-folder setup does not grant the retired paired desktop workspace access."""
 
 from personal_hub.bootstrap import build_hub_container
 from personal_hub.config import HubSettings
@@ -8,9 +6,7 @@ from personal_hub.metrics.contracts import MetricSource
 from personal_hub.ui.desktop.metrics_page import MetricsPage
 
 
-def test_companion_dialog_saves_independent_grants_and_masking_blocks_access(
-    qtbot, tmp_path, monkeypatch
-):
+def test_shared_folder_ui_leaves_desktop_workspace_grants_off(qtbot, tmp_path):
     with build_hub_container(HubSettings(data_dir=tmp_path / "hub")) as container:
         hub = container.controller
         hub.metrics_repository.enroll(
@@ -19,24 +15,8 @@ def test_companion_dialog_saves_independent_grants_and_masking_blocks_access(
         view = MetricsPage()
         qtbot.addWidget(view)
         view.controller = hub
-        view.refresh_devices()
-        view.devices.selectRow(0)
-        assert view.mobile_button.isEnabled()
-
-        def approve(dialog):
-            boxes = dialog.findChildren(QCheckBox)
-            assert len(boxes) == 2
-            assert not any(box.isChecked() for box in boxes)
-            boxes[0].setChecked(True)
-            return QDialog.DialogCode.Accepted
-
-        monkeypatch.setattr(QDialog, "exec", approve)
-        view.mobile_permissions()
-        assert hub.mobile_workspace.permissions("phone") == {"read": True, "capture": False}
+        assert not hasattr(view, "mobile_button")
+        assert hub.mobile_workspace.permissions("phone") == {"read": False, "capture": False}
         view.set_state(private=True, locked=False)
         assert hub.mobile_workspace.hidden
-        assert not view.mobile_button.isEnabled()
-        monkeypatch.setattr(view, "refresh", lambda: None)
-        view.set_state(private=False, locked=False)
-        assert not hub.mobile_workspace.hidden
-        assert hub.mobile_workspace.permissions("phone")["read"]
+        assert not view.folder_status.text()

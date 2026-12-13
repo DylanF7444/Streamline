@@ -131,24 +131,11 @@ class PairingUiTest {
     }
 
     @Test
-    fun realSettingsShowsMalformedInputErrorAtThePairingControls() {
+    fun realSettingsOffersSharedFolderWithoutPairing() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Phone & connection").performClick()
-            compose
-                .onNodeWithText("Connect to Personal Hub / Settings")
-                .performScrollTo()
-                .performClick()
-            compose
-                .onNodeWithTag("pairing-input")
-                .performScrollTo()
-                .performTextInput("not a pairing string")
-            compose.onNodeWithText("Pair with Personal Hub").performScrollTo().performClick()
-            val expected =
-                "The pairing string is invalid. Copy the entire fresh string from Windows without changing it."
-            compose.waitUntil(10_000) {
-                compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty()
-            }
-            compose.onNodeWithTag("pairing-status").assertTextEquals(expected).assertIsDisplayed()
+            compose.onNodeWithText("Connect to Personal Hub / Settings").performScrollTo().performClick()
+            compose.onNodeWithText("Direct shared-folder upload").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("pairing-input").assertDoesNotExist()
         }
     }
 }

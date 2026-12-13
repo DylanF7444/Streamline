@@ -35,12 +35,11 @@ fun LocationControls(
     var detailed by remember { mutableStateOf(prefs.getBoolean("location_detailed", false)) }
     var confirmDelete by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
-    var transfer by remember { mutableStateOf(prefs.getBoolean("location_transfer", false)) }
     val running = status.startsWith("Recording") || status.startsWith("Location provider")
     HorizontalDivider()
     Text("Travel history", style = MaterialTheme.typography.titleLarge)
     Text(
-        "Save where you travel, then review daily or weekly maps in Personal Hub. Recording continues with the screen off and shows a notification. Locations stay private on this phone until you enable paired transfer or export them."
+        "Save where you travel, then review daily or weekly maps in Personal Hub. Recording continues with the screen off and shows a notification. Locations stay private on this phone until you enable shared-folder travel sharing or export them."
     )
     Text(status, color = MaterialTheme.colorScheme.primary)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -59,7 +58,7 @@ fun LocationControls(
             Text("Pause travel")
         }
     }
-    Text("$pending location samples waiting to transfer")
+    Text("Shared-folder uploads preserve your phone originals.")
     latest?.let { point ->
         val text =
             Instant.ofEpochMilli(point.capturedAt)
@@ -67,45 +66,14 @@ fun LocationControls(
                 .format(DateTimeFormatter.ofPattern("MMM d, h:mm a"))
         Text("Last saved location: $text")
     }
-    Button(enabled = available, onClick = { action { message(LocationHistory.sync(context)) } }) {
-        Text("Sync travel with Personal Hub")
+    Button(enabled = available, onClick = { action { message(PhoneFolderSync.upload(context)) } }) {
+        Text("Upload selected history to shared folder")
     }
     TextButton(onClick = { settings = !settings }) {
-        Text(if (settings) "Hide travel settings" else "Travel connection, export and privacy")
+        Text(if (settings) "Hide travel settings" else "Travel recording, export and privacy")
     }
     if (settings) {
-        ToggleRow(transfer, available, "Send travel to my paired PC using the selected transfer mode") {
-            transfer = it
-            prefs.edit().putBoolean("location_transfer", it).commit()
-        }
-        TextButton(
-            enabled = available,
-            onClick = {
-                transfer = false
-                prefs.edit().putBoolean("location_transfer", false).commit()
-                CredentialStore(context, phone = true).clear()
-                action { CloudRelay.forget(context, phone = true) }
-                message(
-                    "Travel PC connection forgotten. Phone locations are preserved. Revoke the source on the PC to reject already issued credentials."
-                )
-            },
-        ) {
-            Text("Forget travel PC connection")
-        }
-        Text("Travel Source ID: ${StepProfile.phoneSource(context)}")
-        TextButton(
-            onClick = {
-                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(
-                        ClipData.newPlainText("Travel source ID", StepProfile.phoneSource(context))
-                    )
-            }
-        ) {
-            Text("Copy travel source ID")
-        }
-        Text(
-            "Register this Source ID on the PC in Logging → Metrics → Devices and transfer. Select the phone step source to pair its Source ID using the matching LAN or encrypted cloud pairing field in Settings below. In Travel history, separately allow this device to send location history. No background-location permission or automatic boot recording is requested."
-        )
+        Text("Enable Share phone travel history in Settings → Direct shared-folder upload. On each PC, enable precise travel sharing in Device sync. No device registration is needed.")
         ToggleRow(
             detailed,
             available && !running,
@@ -154,7 +122,6 @@ fun LocationControls(
                 TextButton(
                     onClick = {
                         confirmDelete = false
-                        transfer = false
                         prefs.edit().putBoolean("location_transfer", false).commit()
                         prefs.edit().putBoolean("location_requested", false).commit()
                         context.stopService(Intent(context, LocationService::class.java))

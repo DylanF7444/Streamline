@@ -1,5 +1,56 @@
 # Personal Hub implementation status
 
+## Shared-folder phone compatibility and setup — December 12, 2026
+
+Companion 0.8.5 (versionCode 17) hashes history identities with explicit Python-compatible
+JSON encoding, including unescaped timezone slashes and ASCII Unicode escapes. Windows
+normalizes only the exact legacy slash-escaped measurement hash before merge and revalidates
+snapshot bounds and uniqueness. Schema, category, source, revision and deletion checks remain
+in force. New regression cases exchange both current and legacy phone shards across two PCs,
+repeat imports, propagate deletion and reject arbitrary hashes. Android JVM golden hashes cover
+Chicago timezone slashes, Unicode, quotes, backslashes and controls; an Android instrumentation
+case also covers the platform runtime.
+
+Metrics → Shared folder replaces the registered-device table and LAN/cloud/pairing controls.
+Shared settings no longer request per-source phone-usage approval; Travel retains history,
+retention, review and deletion without paired-receipt controls. The companion opens directly
+to phone collection and folder setup. Old transport preferences no longer start paired automatic
+transfers on either platform. Existing histories, source identities and credentials are retained.
+Large-text combined-metric controls now fit the minimum-width Metrics workspace.
+
+Live diagnosis and repair: all 13 step hashes in the existing phone shard matched the known
+Android escaping defect and were normalized in place after validation, with the original saved
+only in the local Hub backups directory. This PC subsequently completed its normal automatic
+folder exchange and contains 17 step records (4 existing plus 13 new), 291 phone-app records and
+599 travel samples, with the prior sync error cleared. Isolated desktop/laptop databases each
+imported the actual phone file with all 13/291/599 records. A clone of this PC's existing database
+also completed exchange against local copies of all three actual device shards (6,553 records).
+No live databases or vaults were placed in the shared folder. This does not verify a second
+physical PC's current database or physical-phone background scheduling.
+
+Android build: `scripts/build_android_steps.ps1` passed JVM tests, lint and APK assembly.
+The 0.8.5 APK replaced the existing private Drive file using the configured school account;
+metadata readback verified the same ID/name/parent, owner-only sharing, 38,873,738 bytes and
+SHA-256 `85f699d51b601e516074ee2a3864ea01ec329f13ae9dc476eadf193d449c9352`.
+The local upload manifest is marked uploaded with its verification timestamp.
+
+Final verification: 40 focused sync/device-sync tests passed. The complete Hub lane ran
+717 tests: 715 passed and two unrelated calendar UI tests failed because their event dates
+and display weeks used different timezone/day assumptions late on Saturday. Their fixtures
+now anchor the UTC review date and use a fixed midday event; both targeted reruns passed.
+The minimum-size/175%-text Metrics navigation case also passed after the combined controls
+were made responsive. Python lint/format, documentation consistency, Git whitespace, import
+isolation and accelerated seven-day bounded-growth checks passed. Android's 48 JVM tests,
+lint, APK build and instrumentation APK compilation passed; device execution remains pending.
+
+Both Windows executables and the Inno Setup installer were built. Package archive and analysis
+checks found no forbidden Assistant dependencies; the packaged entry-point help smoke test
+returned zero. Outputs are in `dist/shared-folder-update/` and the installer is
+`dist/personal-hub/PersonalHub-0.1.0-Setup.exe`. Separate executable output avoided overwriting
+the browser helper used by the running browser. The open Python desktop process still needs
+a normal quit/reopen to load the new UI; this does not block its already successful data import.
+
+
 ## Combined metrics and per-device contributions — December 12, 2026
 
 Metrics → Combined metrics now saves named sums across all current/future devices or

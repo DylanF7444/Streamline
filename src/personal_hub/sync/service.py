@@ -33,7 +33,7 @@ from personal_hub.sync.crypto import (
     encrypt_snapshot,
     validate_sync_passphrase,
 )
-from personal_hub.sync.history import HISTORY_COLLECTIONS
+from personal_hub.sync.history import HISTORY_COLLECTIONS, normalize_legacy_phone_identities
 from personal_hub.sync.relay_contracts import (
     RELAY_CATEGORIES,
     ProviderRelaySnapshot,
@@ -407,7 +407,7 @@ class FileSyncEngine:
         previous, other = self._read_shards(passphrase)
 
         def filtered(snapshot: SyncSnapshot) -> SyncSnapshot:
-            return snapshot.model_copy(
+            selected = snapshot.model_copy(
                 update={
                     "records": tuple(
                         r for r in snapshot.records if r.collection not in excluded_collections
@@ -417,6 +417,7 @@ class FileSyncEngine:
                     ),
                 }
             )
+            return normalize_legacy_phone_identities(selected)
 
         # Excluded private collections are neither received, republished, nor
         # treated as local deletions when this device opts out.

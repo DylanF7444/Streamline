@@ -43,32 +43,15 @@ class AutoSyncUiTest {
     }
 
     @Test
-    fun intervalAndPauseSurviveActivityRecreation() {
+    fun folderSharingChoiceSurvivesActivityRecreation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.onNodeWithText("Phone & connection").performClick()
-            compose
-                .onNodeWithText("Connect to Personal Hub / Settings")
-                .performScrollTo()
-                .performClick()
-            compose.onNodeWithText("30 min").performScrollTo().performClick().assertIsSelected()
-            assertEquals(30, prefs.getInt("sync_interval_minutes", 0))
-            compose
-                .onNodeWithContentDescription("Auto sync on local network")
-                .performScrollTo()
-                .assertIsOn()
-                .performClick()
-                .assertIsOff()
+            compose.onNodeWithText("Connect to Personal Hub / Settings").performScrollTo().performClick()
+            compose.onNodeWithText("Share phone step history").performScrollTo().assertIsOff().performClick().assertIsOn()
+            assertEquals(true, prefs.getBoolean("folder_share_steps", false))
             scenario.recreate()
-            compose.onNodeWithText("Phone & connection").performClick()
-            compose
-                .onNodeWithText("Connect to Personal Hub / Settings")
-                .performScrollTo()
-                .performClick()
-            compose.onNodeWithText("30 min").performScrollTo().assertIsSelected()
-            compose
-                .onNodeWithContentDescription("Auto sync on local network")
-                .performScrollTo()
-                .assertIsOff()
+            compose.onNodeWithText("Connect to Personal Hub / Settings").performScrollTo().performClick()
+            compose.onNodeWithText("Share phone step history").performScrollTo().assertIsOn()
+            compose.onNodeWithText("Pair with Personal Hub").assertDoesNotExist()
         }
     }
 }

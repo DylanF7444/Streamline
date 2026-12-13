@@ -10,6 +10,13 @@
 
 ## Executive Decision
 
+December 12, 2026: Phone delivery now uses shared-folder setup only. Metrics → Shared folder
+replaces registration and LAN/cloud pairing controls; existing history and identities are retained.
+Companion 0.8.5 fixes Android slash-escaped step hashes, and Windows normalizes verified legacy
+hashes before merging. Old paired automatic delivery no longer starts. Category grants, privacy,
+record bounds and shared deletion remain enforced. See `PERSONAL_HUB_DEVICE_SYNC.md`.
+
+
 December 12, 2026: Metrics → Combined metrics saves named additive totals across all devices
 or a chosen source subset, including PC and phone app screen time. Source contribution tables
 and optional Daily overview cards retain device identities and reporting timezones. Website

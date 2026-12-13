@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -281,7 +281,9 @@ def test_calendar_source_controls_are_collapsed_and_details_use_an_inspector(qtb
 @pytest.mark.ui
 def test_calendar_event_chips_elide_titles_and_keep_source_colors(qtbot):
     window = _window(qtbot)
-    now = datetime.now().astimezone().replace(second=0, microsecond=0)
+    # Stable midday events in the middle of a week avoid crossing the display
+    # timezone's week boundary when this layout test runs late on Saturday.
+    now = datetime(2026, 12, 9, 12, tzinfo=UTC)
     long_title = (
         "Discussion Post: Due Week 2 [FA26 LAS 122] · A title that stays compact in the calendar"
     )

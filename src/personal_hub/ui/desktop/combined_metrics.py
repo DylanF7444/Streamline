@@ -7,7 +7,6 @@ from PySide6.QtCore import QDate, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QVBoxLayout,
 )
 
 from personal_hub.metrics.combined import (
@@ -38,12 +38,17 @@ class CombinedMetricsPanel:
         self.name = QLineEdit("Total screen time across all devices")
         self.name.setMaxLength(120)
         self.metric = WheelSafeComboBox()
-        self.all_devices = QCheckBox("Include all devices, including devices added later")
+        for combo in (self.saved, self.metric):
+            combo.setSizeAdjustPolicy(
+                WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(12)
+        self.all_devices = QCheckBox("Include current and future devices")
         self.all_devices.setChecked(True)
         self.devices = QListWidget()
         self.devices.setAccessibleName("Devices and sources to combine")
         self.devices.setMinimumHeight(130)
-        self.card = QCheckBox("Show this combined metric in Daily overview")
+        self.card = QCheckBox("Show in Daily overview")
         self.start = WheelSafeDateEdit(QDate.currentDate().addDays(-6))
         self.end = WheelSafeDateEdit(QDate.currentDate())
         form = QFormLayout()
@@ -66,7 +71,7 @@ class CombinedMetricsPanel:
         for editor in (self.start, self.end):
             editor.setCalendarPopup(True)
         layout.addLayout(form)
-        actions = QHBoxLayout()
+        actions = QVBoxLayout()
         for text, handler in (
             ("Save combined metric", self.save),
             ("Delete saved combined metric", self.remove),

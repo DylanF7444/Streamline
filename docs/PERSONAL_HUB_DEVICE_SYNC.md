@@ -1,6 +1,6 @@
 # Desktop, laptop and phone
 
-Updated December 12, 2026. Companion **0.8.4 (versionCode 16)** can publish its own encrypted
+Updated December 12, 2026. Companion **0.8.5 (versionCode 17)** can publish its own encrypted
 phone-history shard directly into the selected Windows shared-sync folder. This includes
 opt-in phone steps, app usage and travel history. Neither PC needs to be online while the phone
 uploads; the cloud-folder provider must then sync the file to each PC. Both Windows installations
@@ -33,7 +33,7 @@ account, public desktop port or always-on PC is needed.
 
 ## Upload phone data directly to the shared folder
 
-On Android, update to Companion **0.8.4**, then open **Phone & connection → Connect to Personal
+On Android, update to Companion **0.8.5**, then open **Connect to Personal
 Hub / Settings → Direct shared-folder upload**.
 
 1. Choose the same logical shared-sync folder selected by both Windows installations. Use the
@@ -67,58 +67,34 @@ history intact. Turning a phone share category off stops future publication of t
 does not erase a copy a PC already imported. PC history deletion continues to use the desktop's
 shared deletion markers and history controls.
 
-The direct folder path does not require phone pairing to a PC. Existing LAN and encrypted-cloud
-phone delivery remain available as separate transports. They are still useful when you want
-immediate import to a running PC or delivery while the phone's selected folder provider is
-unavailable.
+The phone setup uses shared-folder delivery only. Device registration, LAN/cloud pairing,
+per-source receipt controls and paired desktop review are removed from the current UI.
+Existing histories and source identities remain intact; old transports do not start automatically.
 
 Under **Device sync**, the connection-health summary shows the last successful shared-folder
 exchange, peer and record counts, provider snapshot transfers and collector PC, and whether network
-settings are pausing transfers. The phone screen-time line shows whether receipt is approved on
-this PC and when its last upload arrived. A configured connection with no successful exchange is
-shown as unverified; folder errors are shown as needing attention.
-
+settings are pausing transfers.
 Leave the provider role at **This device only** and connect provider accounts independently
 if both PCs should refresh their own providers. That role does not disable shared history.
 Alternatively keep the existing single **Provider collector** and **Snapshot consumer** setup
 for bounded provider display snapshots. Credentials, provider grants, collection settings,
 local aliases/exclusions, receiver permissions and running/unfinished timers never replicate.
 
-## Connect the phone
+## Shared-folder status and compatibility
 
-Use the existing LAN or encrypted-cloud pairing to one chosen PC. Steps and separately
-approved travel continue through their existing paths. Enable their history categories on
-both PCs to forward accepted readings to the other computer during the next shared-folder sync.
-The phone does not need two pairings, and duplicate LAN/cloud/file readings retain their original
-source and record identities. Health Connect and phone sensor totals remain separate; metrics
-continue to use one explicitly selected primary source instead of summing duplicate step totals.
+**Metrics → Shared folder** shows the last exchange, errors and enabled phone-history categories,
+and opens the folder settings. Imported sources appear automatically in Overview, Travel history
+and Usage by device. No source registration or LAN receipt approval is required for folder imports.
+Source identities remain attached to records to avoid duplicates and preserve deletion behavior.
+Use **Use selected source for summaries** in Overview to choose the new phone step source when an
+older source is still selected. Previously imported history is retained.
 
-For phone app screen time:
-
-1. On Android enable Usage access and screen-time recording as before. Collection and sending
-   are separate. No pre-consent usage is backfilled.
-2. Pair the **phone sensor Source ID** with the receiving PC in the desired LAN/cloud mode,
-   as with travel. You can switch the selected step mode afterward; screen time still uses
-   that phone sensor source and its saved connection.
-3. On the receiving PC open **Settings → Device sync**, select that
-   source under phone screen-time receipt, check **Receive phone app usage**,
-   then **Save phone usage permission**. Steps, travel and mobile workspace access
-   do not grant this permission. A source copied from another PC is history-only; explicitly
-   approve its metric permissions in Devices and transfer before enabling direct collection here.
-4. On Android under **Screen time**, enable **Send phone app screen time to my paired PC**.
-   Use **Sync phone screen time** or the existing automatic transfer interval. Cloud cellular
-   and VPN access still require their existing separate consent; LAN uses reachable local
-   Wi-Fi/Ethernet with pinned TLS. Cloud transport needs your own existing HTTPS relay server.
-5. Enable usage sharing on both PCs to forward these received totals to the second PC.
-
-Only retained daily package names, reporting dates/timezone, durations and stable revision
-identities transfer. No URLs, screen content, notifications or typed text are collected.
-Phone collection retains thirty days. Delivery remembers exact confirmed revisions in
-Keystore-encrypted storage. A failed LAN request or unconfirmed cloud upload does not mark a
-revision delivered. Cloud delivery clears its in-flight batch only after the authenticated
-PC import receipt; later changes to the same day's total remain eligible for delivery.
-Each run has bounded pages/batches; later intervals continue pending work. Android scheduling
-is best effort, and force-stop requires reopening the companion.
+Android 0.8.4 escaped slashes in step identity hashes on physical Android, which its JVM JSON
+library did not reproduce. Companion 0.8.5 explicitly uses the Windows canonical JSON encoding.
+Windows also recognizes the exact older slash-escaped hash of a validated measurement and
+normalizes it before merging. Arbitrary identifiers still fail validation; repeated imports and
+shared deletion use the same canonical identity. The existing uploaded shard can be read without
+re-uploading from the phone. Shared-folder category, schema and encryption checks remain required.
 
 ## Review and deletion
 

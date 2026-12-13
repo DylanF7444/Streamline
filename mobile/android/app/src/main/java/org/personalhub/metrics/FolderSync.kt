@@ -117,10 +117,30 @@ object PhoneFolderSnapshot {
     private const val EPOCH = "2000-01-01T00:00:00Z"
 
     fun identity(collection: String, vararg keys: String): String {
-        val values = JSONArray().put(collection)
-        keys.forEach(values::put)
+        // Match Python json.dumps(..., ensure_ascii=True, separators=(",", ":")).
+        // Android JSONArray escapes '/', but the JVM org.json test library does not.
+        val values = (listOf(collection) + keys).joinToString(",", "[", "]") { value ->
+            buildString {
+                append('"')
+                for (char in value) {
+                    append(when (char) {
+                        '"' -> "\\\""
+                        '\\' -> "\\\\"
+                        '\b' -> "\\b"
+                        '\u000c' -> "\\f"
+                        '\n' -> "\\n"
+                        '\r' -> "\\r"
+                        '\t' -> "\\t"
+                        else -> if (char.code < 32 || char.code > 126)
+                            "\\u%04x".format(java.util.Locale.ROOT, char.code)
+                        else char.toString()
+                    })
+                }
+                append('"')
+            }
+        }
         return MessageDigest.getInstance("SHA-256")
-            .digest(values.toString().toByteArray(Charsets.UTF_8))
+            .digest(values.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }
 

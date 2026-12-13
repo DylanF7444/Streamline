@@ -81,6 +81,31 @@ def identity(collection, key):
     ).hexdigest()
 
 
+def normalize_legacy_phone_identities(snapshot):
+    """Repair verified Android 0.8.4 slash-escaped step hashes before merging.
+
+    Android's platform JSONArray escapes '/', unlike its JVM test implementation.
+    Only accept the exact legacy hash of the validated record's native identity;
+    arbitrary hashes still fail the ordinary history validation.
+    """
+    records = []
+    for record in snapshot.records:
+        if record.collection == "measurements":
+            wrapper = HistoryPayload.model_validate(record.payload)
+            value = Measurement.model_validate_json(json.dumps(wrapper.data))
+            key = [wrapper.source_id, value.record_id]
+            canonical = identity(record.collection, key)
+            encoded = json.dumps([record.collection, *key], separators=(",", ":"))
+            legacy = hashlib.sha256(encoded.replace("/", "\\/").encode()).hexdigest()
+            if record.record_id != canonical and record.record_id == legacy:
+                record = record.model_copy(update={"record_id": canonical})
+        records.append(record)
+    # Revalidate duplicates after normalization rather than bypassing snapshot bounds.
+    return type(snapshot).model_validate(
+        snapshot.model_copy(update={"records": tuple(records)}).model_dump()
+    )
+
+
 def suppressed(session, collection, *key):
     row = session.get(HubHistorySyncRow, (collection, identity(collection, key)))
     return bool(row and row.deleted)

@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putString("source", UUID.randomUUID().toString()).commit()
         if (!prefs.contains("timezone"))
             prefs.edit().putString("timezone", ZoneId.systemDefault().id).commit()
+        prefs.edit().putString("mode", "snapshot").putBoolean("auto_sync", false).commit()
         StepProfile.source(this)
         Collector.schedule(this)
         AutoSync.schedule(this)
@@ -180,11 +181,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            var passphrase by remember { mutableStateOf("") }
-            var mode by remember { mutableStateOf(prefs.getString("mode", "snapshot")!!) }
             var phone by remember { mutableStateOf(StepProfile.phone(this)) }
             var showSetup by remember { mutableStateOf(false) }
-            var showDesktop by remember { mutableStateOf(true) }
             val dao = remember(phone) { StepProfile.database(this).readings() }
             val recent by remember(dao) { dao.recent() }.collectAsState(initial = emptyList())
             val pending by remember(dao) { dao.observePending() }.collectAsState(initial = 0)
@@ -225,21 +223,7 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.headlineMedium,
                         )
                         Text(today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = showDesktop,
-                                onClick = { showDesktop = true },
-                                label = { Text("Desktop") },
-                            )
-                            FilterChip(
-                                selected = !showDesktop,
-                                onClick = { showDesktop = false },
-                                label = { Text("Phone & connection") },
-                            )
-                        }
-                        if (showDesktop) {
-                            MobileWorkspace(this@MainActivity, available)
-                        } else {
+                        run {
                             Card(Modifier.fillMaxWidth()) {
                                 Column(
                                     Modifier.padding(24.dp),
@@ -325,20 +309,19 @@ class MainActivity : ComponentActivity() {
                                             // Health Connect may be unavailable while a queue still
                                             // exists.
                                         }
-                                        status = Collector(this@MainActivity).transferPending()
-                                        if (mode in setOf("lan", "cloud"))
-                                            LocationHistory.sync(this@MainActivity)
+                                        status = if (PhoneFolderSync.configured(this@MainActivity))
+                                            PhoneFolderSync.upload(this@MainActivity)
+                                        else "Steps refreshed. Choose a shared folder in Settings to upload."
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    if (mode in setOf("lan", "cloud")) "Sync with Personal Hub"
-                                    else "Refresh steps",
+                                    "Refresh and upload to shared folder",
                                 )
                             }
                             Text(
-                                "$pending daily update${if (pending == 1) "" else "s"} waiting to transfer",
+                                "Phone originals are kept after shared-folder upload.",
                             )
                             Text(status, color = MaterialTheme.colorScheme.primary)
                             Text("Recent days", style = MaterialTheme.typography.titleLarge)
@@ -425,29 +408,13 @@ class MainActivity : ComponentActivity() {
                                                 StepProfile.source(this@MainActivity)
                                                 phone = selectedPhone
                                                 status =
-                                                    "Step source selected. Each source has its own history and pairing."
+                                                    "Step source selected. Each source has its own history."
                                             }
                                         }
                                     }
                                 Text(
                                     "Personal Hub uses one primary source for summaries. Phone and Health Connect totals are kept separate to avoid duplicates.",
                                 )
-                                Text("Source ID: ${StepProfile.source(this@MainActivity)}")
-                                Button(
-                                    onClick = {
-                                        val clipboard =
-                                            getSystemService(CLIPBOARD_SERVICE)
-                                                as android.content.ClipboardManager
-                                        clipboard.setPrimaryClip(
-                                            android.content.ClipData.newPlainText(
-                                                "Metrics source ID",
-                                                StepProfile.source(this@MainActivity),
-                                            ),
-                                        )
-                                    },
-                                ) {
-                                    Text("Copy source ID")
-                                }
                                 Text("Reporting timezone: ${prefs.getString("timezone", "UTC")}")
                                 if (!phone) {
                                     Text(
@@ -514,59 +481,6 @@ class MainActivity : ComponentActivity() {
                                         Text("Allow optional background reading")
                                     }
                                 }
-                                Text(
-                                    "Transfer to Personal Hub",
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                                Text(
-                                    "On Windows: Logging → Metrics → Devices and transfer. Register this Source ID with steps allowed, start the receiver on your PC's LAN address, then create a pairing string. Keep both devices on the same trusted network.",
-                                )
-                                Text("Transfer mode")
-                                ChoiceRow(
-                                    mode == "snapshot",
-                                    available,
-                                    "Manual encrypted snapshots",
-                                ) {
-                                    mode = "snapshot"
-                                    prefs.edit().putString("mode", mode).apply()
-                                    AutoSync.schedule(this@MainActivity)
-                                }
-                                ChoiceRow(mode == "lan", available, "Paired local network") {
-                                    mode = "lan"
-                                    prefs.edit().putString("mode", mode).apply()
-                                    AutoSync.schedule(this@MainActivity)
-                                }
-                                ChoiceRow(mode == "cloud", available, "Encrypted cloud relay") {
-                                    mode = "cloud"
-                                    prefs.edit().putString("mode", mode).apply()
-                                    AutoSync.schedule(this@MainActivity)
-                                }
-                                AutoSyncControls(
-                                    this@MainActivity,
-                                    available,
-                                    cloud = mode == "cloud",
-                                )
-                                if (mode == "cloud")
-                                    CloudRelayControls(
-                                        this@MainActivity,
-                                        available,
-                                        phone,
-                                        paired = { mode = "cloud" },
-                                        busyChanged = { busy = it },
-                                        message = { status = it },
-                                    )
-                                else
-                                    key(phone) {
-                                        PairingControls(
-                                            available = available,
-                                            pair = { text ->
-                                                pairWithHub(this@MainActivity, text)
-                                                withContext(Dispatchers.Main) { mode = "lan" }
-                                            },
-                                            busyChanged = { busy = it },
-                                            message = { status = it },
-                                        )
-                                    }
                                 FolderSyncControls(
                                     context = this@MainActivity,
                                     available = available,
@@ -578,47 +492,6 @@ class MainActivity : ComponentActivity() {
                                     },
                                     action = { block -> action(block) },
                                     message = { status = it },
-                                )
-                                if (mode != "cloud")
-                                    Button(
-                                        enabled = available,
-                                        onClick = {
-                                            CredentialStore(this@MainActivity).clear()
-                                            status =
-                                                "PC credentials removed. Readings remain on this phone."
-                                        },
-                                    ) {
-                                        Text("Forget PC connection")
-                                    }
-                                OutlinedTextField(
-                                    passphrase,
-                                    { passphrase = it },
-                                    label = { Text("Snapshot passphrase (12+ characters)") },
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Button(
-                                    enabled = available,
-                                    onClick = {
-                                        exportPassphrase = passphrase
-                                        exportLocations = false
-                                        passphrase = ""
-                                        exportOffset = 0
-                                        exportPart = 1
-                                        exporting = true
-                                        action {
-                                            require(exportPassphrase.length in 12..1024)
-                                            prepareExport()
-                                        }
-                                    },
-                                ) {
-                                    Text("Export encrypted snapshot parts")
-                                }
-                                Text(
-                                    "Import exported .phmetrics files on Windows under Metrics → Devices and transfer, using the same passphrase.",
-                                )
-                                Text(
-                                    "Last successful transfer: ${prefs.getString(if (phone) "last_transfer_phone" else "last_transfer", "never")}",
                                 )
                                 Text(
                                     prefs.getString(
@@ -681,7 +554,7 @@ class MainActivity : ComponentActivity() {
                 exportBytes = null
                 exporting = false
                 status =
-                    "Could not complete the operation. Check permissions, pairing, storage, and local connectivity. Pending readings are preserved."
+                    "Could not complete the operation. Check permissions, shared-folder access, and storage. Pending readings are preserved."
             } finally {
                 busy = false
             }

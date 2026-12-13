@@ -25,7 +25,7 @@ from personal_hub.contracts import InboxItem, SourceRef
 from personal_hub.feeds import FeedResponse
 from personal_hub.sources import SourceState, SourceStatus
 from personal_hub.ui.desktop.application import HubDesktopCoordinator
-from personal_hub.ui.desktop.main_window import create_main_window
+from personal_hub.ui.desktop.main_window import CalendarView, create_main_window
 from personal_hub.watches import PageResponse
 
 
@@ -409,6 +409,9 @@ def test_coordinator_refreshes_calendar_off_thread_and_persists_calendar_prefere
     container.lifecycle.start()
     window = create_main_window(close_to_tray=False)
     qtbot.addWidget(window)
+    # The fake source and due task use UTC. Keep their review week anchored
+    # to that day when the machine's local date is still the previous Saturday.
+    window.render_calendar(CalendarView(cursor_date=due_at.date(), timezone="UTC"))
     application = QApplication.instance()
     assert isinstance(application, QApplication)
     coordinator = HubDesktopCoordinator(container, window, application)

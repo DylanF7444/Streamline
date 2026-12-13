@@ -97,23 +97,13 @@ class DeviceSyncCoordinator:
         self.status = label("")
         self.status.setAccessibleName("Automatic desktop sync status")
         layout.addWidget(self.status)
-        self.phone = WheelSafeComboBox()
-        self.phone.setSizeAdjustPolicy(
-            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        layout.addWidget(
+            label(
+                "Phone history arrives through this shared folder. In the companion, choose the same "
+                "folder and enable its step, app-usage and travel sharing choices. No registration "
+                "or separate phone receipt permission is required."
+            )
         )
-        self.phone.setMinimumContentsLength(14)
-        self.phone.setAccessibleName("Phone source for screen-time receipt")
-        layout.addWidget(label("Separate permission to receive phone screen time on this PC:"))
-        layout.addWidget(self.phone)
-        self.phone_allowed = QCheckBox("Receive phone app usage")
-        self.phone.currentIndexChanged.connect(self.phone_changed)
-        layout.addWidget(self.phone_allowed)
-        self.phone_status = label("")
-        self.phone_status.setAccessibleName("Phone screen-time connection health")
-        layout.addWidget(self.phone_status)
-        approve = QPushButton("Save phone usage permission")
-        approve.clicked.connect(self.approve_phone)
-        layout.addWidget(approve)
         target = self.window.page_widgets["Settings"].widget()
         target.layout().addWidget(self.panel)
         self.usage = SharedUsagePanel(self.hub)
@@ -142,13 +132,6 @@ class DeviceSyncCoordinator:
     def private(self):
         return self.hub.metrics_locked or self.hub.settings.privacy_masking
 
-    def phone_changed(self):
-        self.phone_allowed.setChecked(
-            bool(self.phone.currentData())
-            and self.hub.phone_usage_repository.permission(self.phone.currentData())
-        )
-        self._refresh_phone_status()
-
     def _format_time(self, value):
         if value is None:
             return ""
@@ -176,7 +159,7 @@ class DeviceSyncCoordinator:
         elif status.last_sync_at is not None:
             shared = (
                 f"Shared-folder sync last succeeded {self._format_time(status.last_sync_at)} · "
-                f"{status.remote_device_count} other PC(s) · {status.record_count} records."
+                f"{status.remote_device_count} other device(s) · {status.record_count} records."
             )
         else:
             shared = "Shared-folder sync is configured, but no successful exchange is recorded yet."
@@ -205,69 +188,16 @@ class DeviceSyncCoordinator:
             lines.append("Transfers are currently paused by network settings.")
         self.connection_status.setText("\n".join(lines))
 
-    def _refresh_phone_status(self):
-        if self.private():
-            self.phone_status.setText("Phone screen-time status is hidden.")
-            return
-        source_id = self.phone.currentData()
-        source = self.hub.metrics_repository.source(source_id) if source_id else None
-        if source is None:
-            self.phone_status.setText("Phone screen time: select a registered source.")
-        elif source.revoked:
-            self.phone_status.setText("Phone screen time: this source was revoked.")
-        elif not self.hub.phone_usage_repository.permission(source_id):
-            self.phone_status.setText("Phone screen time: receipt is not approved on this PC.")
-        else:
-            received = self.hub.phone_usage_repository.last_received_at(source_id)
-            self.phone_status.setText(
-                f"Phone screen time: approved · Last phone upload {self._format_time(received)}."
-                if received is not None
-                else "Phone screen time: approved · Waiting for the first phone upload."
-            )
-
-    def approve_phone(self):
-        if self.private():
-            return
-        try:
-            self.hub.phone_usage_repository.configure(
-                self.phone.currentData(), self.phone_allowed.isChecked()
-            )
-            self.phone_status.setText("Phone screen-time permission saved on this PC.")
-        except (ValueError, RuntimeError):
-            self.phone_status.setText(
-                "Register or explicitly approve this source's metric permissions on this PC first."
-            )
-
     def privacy_changed(self, *_):
         if self.private() or (_ and _[0] is True):
             self.usage.clear_private()
-            self.phone.clear()
 
     def tick(self):
         if self.hub.is_closed:
             return
         self.privacy_changed()
         self.panel.setEnabled(not self.private())
-        if not self.private():
-            sources = [
-                (s.source_id, s.name)
-                for s in self.hub.metrics_repository.sources()
-                if not s.revoked
-            ]
-            values = [
-                (self.phone.itemData(i), self.phone.itemText(i)) for i in range(self.phone.count())
-            ]
-            expected = [(s, f"{n} · {s}") for s, n in sources]
-            if values != expected:
-                chosen = self.phone.currentData()
-                with QSignalBlocker(self.phone):
-                    self.phone.clear()
-                    for s, text in expected:
-                        self.phone.addItem(text, s)
-                    self.phone.setCurrentIndex(max(0, self.phone.findData(chosen)))
-                self.phone_changed()
         self._refresh_connection_status()
-        self._refresh_phone_status()
         if self.automation.completed and not self.private() and not self.hub.network_refresh_paused:
             self.automation.completed = False
             if not self.private():

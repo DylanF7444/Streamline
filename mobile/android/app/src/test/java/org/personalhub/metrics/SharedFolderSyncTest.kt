@@ -71,5 +71,13 @@ class SharedFolderSyncTest {
             "25b07ec9f4f12dc651946d5fa31f9cee9f853fc69d6e4a7d8ea47e871ffd97bf",
             PhoneFolderSnapshot.identity("metric_sources", "fixture-phone"),
         )
+        assertEquals(
+            "3a697dd8c64508280b5f988eb7aaf7847616521e9aecf9556690ed1297d330f6",
+            PhoneFolderSnapshot.identity("measurements", "fixture-phone", "steps:America/Chicago:2026-12-11"),
+        )
+        assertEquals(
+            "1821e7c3b3d015fd74a6aceb26fbb8c73375d7fec18f3e02f3bc8c6c1eac3aaf",
+            PhoneFolderSnapshot.identity("measurements", "phone-é😀", "quote\"\\\n\u0001/"),
+        )
     }
 }

@@ -1,5 +1,6 @@
 """Offline multi-PC history, independent collection authority and background delivery."""
 
+import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -21,7 +22,7 @@ from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.storage.database import HubHistorySyncRow, HubPhoneUsageRow
 from personal_hub.storage.secrets import DeterministicTestCipher, HubSecretVault
 from personal_hub.sync.automation import SyncAutomation
-from personal_hub.sync.crypto import decrypt_snapshot
+from personal_hub.sync.crypto import decrypt_snapshot, encrypt_snapshot
 from personal_hub.sync.history import identity
 from personal_hub.sync.service import FileSyncEngine, SyncError
 
@@ -672,7 +673,8 @@ def test_phone_usage_real_tls_authorization_and_pause(peers):
     assert error.value.code == 503
 
 
-def test_android_shared_folder_shard_reaches_both_pc_peers(peers, tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_android_shared_folder_shard_reaches_both_pc_peers(peers, tmp_path, legacy):
     desktop, laptop = peers
     a, b = desktop.controller, laptop.controller
     share(a, b)
@@ -681,15 +683,99 @@ def test_android_shared_folder_shard_reaches_both_pc_peers(peers, tmp_path):
     sync_directory = tmp_path / "shared" / ".personal-hub-sync"
     sync_directory.mkdir(parents=True)
     shard = sync_directory / ("device-" + "b" * 32 + ".sync")
-    shard.write_text(json.dumps(fixture["bundle"], separators=(",", ":")), encoding="ascii")
+    snapshot = json.loads(fixture["plaintext"])
+    for record in snapshot["records"]:
+        data = record["payload"]["data"]
+        if record["collection"] == "metric_sources":
+            data["reporting_timezone"] = "America/Chicago"
+        elif record["collection"] == "measurements":
+            data.update(
+                record_id="steps:America/Chicago:2026-12-11",
+                timezone="America/Chicago",
+                start="2026-12-11T06:00:00Z",
+                end="2026-12-12T06:00:00Z",
+            )
+            key = ["measurements", "fixture-phone", data["record_id"]]
+            encoded = json.dumps(key, separators=(",", ":"))
+            if legacy:
+                encoded = encoded.replace("/", "\\/")
+            record["record_id"] = hashlib.sha256(encoded.encode()).hexdigest()
+    from personal_hub.sync.contracts import SyncSnapshot
+
+    shard.write_bytes(
+        encrypt_snapshot(SyncSnapshot.model_validate_json(json.dumps(snapshot)), PASSWORD)
+    )
 
     exchange(a, b)
 
     for hub in (a, b):
         assert hub.metrics_repository.summary("steps", fixture_day, fixture_day).value == 8123
         assert len(hub.location_repository.records("fixture-phone")) == 1
-        assert hub.phone_usage_repository.records(fixture_day, fixture_day)[0][1].app == "org.example.reader"
+        assert (
+            hub.phone_usage_repository.records(fixture_day, fixture_day)[0][1].app
+            == "org.example.reader"
+        )
         source = hub.metrics_repository.source("fixture-phone")
         assert source is not None and source.history_only
         assert not hub.phone_usage_repository.permission("fixture-phone")
         assert not hub.location_repository.permission("fixture-phone")[0]
+
+    # The legacy file remains present: repeated imports must not duplicate or
+    # resurrect a canonical record after deletion on either PC.
+    exchange(a, b)
+    assert (
+        len(a.metrics_repository.records("steps", "fixture-phone", fixture_day, fixture_day)) == 1
+    )
+    a.metrics_repository.delete_history(
+        metric_id="steps",
+        source_id="fixture-phone",
+        start=fixture_day,
+        end=fixture_day,
+        apply=True,
+    )
+    exchange(a, b)
+    for hub in (a, b):
+        assert hub.metrics_repository.summary("steps", fixture_day, fixture_day).value is None
+
+
+def test_legacy_phone_identity_repair_rejects_arbitrary_hashes(peers, tmp_path):
+    a, b = (peer.controller for peer in peers)
+    share(a, b)
+    fixture = json.loads(Path("contracts/phone-folder-sync.fixture.json").read_text())
+    snapshot = json.loads(fixture["plaintext"])
+    record = next(r for r in snapshot["records"] if r["collection"] == "measurements")
+    record["record_id"] = "f" * 64
+    from personal_hub.sync.contracts import SyncSnapshot
+
+    folder = tmp_path / "shared" / ".personal-hub-sync"
+    folder.mkdir(parents=True)
+    (folder / ("device-" + "b" * 32 + ".sync")).write_bytes(
+        encrypt_snapshot(SyncSnapshot.model_validate_json(json.dumps(snapshot)), PASSWORD)
+    )
+    with pytest.raises(SyncError, match="validation"):
+        a.sync_now(PASSWORD)
+    assert not a.metrics_repository.sources()
+    assert not a.phone_usage_repository.records(date(2026, 12, 11), date(2026, 12, 11))
+
+
+def test_phone_identity_normalization_keeps_disabled_metrics_excluded(peers, tmp_path):
+    a, b = (peer.controller for peer in peers)
+    share(a, b, categories=("usage",))
+    fixture = json.loads(Path("contracts/phone-folder-sync.fixture.json").read_text())
+    snapshot = json.loads(fixture["plaintext"])
+    measurement = next(r for r in snapshot["records"] if r["collection"] == "measurements")
+    measurement["payload"]["data"]["timezone"] = "not-a-timezone"
+    from personal_hub.sync.contracts import SyncSnapshot
+
+    folder = tmp_path / "shared" / ".personal-hub-sync"
+    folder.mkdir(parents=True)
+    (folder / ("device-" + "b" * 32 + ".sync")).write_bytes(
+        encrypt_snapshot(SyncSnapshot.model_validate_json(json.dumps(snapshot)), PASSWORD)
+    )
+    exchange(a, b)
+    for hub in (a, b):
+        assert (
+            hub.metrics_repository.summary("steps", date(2026, 12, 11), date(2026, 12, 11)).value
+            is None
+        )
+        assert len(hub.phone_usage_repository.records(date(2026, 12, 11), date(2026, 12, 11))) == 1

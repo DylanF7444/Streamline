@@ -60,11 +60,10 @@ class StepsUiTest {
                 Instant.now(),
             )
             ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Phone & connection").performClick()
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithText("1,234").fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.onNodeWithText("1 daily update waiting to transfer").assertExists()
+                compose.onNodeWithText("Phone originals are kept after shared-folder upload.").assertExists()
                 compose.onNodeWithText("Start counting").assertIsDisplayed()
                 // Capture only the app's synthetic test composition; no private device data.
                 File(context.cacheDir, "steps-dashboard-test.png").outputStream().use { output ->
@@ -80,7 +79,6 @@ class StepsUiTest {
     @Test
     fun missingStepsStayUnavailableAndSettingsOfferBothSources() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Phone & connection").performClick()
             compose.onNodeWithText("No steps recorded yet").assertIsDisplayed()
             compose
                 .onNodeWithText("Connect to Personal Hub / Settings")
@@ -88,7 +86,7 @@ class StepsUiTest {
                 .performClick()
             compose.onNodeWithText("This phone's step sensor").assertExists()
             compose.onNodeWithText("Health Connect (phone / watch totals)").assertExists()
-            compose.onNodeWithText("Source ID: ui-phone").assertExists()
+            compose.onNodeWithText("Direct shared-folder upload").performScrollTo().assertIsDisplayed()
         }
     }
 }

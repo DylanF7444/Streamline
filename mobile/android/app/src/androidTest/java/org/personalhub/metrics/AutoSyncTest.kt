@@ -31,137 +31,48 @@ class AutoSyncTest {
     }
 
     @Test
-    fun pauseAndSnapshotModeStopBeforeNetworkAndTransfers() = runBlocking {
-        for (mode in listOf("snapshot", "lan")) {
-            prefs.edit().putString("mode", mode).putBoolean("auto_sync", false).commit()
-            assertNull(
-                AutoSync.run(
-                    context,
-                    1_000,
-                    { error("no network access") },
-                    { error("no step transfer") },
-                    { error("no travel transfer") },
-                )
-            )
+    fun oldPairingPreferencesDoNotScheduleUploads() = runBlocking {
+        for (mode in listOf("lan", "cloud", "snapshot")) {
+            prefs.edit().putString("mode", mode).putBoolean("auto_sync", true).commit()
+            assertFalse(AutoSync.isDue(context))
+            assertNull(AutoSync.run(context, folder = { error("not authorized") }))
         }
-        prefs.edit().putString("mode", "snapshot").putBoolean("auto_sync", true).commit()
-        assertNull(
-            AutoSync.run(
-                context,
-                1_000,
-                { error("no network access") },
-                { error("no step transfer") },
-                { error("no travel transfer") },
-            )
-        )
     }
 
     @Test
-    fun offlineQueueWaitsAndSavedIntervalAppliesAcrossCalls() = runBlocking {
-        var steps = 0
-        var travel = 0
-        assertNull(AutoSync.run(context, 1_000, { false }, { steps++ }, { travel++ }))
-        assertEquals(0, prefs.getLong("last_auto_attempt", 0))
-        assertNotNull(AutoSync.run(context, 1_000, { true }, { steps++ }, { travel++ }))
-        assertEquals(1, steps)
-        assertEquals(1, travel)
-        assertNull(AutoSync.run(context, 900_999, { error("not due") }, { steps++ }, { travel++ }))
-        assertNotNull(AutoSync.run(context, 901_000, { true }, { steps++ }, { travel++ }))
-        prefs.edit().putInt("sync_interval_minutes", 30).commit()
-        assertNull(
-            AutoSync.run(context, 1_801_000, { error("not due") }, { steps++ }, { travel++ })
-        )
-        assertNotNull(AutoSync.run(context, 2_701_000, { true }, { steps++ }, { travel++ }))
-        assertEquals(3, steps)
-        assertEquals(3, travel)
-    }
-
-    @Test
-    fun oneFailedSourceDoesNotBlockOtherTransferOrRetryEarly() = runBlocking {
-        var travel = 0
-        val message =
-            AutoSync.run(
-                context,
-                1_000,
-                { true },
-                { throw IOException("secret must not appear") },
-                { travel++ },
-            )!!
-        assertEquals(1, travel)
-        assertTrue(message.contains("queued"))
-        assertFalse(message.contains("secret"))
-        assertNull(AutoSync.run(context, 2_000, { error("not due") }, {}, {}))
-    }
-
-    @Test
-    fun pauseDuringStepsStopsTravelAndCancellationPropagates() = runBlocking {
-        AutoSync.run(
-            context,
-            1_000,
-            { true },
-            {
-                prefs.edit().putBoolean("auto_sync", false).commit()
-                Unit
-            },
-            { error("paused") },
-        )
-        prefs.edit().putBoolean("auto_sync", true).remove("last_auto_attempt").commit()
+    fun folderRetriesAtIntervalAndRespectsPauseAndCancellation() = runBlocking {
+        prefs.edit().putBoolean("folder_sync_automatic", true)
+            .putBoolean("folder_sync_configured", true).putInt("sync_interval_minutes", 15).commit()
+        var uploads = 0
+        assertNotNull(AutoSync.run(context, 1000, folder = { uploads++; "Uploaded" }))
+        assertEquals(1, uploads)
+        assertNull(AutoSync.run(context, 900999, folder = { error("not due") }))
+        assertNotNull(AutoSync.run(context, 901000, folder = { throw IOException("offline") }))
+        assertTrue(prefs.getString("last_auto_status", "")!!.contains("could not reach"))
+        prefs.edit().putBoolean("folder_sync_automatic", false).commit()
+        assertNull(AutoSync.run(context, 1801000, folder = { error("paused") }))
+        prefs.edit().putBoolean("folder_sync_automatic", true).commit()
         try {
-            AutoSync.run(
-                context,
-                1_000,
-                { true },
-                { throw CancellationException() },
-                { error("cancelled") },
-            )
-            fail("Cancellation must propagate")
-        } catch (_: CancellationException) {
-            // WorkManager/lifecycle cancellation must stop transfer.
-        }
+            AutoSync.run(context, 1801000, folder = { throw CancellationException("cancel") })
+            fail("Cancellation swallowed")
+        } catch (_: CancellationException) { }
     }
 
     @Test
-    fun encryptedPairingCanBeLoadedByANewStoreForEachSource() {
-        for (phone in listOf(false, true)) {
-            val store = CredentialStore(context, phone)
-            try {
-                store.save(
-                    JSONObject()
-                        .put("credential", "synthetic-credential")
-                        .put("source_id", if (phone) "phone" else "health")
-                )
-                val reopened = CredentialStore(context, phone).load()!!
-                assertEquals("synthetic-credential", reopened.getString("credential"))
-                assertEquals(if (phone) "phone" else "health", reopened.getString("source_id"))
-            } finally {
-                store.clear()
-            }
-        }
-    }
-
-    @Test
-    fun uniqueScheduleUpdatesIntervalAndPauseCancelsIt() = runBlocking {
+    fun uniqueFolderScheduleUpdatesIntervalAndPauseCancelsIt() = runBlocking {
+        prefs.edit().putBoolean("folder_sync_automatic", true).putBoolean("folder_sync_configured", true).commit()
         val manager = WorkManager.getInstance(context)
-        suspend fun active() =
-            withTimeout(10_000) {
-                manager.getWorkInfosForUniqueWorkFlow(AutoSync.WORK_NAME).first().filter {
-                    !it.state.isFinished
-                }
-            }
+        suspend fun active() = withTimeout(10000) {
+            manager.getWorkInfosForUniqueWorkFlow(AutoSync.WORK_NAME).first().filter { !it.state.isFinished }
+        }
         AutoSync.schedule(context).await()
         val original = active().single()
-        assertEquals(900_000L, original.periodicityInfo!!.repeatIntervalMillis)
         prefs.edit().putInt("sync_interval_minutes", 60).commit()
         AutoSync.schedule(context).await()
-        val updated = active().single()
-        assertEquals(original.id, updated.id)
-        assertEquals(3_600_000L, updated.periodicityInfo!!.repeatIntervalMillis)
-        prefs.edit().putBoolean("auto_sync", false).commit()
+        assertEquals(original.id, active().single().id)
+        assertEquals(3600000L, active().single().periodicityInfo!!.repeatIntervalMillis)
+        prefs.edit().putBoolean("folder_sync_automatic", false).commit()
         AutoSync.schedule(context).await()
         assertTrue(active().isEmpty())
-        assertEquals(
-            WorkInfo.State.CANCELLED,
-            manager.getWorkInfoByIdFlow(original.id).first()!!.state,
-        )
     }
 }

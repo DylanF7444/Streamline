@@ -34,11 +34,9 @@ object AutoSync {
 
     fun isDue(context: Context, now: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
-        val pairedTransfer = prefs.getBoolean("auto_sync", true) &&
-            prefs.getString("mode", "snapshot") in setOf("lan", "cloud")
         val folderTransfer = prefs.getBoolean("folder_sync_automatic", false) &&
             prefs.getBoolean("folder_sync_configured", false)
-        return (pairedTransfer || folderTransfer) &&
+        return folderTransfer &&
             SyncInterval.due(
                 now,
                 prefs.getLong("last_auto_attempt", 0),
@@ -58,11 +56,9 @@ object AutoSync {
     fun schedule(context: Context): Operation {
         val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
         val manager = WorkManager.getInstance(context)
-        val pairedTransfer = prefs.getBoolean("auto_sync", true) &&
-            prefs.getString("mode", "snapshot") in setOf("lan", "cloud")
         val folderTransfer = prefs.getBoolean("folder_sync_automatic", false) &&
             prefs.getBoolean("folder_sync_configured", false)
-        if (!pairedTransfer && !folderTransfer) {
+        if (!folderTransfer) {
             return manager.cancelUniqueWork(WORK_NAME)
         }
         val interval = SyncInterval.minutes(prefs.getInt("sync_interval_minutes", 15))
@@ -80,21 +76,13 @@ object AutoSync {
     suspend fun run(
         context: Context,
         now: Long = System.currentTimeMillis(),
-        networkAvailable: () -> Boolean = { transferNetwork(context) },
-        steps: suspend () -> Unit = { Collector(context).transferPending(automatic = true) },
-        travel: suspend () -> Unit = { LocationHistory.sync(context, automatic = true) },
-        usage: suspend () -> Unit = { ScreenTimeTransfer.sync(context, automatic = true) },
         folder: suspend () -> String = { PhoneFolderSync.upload(context, automatic = true) },
     ): String? =
         guard.withLock {
             val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
             if (!isDue(context, now)) return null
-            val pairedTransfer = prefs.getBoolean("auto_sync", true) &&
-                prefs.getString("mode", "snapshot") in setOf("lan", "cloud")
             val folderTransfer = prefs.getBoolean("folder_sync_automatic", false) &&
                 prefs.getBoolean("folder_sync_configured", false)
-            val pairedNetworkAvailable = pairedTransfer && networkAvailable()
-            if (!folderTransfer && pairedTransfer && !pairedNetworkAvailable) return null
             prefs.edit().putLong("last_auto_attempt", now).commit()
             var failed = false
             if (folderTransfer) {
@@ -106,27 +94,10 @@ object AutoSync {
                     failed = true
                 }
             }
-            if (pairedNetworkAvailable) {
-                for (transfer in listOf(steps, travel, usage)) {
-                    // A user can pause transfers while an earlier batch is in flight.
-                    if (
-                        !prefs.getBoolean("auto_sync", true) ||
-                            prefs.getString("mode", "snapshot") !in setOf("lan", "cloud")
-                    )
-                        break
-                    try {
-                        transfer()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        failed = true
-                    }
-                }
-            }
             val message =
                 if (failed)
-                    "Automatic sync could not reach a selected destination. Phone history is preserved; retrying at the next interval. Check folder access or the PC connection."
-                else "Automatic sync checked the enabled folder and paired-PC destinations."
+                    "Automatic sync could not reach a selected destination. Phone history is preserved; retrying at the next interval. Check shared-folder access."
+                else "Automatic sync checked the shared folder."
             prefs.edit().putString("last_auto_status", message).apply()
             message
         }

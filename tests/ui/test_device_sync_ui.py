@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from PySide6.QtCore import QDate
+from PySide6.QtWidgets import QLabel
 
 from personal_hub.bootstrap import build_hub_container
 from personal_hub.config import HubSettings
@@ -31,8 +32,7 @@ def test_history_categories_phone_permission_device_review_and_privacy(qtbot, qa
             assert not hub.history_sync.selected()
             controls.categories["usage"].setChecked(True)
             assert "phone_usage" in hub.history_sync.selected()
-            controls.phone_allowed.setChecked(True)
-            controls.approve_phone()
+            hub.phone_usage_repository.configure("phone", True)
             assert hub.phone_usage_repository.permission("phone")
             stamp = datetime(2026, 11, 30, 12, tzinfo=UTC)
             hub.screen_time_repository.save(
@@ -59,10 +59,10 @@ def test_history_categories_phone_permission_device_review_and_privacy(qtbot, qa
             assert controls.usage.table.rowCount() == 2
             window.set_privacy_masked(True)
             assert controls.usage.table.rowCount() == 0
-            assert controls.phone.count() == 0
+            assert not hasattr(controls, "phone")
             assert not window.sync_passphrase_input.text()
             window.set_privacy_masked(False)
             controls.tick()
-            assert controls.phone.count() == 1
+            assert "No registration" in controls.panel.findChildren(QLabel)[-1].text()
         finally:
             coordinator.shutdown()

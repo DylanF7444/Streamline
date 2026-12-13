@@ -11,8 +11,8 @@ android {
         applicationId = "org.personalhub.metrics"
         minSdk = 28
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.8.4"
+        versionCode = 17
+        versionName = "0.8.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     packaging { resources.excludes.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF") }

@@ -150,7 +150,7 @@ def test_travel_empty_permission_states_and_local_action_feedback(ui, monkeypatc
     hub, window = ui
     owner = window.metrics_page
     travel = owner.travel
-    assert "No registered source" in travel.summary.text()
+    assert "No shared phone history" in travel.summary.text()
     assert not travel.configure_button.isEnabled()
     hub.metrics_repository.enroll(
         MetricSource(source_id="phone", name="Phone", metric_ids=("steps",))
@@ -158,7 +158,7 @@ def test_travel_empty_permission_states_and_local_action_feedback(ui, monkeypatc
     window.show_destination("Metrics")
     owner.tabs.setCurrentWidget(travel)
     travel.refresh()
-    assert "Location receipt is off" in travel.summary.text()
+    assert "No samples in this period" in travel.summary.text()
     assert travel.configure_button.isEnabled()
     hub.location_repository.configure("phone", enabled=True)
     travel.refresh()

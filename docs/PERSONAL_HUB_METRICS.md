@@ -1,5 +1,15 @@
 # Personal metrics center
 
+December 12, 2026 shared-folder-only update: current phone setup uses the shared folder in
+[Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md). Metrics → Shared folder replaces
+Devices and transfer. Registration, pairing, per-source upload permission controls and paired
+desktop review are retired from the current UI; LAN/cloud automatic delivery no longer starts.
+Existing source identities, history, credentials and backend compatibility remain local. Folder
+imports require the phone share choices and matching PC history categories. Companion 0.8.5
+(versionCode 17) fixes slash-containing step hashes, and Windows reads verified 0.8.4 hashes.
+Older transport setup instructions below describe the previous releases.
+
+
 ## Combined metrics — December 12, 2026
 
 Open **Logging → Metrics → Combined metrics**, or use **Create or review a total across

@@ -55,8 +55,6 @@ fun ScreenTimeControls(
     val rows by remember(day) { dao.day(day.toString()) }.collectAsState(initial = emptyList())
     var expanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val transferPrefs = remember { context.getSharedPreferences("metrics", Context.MODE_PRIVATE) }
-    var transfer by remember { mutableStateOf(transferPrefs.getBoolean("screen_time_transfer", false)) }
     DisposableEffect(context) {
         val lifecycle = (context as ComponentActivity).lifecycle
         val observer = LifecycleEventObserver { _, event ->
@@ -139,17 +137,7 @@ fun ScreenTimeControls(
     TextButton(onClick = { expanded = !expanded }) {
         Text(if (expanded) "Hide screen time history" else "Review screen time and privacy")
     }
-    Row(Modifier.fillMaxWidth()) {
-        Checkbox(checked = transfer, enabled = available, onCheckedChange = {
-            transfer = it
-            transferPrefs.edit().putBoolean("screen_time_transfer", it).apply()
-        })
-        Text("Send phone app screen time to my paired PC")
-    }
-    Text("Uses the phone sensor Source ID and its LAN or cloud pairing, like travel. Approve phone screen-time receipt separately on Windows. Sends retained daily package names and durations; Windows can share them with your other opted-in PCs.")
-    OutlinedButton(enabled = available && transfer, onClick = {
-        action { message(ScreenTimeTransfer.sync(context)) }
-    }) { Text("Sync phone screen time") }
+    Text("To share daily app usage, enable Share phone app usage under Settings → Direct shared-folder upload. Each PC receives it through its shared-folder usage category.")
     if (expanded) {
         Text(
             day.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
@@ -240,7 +228,6 @@ fun ScreenTimeControls(
                         confirmDelete = false
                         action {
                             history.clear()
-                            transfer = false
                             message("Phone screen time history deleted. Recording is paused.")
                         }
                     }

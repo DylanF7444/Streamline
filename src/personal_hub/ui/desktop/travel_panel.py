@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 from PySide6.QtCore import QDate, QPointF, QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFormLayout,
     QFrame,
     QHeaderView,
@@ -100,7 +99,7 @@ class TravelPanel(QScrollArea):
         self.setWidget(content)
         layout = QVBoxLayout(content)
         intro = QLabel(
-            "Review your phone's recorded route by day or Monday–Sunday week. Location collection is separate from steps and requires explicit permission on both devices."
+            "Review your phone's recorded route by day or Monday–Sunday week. Enable travel sharing on your phone and in Settings → Device sync on each PC."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -155,10 +154,7 @@ class TravelPanel(QScrollArea):
         )
         self.details.setMinimumHeight(210)
         layout.addWidget(self.details)
-        permissions = owner.disclosure(layout, "Location permission and retention")
-        self.approved = QCheckBox("Allow location receipt")
-        self.approved.setAccessibleName("Allow this device to send location history")
-        permissions.addWidget(self.approved)
+        permissions = owner.disclosure(layout, "Location retention")
         self.retention = WheelSafeSpinBox()
         self.retention.setRange(1, 365)
         self.retention.setValue(90)
@@ -168,10 +164,9 @@ class TravelPanel(QScrollArea):
         retention_form.addRow("Keep location history (days)", self.retention)
         permissions.addLayout(retention_form)
         self.configure_button = owner.button(permissions, "Save location settings", self.configure)
-        self.configure_button.setAccessibleName("Save location permission and retention")
+        self.configure_button.setAccessibleName("Save location retention")
         files = owner.disclosure(layout, "Location files and deletion")
         for text, handler in (
-            ("Import encrypted location file", self.import_file),
             ("Export displayed route (GeoJSON)", self.export_file),
             ("Delete history for selected period…", self.delete),
         ):
@@ -236,7 +231,6 @@ class TravelPanel(QScrollArea):
         repository.cleanup()
         enabled, days = repository.permission(source)
         if getattr(self, "_permission_source", None) != source:
-            self.approved.setChecked(enabled)
             self.retention.setValue(days)
             self._permission_source = source
         start, end = self.bounds()
@@ -268,13 +262,11 @@ class TravelPanel(QScrollArea):
                 else ""
             )
             + (
-                "\nNo registered source. Open Devices and transfer to register your phone first."
+                "\nNo shared phone history yet. Enable travel sharing and sync your shared folder."
                 if not source
-                else "\nThis source is revoked. Existing history remains available; review it in Devices and transfer."
+                else "\nThis source is revoked. Existing history remains available."
                 if self.controller.metrics_repository.source(source).revoked
-                else "\nLocation receipt is off. Open Location permission and retention to review access. Existing history remains available."
-                if not enabled
-                else "\nNo samples in this period. Try another date or device, or import a location file. Check phone recording and sync if you expected new samples."
+                else "\nNo samples in this period. Try another date or device, or sync the shared folder. Check phone recording and sharing if you expected new samples."
                 if not count
                 else ""
             )
@@ -304,15 +296,17 @@ class TravelPanel(QScrollArea):
         if (
             source
             and self.owner.confirm(
-                "Location history permission",
-                f"{'Allow' if self.approved.isChecked() else 'Stop'} receiving location history for this device and keep {self.retention.value()} days? Shortening retention permanently deletes older coordinates. Existing files and phone history are separate copies.",
+                "Location history retention",
+                f"Keep {self.retention.value()} days of history for this source? Shortening retention permanently deletes older coordinates. Existing files and phone history are separate copies.",
             )
             == QMessageBox.StandardButton.Yes
         ):
             self.controller.location_repository.configure(
-                source, enabled=self.approved.isChecked(), retention_days=self.retention.value()
+                source,
+                enabled=self.controller.location_repository.permission(source)[0],
+                retention_days=self.retention.value(),
             )
-            self.owner.status.setText("Location permission and retention saved on this PC.")
+            self.owner.status.setText("Location retention saved on this PC.")
 
     def map_allowed(self):
         return bool(

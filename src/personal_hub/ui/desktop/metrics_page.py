@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QDate, QEvent, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QPainter, QPen
-from PySide6.QtNetwork import QNetworkInterface
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -25,10 +22,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -40,109 +34,17 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
-from personal_hub.cloud_relay.transport import RelayError
-from personal_hub.metrics.contracts import MetricDefinition, MetricSource
+from personal_hub.metrics.contracts import MetricDefinition
 from personal_hub.metrics.files import (
     MAX_FILE,
-    decrypt_snapshot,
-    encrypt_snapshot,
-    export_snapshots,
-    import_snapshot,
     parse_file,
 )
-from personal_hub.metrics.receiver import ReceiverStartError
 from personal_hub.ui.desktop.controls import (
     WheelSafeComboBox,
     WheelSafeDateEdit,
-    WheelSafeSpinBox,
 )
 from personal_hub.ui.desktop.readable import SummaryCards
 from personal_hub.ui.desktop.status_label import StatusLabel
-
-
-def local_receiver_interfaces():
-    """List active private IPv4 interfaces locally, without DNS or probing peers."""
-    choices = set()
-    for interface in QNetworkInterface.allInterfaces():
-        flags = interface.flags()
-        if not flags & QNetworkInterface.InterfaceFlag.IsUp:
-            continue
-        if flags & QNetworkInterface.InterfaceFlag.IsLoopBack:
-            continue
-        for entry in interface.addressEntries():
-            address = entry.ip().toString()
-            try:
-                parsed = ipaddress.IPv4Address(address)
-            except ipaddress.AddressValueError:
-                continue
-            if parsed.is_private and not (
-                parsed.is_loopback or parsed.is_unspecified or parsed.is_link_local
-            ):
-                choices.add((interface.humanReadableName(), address))
-    return sorted(choices)[:64]
-
-
-class MetricPermissionsDialog(QDialog):
-    """Choose only known metrics, with the source contract's selection bounds."""
-
-    def __init__(self, definitions, selected, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Permitted metrics")
-        self.resize(540, 380)
-        layout = QVBoxLayout(self)
-        for text in (
-            "Choose the metrics this source may send. Check all that apply.",
-            "Android Companion sends Steps. Custom metrics appear here after you define "
-            "or import them and need a compatible sender.",
-        ):
-            label = QLabel(text)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setWordWrap(True)
-            layout.addWidget(label)
-        self.metrics = QListWidget()
-        self.metrics.setAccessibleName("Permitted metrics; check one or more")
-        self.metrics.setMinimumHeight(140)
-        for definition in definitions:
-            item = QListWidgetItem(
-                f"{definition.name} ({definition.unit})\nMetric ID: {definition.metric_id}"
-            )
-            item.setData(Qt.ItemDataRole.UserRole, definition.metric_id)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(
-                Qt.CheckState.Checked
-                if definition.metric_id in selected
-                else Qt.CheckState.Unchecked
-            )
-            self.metrics.addItem(item)
-        layout.addWidget(self.metrics)
-        note = QLabel(
-            "Travel history has separate permissions in the Travel history tab. "
-            "Phone screen time stays on the phone."
-        )
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        self.selection_status = QLabel()
-        layout.addWidget(self.selection_status)
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
-        )
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
-        self.metrics.itemChanged.connect(self.update_selection)
-        self.update_selection()
-
-    def selected_metrics(self):
-        return tuple(
-            self.metrics.item(index).data(Qt.ItemDataRole.UserRole)
-            for index in range(self.metrics.count())
-            if self.metrics.item(index).checkState() == Qt.CheckState.Checked
-        )
-
-    def update_selection(self, *_):
-        count = len(self.selected_metrics())
-        self.selection_status.setText(f"{count} selected. Choose 1–64 metrics.")
-        self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(1 <= count <= 64)
 
 
 class MeasurementValues(QTabWidget):
@@ -301,9 +203,8 @@ class MetricsPage(QWidget):
         super().__init__(parent)
         self.controller = self.receiver = None
         self.private = self.locked = False
-        self.want_receiver = False
         self.dialogs = []
-        self.setAccessibleName("Personal metrics and device transfer")
+        self.setAccessibleName("Personal metrics and shared-folder history")
         layout = QVBoxLayout(self)
         heading = QLabel("Metrics")
         heading.setObjectName("pageTitle")
@@ -350,9 +251,7 @@ class MetricsPage(QWidget):
         self.start.setCalendarPopup(True)
         self.end.setCalendarPopup(True)
         self.button(overview, "Use selected source for summaries", self.primary)
-        self.summary = QLabel(
-            "No measurements. Open Devices and transfer to register a source or import readings."
-        )
+        self.summary = QLabel("No measurements. Set up Shared folder to receive phone history.")
         self.summary.setObjectName("readingSummaryValue")
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         self.summary.setWordWrap(True)
@@ -368,149 +267,29 @@ class MetricsPage(QWidget):
         self.button(maintenance, "Preview deletion in selected range", self.delete_history)
         self.button(maintenance, "Allow re-import of a deleted record", self.restore)
 
-        transfer = self.tab("Devices and transfer")
-        devices = self.group(transfer, "Registered devices and sources")
-        intro = QLabel(
-            "Select a row to manage that source. Phone counting and Health Connect can have "
-            "separate source IDs on the same phone. Approval does not indicate online status."
+        transfer = self.tab("Shared folder")
+        shared = self.group(transfer, "Phone and PC history")
+        note = QLabel(
+            "Choose the same shared folder and protection on your phone, laptop and desktop. "
+            "On Android, open Settings → Direct shared-folder upload and select the phone data "
+            "to share. On each PC, enable the matching categories in Settings → Device sync. "
+            "Sources appear automatically after folder sync. No device registration is needed."
         )
-        intro.setWordWrap(True)
-        devices.addWidget(intro)
-        self.device_search = QLineEdit()
-        self.device_search.setPlaceholderText("Search by name, source ID or metric…")
-        self.device_search.setAccessibleName("Search registered devices and sources")
-        self.device_search.setClearButtonEnabled(True)
-        devices.addWidget(self.device_search)
-        self.device_count = QLabel()
-        self.device_count.setTextFormat(Qt.TextFormat.PlainText)
-        self.device_count.setWordWrap(True)
-        devices.addWidget(self.device_count)
-        self.devices = QTableWidget(0, 6)
-        self.devices.setHorizontalHeaderLabels(
-            ("Name", "Source ID", "Status", "Permitted metrics", "Travel", "Last metrics received")
-        )
-        self.devices.setAccessibleName("Registered devices and sources")
-        self.devices.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.devices.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.devices.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.devices.verticalHeader().hide()
-        self.devices.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.devices.horizontalHeader().setStretchLastSection(True)
-        for column, width in enumerate((150, 210, 90, 160, 110, 210)):
-            self.devices.setColumnWidth(column, width)
-        self.devices.setMinimumHeight(220)
-        devices.addWidget(self.devices)
-        self._selected_device_id = None
-        self.device_status = QLabel()
-        self.device_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.device_status.setWordWrap(True)
-        devices.addWidget(self.device_status)
-        self.receiver_state = QLabel("LAN receiver: Disabled")
-        self.receiver_state.setWordWrap(True)
-        self.receiver_state.setAccessibleName("LAN receiver status")
-        self.receiver_state.setTextFormat(Qt.TextFormat.PlainText)
-        devices.addWidget(self.receiver_state)
-        self.button(devices, "Register source and permitted metrics", self.enroll)
-        self.copy_device_button = self.button(
-            devices, "Copy selected source ID", self.copy_device_id
-        )
-        self.permissions_button = self.button(
-            devices, "Edit selected source permissions", self.permissions
-        )
-        self.mobile_button = self.button(
-            devices, "Desktop access for companion…", self.mobile_permissions
-        )
-        self.travel_button = self.button(
-            devices, "Review travel permissions", self.review_device_travel
-        )
-        self.revoke_button = self.button(devices, "Revoke selected source", self.revoke)
-        self.delete_device_button = self.button(
-            devices, "Delete selected device and history…", self.delete_device
-        )
-        cloud = self.group(transfer, "Encrypted cloud relay")
-        cloud_note = QLabel(
-            "Sync steps and separately approved travel across Wi-Fi or cellular. "
-            "Deploy your private HTTPS relay first; no public PC port is needed. "
-            "The relay stores encrypted batches for up to 30 days. Phone screen time stays local."
-        )
-        cloud_note.setWordWrap(True)
-        cloud.addWidget(cloud_note)
-        self.cloud_status = QLabel("Cloud relay: Not configured")
-        self.cloud_status.setWordWrap(True)
-        self.cloud_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.cloud_status.setAccessibleName("Encrypted cloud relay status")
-        cloud.addWidget(self.cloud_status)
-        self.cloud_auto = QCheckBox("Check automatically every minute")
-        self.cloud_auto.setAccessibleName("Check cloud relay automatically every minute")
-        self.cloud_auto.toggled.connect(self.save_cloud_auto)
-        cloud.addWidget(self.cloud_auto)
-        self.button(cloud, "Connect selected source…", self.connect_cloud)
-        self.button(cloud, "Check relay now", self.poll_cloud)
-        self.button(cloud, "Disconnect selected source…", self.disconnect_cloud)
-        self.cloud_pairing = QPlainTextEdit()
-        self.cloud_pairing.setReadOnly(True)
-        self.cloud_pairing.setMaximumHeight(110)
-        self.cloud_pairing.setAccessibleName("Private cloud relay pairing string")
-        cloud.addWidget(self.cloud_pairing)
-        network = self.group(transfer, "Local network pairing")
-        self.host = QLineEdit("127.0.0.1")
-        self.host.setAccessibleName("Local receiving interface IP address")
-        self.network_interface = WheelSafeComboBox()
-        self.network_interface.setSizeAdjustPolicy(
-            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.network_interface.setMinimumContentsLength(12)
-        self.network_interface.setAccessibleName("PC network interface for Android transfer")
-        self.network_interface.activated.connect(self.choose_network_interface)
-        self.port = WheelSafeSpinBox()
-        self.port.setRange(1024, 65535)
-        self.port.setValue(8765)
-        self.port.setAccessibleName("Metrics receiver port")
-        network_hint = QLabel(
-            "For Android, choose this PC's Wi-Fi or Ethernet address and connect both devices "
-            "to the same network. 127.0.0.1 works only on this PC."
-        )
-        network_hint.setWordWrap(True)
-        network.addWidget(network_hint)
-        network_form = QFormLayout()
-        network_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-        network_form.addRow("PC network interface", self.network_interface)
-        network_form.addRow("Receiving address", self.host)
-        network_form.addRow("Port", self.port)
-        network.addLayout(network_form)
-        self.button(network, "Refresh network addresses", self.refresh_network_interfaces)
-        self.button(network, "Start LAN receiver", self.start_receiver)
-        self.button(network, "Stop LAN receiver", self.stop_receiver)
-        self.receiver_startup = QCheckBox("Start receiver when Hub opens")
-        self.receiver_startup.setAccessibleName("Start LAN receiver automatically when Hub opens")
-        self.receiver_startup.toggled.connect(self.save_receiver_startup)
-        network.addWidget(self.receiver_startup)
-        explanation = QLabel(
-            "Pair once: saved phone credentials survive restarts. Keep Hub running on the "
-            "same network for automatic phone sync. Network pause and lock stop the receiver. "
-            "Changing the PC address or port requires updating the phone connection."
-        )
-        explanation.setWordWrap(True)
-        network.addWidget(explanation)
-        self.pair_button = self.button(network, "Create five-minute pairing string", self.pair)
-        self.pairing = QPlainTextEdit()
-        self.pairing.setReadOnly(True)
-        self.pairing.setAccessibleName("Private single-use device pairing string")
-        self.pairing.setMaximumHeight(110)
-        network.addWidget(self.pairing)
-        snapshots = self.group(transfer, "Encrypted snapshot files")
-        self.button(snapshots, "Import encrypted snapshot file", self.snapshot_import)
-        self.button(snapshots, "Import snapshots from folder", self.folder_import)
-        self.export_button = self.button(
-            snapshots, "Export encrypted source snapshots", self.snapshot_export
-        )
+        note.setWordWrap(True)
+        shared.addWidget(note)
+        self.folder_status = QLabel()
+        self.folder_status.setWordWrap(True)
+        self.folder_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.folder_status.setAccessibleName("Shared-folder history status")
+        shared.addWidget(self.folder_status)
+        self.button(shared, "Open shared-folder settings", self.open_folder_settings)
 
         custom = self.tab("Custom metrics and files")
         self.button(custom, "Define numeric metric or timed session", self.define)
         self.button(custom, "Import measurement JSON", lambda: self.raw_import(False))
         self.button(custom, "Import measurement CSV", lambda: self.raw_import(True))
         custom_hint = QLabel(
-            "Custom senders use the same paired HTTPS API as Android. See the metrics guide."
+            "Custom files use the source selected in Overview. Phone history arrives through Shared folder."
         )
         custom_hint.setWordWrap(True)
         custom.addWidget(custom_hint)
@@ -530,9 +309,6 @@ class MetricsPage(QWidget):
             control.currentIndexChanged.connect(self.refresh)
         for control in (self.start, self.end):
             control.dateChanged.connect(self.refresh)
-        self.devices.itemSelectionChanged.connect(self.device_selected)
-        self.device_search.textChanged.connect(lambda: self.refresh_devices())
-        self.device_selected()
         self.timer = QTimer(self)
         self.timer.setInterval(5000)
         self.timer.timeout.connect(self.tick)
@@ -605,16 +381,6 @@ class MetricsPage(QWidget):
         self.daily_label = SummaryCards()
         self.daily_label.setAccessibleName("Selected personal metrics for this day")
         daily.layout().insertWidget(2, self.daily_label)
-        self.host.setText(controller.settings_repository.get("metrics.host", "127.0.0.1"))
-        self.port.setValue(controller.settings_repository.get("metrics.port", 8765))
-        self.want_receiver = controller.settings_repository.get("metrics.receiver_startup", False)
-        with QSignalBlocker(self.receiver_startup):
-            self.receiver_startup.setChecked(self.want_receiver)
-        self.refresh_network_interfaces()
-        with QSignalBlocker(self.cloud_auto):
-            self.cloud_auto.setChecked(
-                controller.settings_repository.get("cloud_relay.automatic", False)
-            )
         self.timer.start()
         self.refresh()
 
@@ -624,12 +390,6 @@ class MetricsPage(QWidget):
         try:
             handler()
             self.refresh()
-        except ReceiverStartError as error:
-            self.refresh_devices()
-            self.receiver_state.setText(f"LAN receiver: {self.receiver.status}")
-            self.status.setText(str(error))
-        except RelayError as error:
-            self.status.setText(str(error))
         except (ValueError, KeyError, OSError, RuntimeError, ArithmeticError, SQLAlchemyError):
             self.status.setText(
                 "Could not complete this action. Check the source, permissions, file format, and connection."
@@ -698,9 +458,6 @@ class MetricsPage(QWidget):
         elif was_private and self.combined.service:
             self.combined.reload_saved()
             self.combined.load()
-        self.pairing.clear()
-        self.cloud_pairing.clear()
-        self.cloud_status.clear()
         if self.controller:
             if hasattr(self.controller, "mobile_workspace"):
                 self.controller.mobile_workspace.hidden = private
@@ -716,19 +473,13 @@ class MetricsPage(QWidget):
                 dialog.reject()
             self.summary.clear()
             self.values.clear()
-            self.device_status.clear()
-            self.device_count.clear()
-            self.receiver_state.clear()
             self.status.clear()
             self.trend.points = []
             self.trend.update()
-            for combo in (self.metric_choice, self.source, self.device_search):
+            self.folder_status.clear()
+            for combo in (self.metric_choice, self.source):
                 with QSignalBlocker(combo):
                     combo.clear()
-            with QSignalBlocker(self.devices):
-                self.devices.setRowCount(0)
-            self._selected_device_id = None
-            self.device_selected()
             if hasattr(self, "daily_label"):
                 self.daily_label.clear()
             if self.receiver:
@@ -745,28 +496,44 @@ class MetricsPage(QWidget):
         if not self.controller or self.controller.is_closed:
             self.timer.stop()
             return
-        relay = self.controller.metrics_cloud_relay
-        if relay:
-            if relay.unavailable():
-                relay.pause()
-            elif self.controller.settings_repository.get("cloud_relay.automatic", False):
-                relay.start()
-            if not self.private:
-                self.cloud_status.setText(relay.status)
-                self.cloud_pairing.setPlainText(relay.pairing_text())
-                with QSignalBlocker(self.cloud_auto):
-                    self.cloud_auto.setChecked(
-                        self.controller.settings_repository.get("cloud_relay.automatic", False)
-                    )
-        if self.receiver and self.receiver.blocked():
-            if self.receiver.status == "Receiving":
-                self.receiver.stop()
-        elif self.want_receiver and self.receiver and self.receiver.status != "Receiving":
-            self.safe(self.start_receiver)
         if not self.private:
             self.safe(self.refresh)
             if self.travel.isVisible():
                 self.safe(self.travel.refresh)
+
+    def open_folder_settings(self):
+        window = self.window()
+        if hasattr(window, "show_destination"):
+            window.show_destination("Settings")
+
+    def refresh_folder_status(self):
+        status = self.controller.sync_status()
+        if status.last_error:
+            text = f"Shared-folder sync needs attention: {status.last_error}"
+        elif not status.enabled:
+            text = "Choose and save your shared folder in Settings → Sync across devices."
+        elif status.last_sync_at:
+            stamp = status.last_sync_at.astimezone(
+                ZoneInfo(self.controller.settings.default_timezone)
+            ).strftime("%Y-%m-%d %H:%M %Z")
+            text = f"Last folder exchange: {stamp} · {status.remote_device_count} other device(s)."
+        else:
+            text = "Folder configured. Choose Sync now in Settings for the first exchange."
+        selected = self.controller.history_sync.selected()
+        categories = [
+            name
+            for collection, name in (
+                ("measurements", "Steps and metrics"),
+                ("phone_usage", "Phone app usage"),
+                ("locations", "Travel history"),
+            )
+            if collection in selected
+        ]
+        text += "\nReceiving: " + (
+            ", ".join(categories) if categories else "No phone history categories enabled"
+        )
+        text += "\nReview steps in Overview, phone apps in Screen time → Usage by device, and routes in Travel history."
+        self.folder_status.setText(text)
 
     def populate(self, combo, items):
         selected = combo.currentData()
@@ -777,153 +544,14 @@ class MetricsPage(QWidget):
             index = combo.findData(selected)
             combo.setCurrentIndex(index if index >= 0 else 0)
 
-    def selected_device_id(self):
-        rows = self.devices.selectionModel().selectedRows()
-        return self.devices.item(rows[0].row(), 0).data(Qt.ItemDataRole.UserRole) if rows else None
-
-    def received_time(self, source):
-        if source.last_received_at is None:
-            return "Never"
-        zone = ZoneInfo(self.controller.settings.default_timezone)
-        return source.last_received_at.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
-
-    def refresh_devices(self, sources=None, definitions=None, *, select_source=None):
-        if self.private or not self.controller or self.controller.is_closed:
-            return
-        repo = self.controller.metrics_repository
-        sources = repo.sources() if sources is None else sources
-        definitions = repo.definitions() if definitions is None else definitions
-        names = {definition.metric_id: definition.name for definition in definitions}
-        selected = select_source or self.selected_device_id()
-        query = self.device_search.text().strip().casefold()
-        rows = []
-        for source in sorted(
-            sources, key=lambda source: (source.name.casefold(), source.source_id)
-        ):
-            travel, _ = self.controller.location_repository.permission(source.source_id)
-            metrics = ", ".join(names.get(metric, metric) for metric in source.metric_ids)
-            values = (
-                source.name,
-                source.source_id,
-                "Revoked"
-                if source.revoked
-                else "Shared history"
-                if source.history_only
-                else "Approved",
-                metrics,
-                "Blocked" if source.revoked else "Allowed" if travel else "Not allowed",
-                self.received_time(source),
-            )
-            if query and query not in " ".join((*values, *source.metric_ids)).casefold():
-                continue
-            rows.append((source.source_id, values))
-        with QSignalBlocker(self.devices):
-            self.devices.setRowCount(len(rows))
-            for row, (source_id, values) in enumerate(rows):
-                for column, value in enumerate(values):
-                    item = self.devices.item(row, column)
-                    if item is None:
-                        item = QTableWidgetItem()
-                        self.devices.setItem(row, column, item)
-                    item.setText(value)
-                    item.setToolTip(value)
-                    item.setData(Qt.ItemDataRole.UserRole, source_id)
-            row = next((index for index, (sid, _) in enumerate(rows) if sid == selected), 0)
-            if rows:
-                self.devices.selectRow(row)
-            self.devices.resizeRowsToContents()
-        approved = sum(not source.revoked for source in sources)
-        self.device_count.setText(
-            f"{len(rows)} of {len(sources)} sources · {approved} approved · "
-            f"{len(sources) - approved} revoked"
-            if rows
-            else "No matching sources. Clear the search to see all registered sources."
-            if sources
-            else "No registered sources. Register a source or import an encrypted snapshot to begin."
-        )
-        self.device_selected()
-
-    def device_selected(self):
-        identifier = self.selected_device_id()
-        if identifier != self._selected_device_id:
-            self.pairing.clear()
-            self.cloud_pairing.clear()
-            if self.controller and self.controller.metrics_cloud_relay:
-                self.controller.metrics_cloud_relay.clear_pairing()
-            self._selected_device_id = identifier
-        source = (
-            self.controller.metrics_repository.source(identifier)
-            if identifier and self.controller and not self.private
-            else None
-        )
-        active = source is not None and not source.revoked
-        self.copy_device_button.setEnabled(source is not None)
-        self.permissions_button.setEnabled(active)
-        self.mobile_button.setEnabled(active)
-        self.travel_button.setEnabled(source is not None)
-        self.revoke_button.setEnabled(active)
-        self.delete_device_button.setEnabled(source is not None)
-        self.export_button.setEnabled(source is not None)
-        self.pair_button.setEnabled(
-            active
-            and self.receiver is not None
-            and self.receiver.status == "Receiving"
-            and not self.receiver.blocked()
-        )
-        if source:
-            mobile = getattr(self.controller, "mobile_workspace", None)
-            grant = mobile.permissions(identifier) if mobile else {}
-            mobile_status = (
-                f"Read {'allowed' if grant.get('read') else 'off'} · "
-                f"Capture {'allowed' if grant.get('capture') else 'off'}"
-            )
-            enabled, days = self.controller.location_repository.permission(identifier)
-            travel = (
-                "Blocked (source revoked)"
-                if source.revoked
-                else "Allowed"
-                if enabled
-                else "Not allowed"
-            )
-            self.device_status.setText(
-                f"Selected: {source.name}\nSource ID: {identifier}\n"
-                f"Permitted metric IDs: {', '.join(source.metric_ids)}\n"
-                f"Travel: {travel} · Location retention: {days} days\n"
-                f"Reporting timezone: {source.reporting_timezone or 'Not reported'}\n"
-                f"Last metrics received: {self.received_time(source)}"
-                f"\nCompanion desktop access: {mobile_status}"
-            )
-        else:
-            self.device_status.clear()
-
-    def copy_device_id(self):
-        identifier = self.selected_device_id()
-        if identifier:
-            QApplication.clipboard().setText(identifier)
-
-    def review_device_travel(self):
-        identifier = self.selected_device_id()
-        if identifier:
-            self.travel.refresh()
-            self.travel.source.setCurrentIndex(self.travel.source.findData(identifier))
-            self.tabs.setCurrentWidget(self.travel)
-
     def refresh(self, *_):
         if self.private or not self.controller or self.controller.is_closed:
             return
         repo = self.controller.metrics_repository
-        receiver_status = (
-            "Paused or locked"
-            if self.receiver and self.receiver.blocked()
-            else self.receiver.status
-            if self.receiver
-            else "Unavailable"
-        )
-        self.receiver_state.setText(f"LAN receiver: {receiver_status}")
+        self.refresh_folder_status()
         definitions = repo.definitions()
         self.populate(self.metric_choice, [(d.name, d.metric_id) for d in definitions])
         sources = repo.sources()
-        self.refresh_devices(sources, definitions)
         metric = self.metric_choice.currentData()
         self.populate(
             self.source,
@@ -947,7 +575,7 @@ class MetricsPage(QWidget):
             f"{summary.value:g} {summary.unit} · {summary.count} records"
             if summary.value is not None
             else "No measurements for this metric, source and date range. Try another source or "
-            "date range, or open Devices and transfer to register a source and import readings."
+            "date range, or check Shared folder for setup and sync status."
         )
         source_by_id = {source.source_id: source for source in sources}
         selected_source = source_by_id.get(summary.source_id)
@@ -1031,26 +659,6 @@ class MetricsPage(QWidget):
         )
         self.status.setText("Selected source saved for summaries on this device.")
 
-    def enroll(self):
-        name = self.ask("Source display name")
-        if not name:
-            return
-        identifier = self.ask("Source ID (use this same ID on your device)", uuid4().hex)
-        if not identifier:
-            return
-        allowed = self.choose_metrics(("steps",))
-        if allowed:
-            self.controller.metrics_repository.enroll(
-                MetricSource(
-                    source_id=identifier,
-                    name=name,
-                    metric_ids=allowed,
-                ),
-                replace_deleted=True,
-            )
-            self.device_search.clear()
-            self.refresh_devices(select_source=identifier)
-
     def define(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("Define a personal metric")
@@ -1121,249 +729,6 @@ class MetricsPage(QWidget):
             self.dialogs.remove(dialog)
             dialog.deleteLater()
 
-    def choose_metrics(self, selected):
-        if self.private:
-            return None
-        dialog = MetricPermissionsDialog(
-            self.controller.metrics_repository.definitions(), selected, self
-        )
-        self.dialogs.append(dialog)
-        try:
-            return dialog.selected_metrics() if dialog.exec() else None
-        finally:
-            self.dialogs.remove(dialog)
-            dialog.deleteLater()
-
-    def mobile_permissions(self):
-        source = self.selected_device_id()
-        workspace = getattr(self.controller, "mobile_workspace", None)
-        if not source or workspace is None or self.private or self.locked:
-            return
-        current = workspace.permissions(source)
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Companion desktop access")
-        dialog.resize(600, 400)
-        layout = QVBoxLayout(dialog)
-        explanation = QLabel(
-            "Pair this source first, then approve access here. Read access includes tasks, "
-            "calendar, alerts, news, message previews, source health, private reflections, app/site usage, metrics, saved places "
-            "and travel coordinates. The phone keeps encrypted offline copies for up to seven "
-            "days. Revocation stops future transfers; clear downloaded data on the phone to "
-            "erase existing copies. Capture creates local tasks, progress and reflections. "
-            "No provider accounts or credentials are shared. Internet relay is not used."
-        )
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
-        read = QCheckBox("Allow reading desktop tracking and logging data")
-        capture = QCheckBox("Allow sending new tasks, progress and reflections")
-        read.setChecked(current["read"])
-        capture.setChecked(current["capture"])
-        layout.addWidget(read)
-        layout.addWidget(capture)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        self.dialogs.append(dialog)
-        try:
-            if (
-                dialog.exec() == QDialog.DialogCode.Accepted
-                and not self.private
-                and not self.locked
-            ):
-                workspace.configure(source, read=read.isChecked(), capture=capture.isChecked())
-                self.device_selected()
-        finally:
-            self.dialogs.remove(dialog)
-            dialog.deleteLater()
-
-    def permissions(self):
-        source = self.controller.metrics_repository.source(self.selected_device_id())
-        if source:
-            allowed = self.choose_metrics(source.metric_ids)
-            if allowed:
-                self.controller.metrics_repository.update_permissions(source.source_id, allowed)
-
-    def start_receiver(self):
-        if self.receiver is None:
-            raise ValueError("receiver unavailable")
-        self.want_receiver = False
-        self.pairing.clear()
-        self.receiver.start(self.host.text().strip(), self.port.value())
-        self.port.setValue(self.receiver.port)
-        self.want_receiver = True
-        self.controller.settings_repository.set("metrics.host", self.host.text().strip())
-        self.controller.settings_repository.set("metrics.port", self.receiver.port)
-        message = f"Receiving on {self.host.text()}:{self.receiver.port}. "
-        if ipaddress.ip_address(self.receiver.host).is_loopback:
-            message += "This address works only on this PC. For Android, choose a Wi-Fi or Ethernet address and start again."
-        else:
-            message += (
-                "Previously paired phones can sync automatically. For a new phone, select "
-                "its source and create a pairing string."
-            )
-        self.status.setText(message)
-
-    def save_receiver_startup(self, enabled):
-        if not self.controller or self.private:
-            return
-        self.controller.settings_repository.set("metrics.receiver_startup", enabled)
-        if enabled:
-            self.want_receiver = True
-            if (
-                self.receiver
-                and not self.receiver.blocked()
-                and self.receiver.status != "Receiving"
-            ):
-                self.safe(self.start_receiver)
-
-    def refresh_network_interfaces(self):
-        with QSignalBlocker(self.network_interface):
-            self.network_interface.clear()
-            self.network_interface.addItem("Choose Wi-Fi or Ethernet address…", None)
-            for name, address in local_receiver_interfaces():
-                self.network_interface.addItem(f"{name} — {address}", address)
-
-    def choose_network_interface(self, index):
-        address = self.network_interface.itemData(index)
-        if address:
-            self.host.setText(address)
-
-    def stop_receiver(self):
-        self.want_receiver = False
-        self.controller.settings_repository.set("metrics.receiver_startup", False)
-        with QSignalBlocker(self.receiver_startup):
-            self.receiver_startup.setChecked(False)
-        if self.receiver:
-            self.receiver.stop()
-        self.pairing.clear()
-        self.status.setText("LAN receiver stopped")
-
-    def pair(self):
-        self.pairing.setPlainText(self.receiver.enrollment(self.selected_device_id()))
-        if ipaddress.ip_address(self.receiver.host).is_loopback:
-            self.status.setText(
-                "This pairing string works only on this PC. For Android, choose a Wi-Fi or "
-                "Ethernet address, start the receiver again, and create a new pairing string."
-            )
-        else:
-            self.status.setText(
-                "Paste this new pairing string into Android and pair within five minutes, "
-                "then select Paired local network and Sync now. If connection is blocked, "
-                "check Windows Firewall access for Hub on your private network."
-            )
-
-    def revoke(self):
-        identifier = self.selected_device_id()
-        if not identifier:
-            return
-        if self.receiver:
-            self.receiver.revoke(identifier)
-        else:
-            self.controller.metrics_repository.revoke(identifier)
-        self.pairing.clear()
-        relay = self.controller.metrics_cloud_relay
-        if relay:
-            relay.clear_pairing()
-            if not relay.unavailable():
-                relay.submit("poll")
-
-    def delete_device(self):
-        identifier = self.selected_device_id()
-        if not identifier or self.private:
-            return
-        repo = self.controller.metrics_repository
-        source = repo.source(identifier)
-        if source is None:
-            return
-        counts = repo.delete_source(identifier)
-        if (
-            self.confirm(
-                "Delete device and local history",
-                f"Delete {source.name} ({identifier}) from this PC?\n\n"
-                f"This removes its registration and pairing, {counts['metrics']:,} metric records "
-                f"and {counts['locations']:,} location samples, plus {counts.get('phone_usage', 0):,} "
-                "phone app totals. This cannot be undone here.\n\n"
-                "The phone, exported files and existing backups keep their copies. "
-                "Old imports stay blocked. To use this source ID again, register it explicitly "
-                "and pair it again.\n\nUse Revoke instead to keep its history.",
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
-            return
-        if self.private:
-            return
-        if self.receiver:
-            self.receiver.delete_source(identifier)
-        else:
-            repo.delete_source(identifier, apply=True)
-        self.pairing.clear()
-        self.travel.stop_map()
-        relay = self.controller.metrics_cloud_relay
-        if relay:
-            relay.clear_pairing()
-            if not relay.unavailable():
-                relay.submit("poll")
-        self.travel.refresh()
-        self.status.setText("Device and its metric and travel history deleted from this PC.")
-
-    def save_cloud_auto(self, enabled):
-        if not self.controller or self.private:
-            return
-        self.controller.settings_repository.set("cloud_relay.automatic", enabled)
-        relay = self.controller.metrics_cloud_relay
-        if enabled and relay and not relay.unavailable():
-            relay.submit("poll")
-        elif relay:
-            relay.pause()
-
-    def connect_cloud(self):
-        relay = self.controller.metrics_cloud_relay
-        source = self.selected_device_id()
-        active = self.controller.metrics_repository.source(source) if source else None
-        if not relay or not active or active.revoked:
-            raise ValueError("select an active registered source")
-        if (
-            self.confirm(
-                "Enable encrypted cloud delivery",
-                "Send this source's encrypted steps and separately approved travel through your "
-                "relay? Its operator can see IP addresses, timing and batch sizes. The phone keeps "
-                "records until this PC confirms import. Keep the pairing string private; it "
-                "contains the source's encryption key and upload credential.",
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
-            return
-        origin = self.ask("Public HTTPS relay URL")
-        if not origin:
-            return
-        admin = self.ask("Relay admin token (used once; not saved)", secret=True)
-        if not admin or self.private:
-            return
-        relay.submit("provision", source, origin.strip(), admin.strip())
-        self.status.setText("Connecting relay. Its pairing string will appear below when ready.")
-
-    def poll_cloud(self):
-        if self.controller.metrics_cloud_relay:
-            self.controller.metrics_cloud_relay.submit("poll")
-
-    def disconnect_cloud(self):
-        source = self.selected_device_id()
-        relay = self.controller.metrics_cloud_relay
-        if (
-            source
-            and relay
-            and self.confirm(
-                "Disconnect encrypted relay",
-                "Delete this source's relay mailbox, queued ciphertext and pairing credentials? "
-                "History already on the PC or phone is retained. Reconnect and pair again to resume.",
-            )
-            == QMessageBox.StandardButton.Yes
-        ):
-            relay.submit("disconnect", source)
-
     def read_file(self, path, maximum=MAX_FILE):
         with Path(path).open("rb") as stream:
             data = stream.read(maximum + 1)
@@ -1371,69 +736,18 @@ class MetricsPage(QWidget):
             raise ValueError("file too large")
         return data
 
-    def confirm_snapshot(self, data, passphrase):
-        snapshot = decrypt_snapshot(data, passphrase)
-        repo = self.controller.metrics_repository
-        if repo.source(snapshot.source.source_id) is None:
-            text = (
-                f"Approve {snapshot.source.name} ({snapshot.source.source_id})?\nMetrics: {', '.join(snapshot.source.metric_ids)}\nRecords: {sum(len(b.records) for b in snapshot.batches)}\nDefinitions: "
-                + ", ".join(f"{d.name}: {d.unit}, {d.aggregation}" for d in snapshot.definitions)
-            )
-            if self.confirm("Approve snapshot source", text) != QMessageBox.StandardButton.Yes:
-                return
-            for definition in snapshot.definitions:
-                repo.define(definition)
-            repo.enroll(snapshot.source)
-        self.show_import_result(import_snapshot(repo, snapshot))
-
     def show_import_result(self, result):
         self.status.setText(
             f"Import complete · Saved: {result['accepted']} · Unchanged: {result['unchanged']} · "
             f"Skipped previously deleted: {result['suppressed']}. Review in Overview."
         )
 
-    def snapshot_import(self):
-        path = self.choose_file("Import encrypted metrics", pattern="Metrics (*.phmetrics)")
-        if path:
-            passphrase = self.ask("Snapshot passphrase", secret=True)
-            if passphrase:
-                self.confirm_snapshot(self.read_file(path), passphrase)
-
-    def folder_import(self):
-        directory = self.choose_file("Metrics folder", directory=True)
-        if not directory:
-            return
-        passphrase = self.ask("Snapshot passphrase", secret=True)
-        if passphrase:
-            paths = sorted(Path(directory).glob("*.phmetrics"))
-            if len(paths) > 100:
-                raise ValueError("import at most 100 files per folder operation")
-            for path in paths:
-                self.confirm_snapshot(self.read_file(path), passphrase)
-
-    def snapshot_export(self):
-        identifier = self.selected_device_id()
-        if not identifier:
-            return
-        path = self.choose_file(
-            "Export encrypted metrics", save=True, pattern="Metrics (*.phmetrics)"
-        )
-        if not path:
-            return
-        passphrase = self.ask("Export passphrase (at least 12 characters)", secret=True)
-        if passphrase:
-            for index, snapshot in enumerate(
-                export_snapshots(self.controller.metrics_repository, identifier), 1
-            ):
-                target = Path(path).with_name(f"{Path(path).stem}-{index:04d}.phmetrics")
-                with target.open("xb") as stream:
-                    stream.write(encrypt_snapshot(snapshot, passphrase))
-            self.status.setText("Encrypted snapshot parts exported.")
-
     def raw_import(self, csv_mode):
-        source = self.selected_device_id()
+        source = self.source.currentData() or self.controller.metrics_repository.primary(
+            self.metric_choice.currentData()
+        )
         if not source:
-            raise ValueError("register a source first")
+            raise ValueError("select an imported source in Overview first")
         path = self.choose_file("Import measurements")
         if not path:
             return

@@ -1,5 +1,15 @@
 # Personal Hub release runbook
 
+December 12, 2026 shared-folder-only update: current phone setup uses the shared folder in
+[Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md). Metrics → Shared folder replaces
+Devices and transfer. Registration, pairing, per-source upload permission controls and paired
+desktop review are retired from the current UI; LAN/cloud automatic delivery no longer starts.
+Existing source identities, history, credentials and backend compatibility remain local. Folder
+imports require the phone share choices and matching PC history categories. Companion 0.8.5
+(versionCode 17) fixes slash-containing step hashes, and Windows reads verified 0.8.4 hashes.
+Older transport setup instructions below describe the previous releases.
+
+
 November 30, 2026 shared-device gate: follow `PERSONAL_HUB_DEVICE_SYNC.md`. Run
 `tests/test_device_sync.py`, `tests/ui/test_device_sync_ui.py`, existing sync/metrics/location/
 usage suites and the complete Hub lane. Verify schema 21 → 22, independent PC identities on

@@ -247,8 +247,8 @@ def build_hub_container(
                 or controller.metrics_locked
             ),
         )
-        if settings_repository.get("cloud_relay.automatic", False) is True:
-            controller.metrics_cloud_relay.start()
+        # Phone history now uses shared-folder exchange. Retain old local grants
+        # for data compatibility without starting the retired relay transport.
         return HubContainer(
             settings=persisted_settings,
             database=database,

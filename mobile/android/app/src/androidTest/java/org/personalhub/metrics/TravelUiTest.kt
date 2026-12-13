@@ -49,20 +49,15 @@ class TravelUiTest {
                 .locations()
                 .put(LocationPoint(id, now, payload.toString()))
             ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Phone & connection").performClick()
                 compose
                     .onNodeWithText("Start travel recording")
                     .performScrollTo()
                     .assertIsDisplayed()
                 compose
-                    .onNodeWithText("Travel connection, export and privacy")
+                    .onNodeWithText("Travel recording, export and privacy")
                     .performScrollTo()
                     .performClick()
-                val consent =
-                    compose.onNodeWithText("Send travel to my paired PC using the selected transfer mode")
-                consent.performScrollTo().assertIsOff().performClick().assertIsOn()
-                assertTrue(prefs.getBoolean("location_transfer", false))
-                consent.performClick().assertIsOff()
+                assertFalse(prefs.getBoolean("location_transfer", false))
                 compose.onNodeWithText("Travel history").performScrollTo()
                 File(context.cacheDir, "travel-controls-test.png").outputStream().use { output ->
                     compose
