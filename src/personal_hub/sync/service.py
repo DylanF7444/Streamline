@@ -16,6 +16,7 @@ from personal_hub.logging.contracts import ActivityEntry
 from personal_hub.storage.repositories import SettingsRepository
 from personal_hub.sync.contracts import (
     SYNC_SNAPSHOT_FORMAT,
+    DeviceSnapshotStatus,
     SyncRecord,
     SyncResult,
     SyncRole,
@@ -51,6 +52,7 @@ _SYNC_LAST_SYNC_KEY: Final[str] = "sync.last_sync_at"
 _SYNC_LAST_ERROR_KEY: Final[str] = "sync.last_error"
 _SYNC_RECORD_COUNT_KEY: Final[str] = "sync.record_count"
 _SYNC_REMOTE_DEVICE_COUNT_KEY: Final[str] = "sync.remote_device_count"
+_SYNC_DEVICE_SNAPSHOTS_KEY: Final[str] = "sync.device_snapshots"
 _RELAY_ROLE_KEY: Final[str] = "sync.provider_relay_role"
 _RELAY_CATEGORIES_KEY: Final[str] = "sync.provider_relay_categories"
 _RELAY_LAST_SYNC_KEY: Final[str] = "sync.provider_relay_last_sync_at"
@@ -356,6 +358,8 @@ class FileSyncEngine:
                 own = snapshot
             else:
                 other.append(snapshot)
+                if len(other) > 1_000:
+                    raise SyncBundleError("Sync folder contains too many device shards.")
         return own, tuple(other)
 
     def _publish(
@@ -486,6 +490,12 @@ class FileSyncEngine:
             profile_id=profile_id,
             completed_at=timestamp,
             remote_device_count=len(other),
+            device_snapshots=tuple(
+                DeviceSnapshotStatus(
+                    device_id=snapshot.device_id, generated_at=snapshot.generated_at
+                )
+                for snapshot in sorted((merged, *other), key=lambda snapshot: snapshot.device_id)
+            ),
             record_count=len(merged.records),
             tombstone_count=len(merged.tombstones),
             conflict_count=conflicts,
@@ -523,6 +533,8 @@ class SyncService:
             normalized.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             raise SyncConfigurationError("Sync folder could not be created.") from error
+        if self.settings_repository.get(_SYNC_ENDPOINT_KEY) != os.fspath(normalized):
+            self.settings_repository.delete(_SYNC_DEVICE_SNAPSHOTS_KEY)
         self.settings_repository.set(_SYNC_ENDPOINT_KEY, os.fspath(normalized))
         self.settings_repository.set(_SYNC_ENABLED_KEY, bool(enabled))
         self.settings_repository.delete(_SYNC_LAST_ERROR_KEY)
@@ -682,6 +694,24 @@ class SyncService:
     def record_error(self, message: str = _SAFE_ERROR) -> None:
         self.settings_repository.set(_SYNC_LAST_ERROR_KEY, " ".join(message.split())[:240])
 
+    def _device_snapshots(self) -> tuple[DeviceSnapshotStatus, ...]:
+        try:
+            value = self.settings_repository.get(_SYNC_DEVICE_SNAPSHOTS_KEY, [])
+            if not isinstance(value, list) or len(value) > 8:
+                return ()
+            if any(not isinstance(group, dict) or len(group) > 128 for group in value):
+                return ()
+            snapshots = tuple(
+                DeviceSnapshotStatus(device_id=device, generated_at=datetime.fromisoformat(stamp))
+                for group in value
+                for device, stamp in group.items()
+            )
+        except (TypeError, ValueError):
+            return ()
+        if len(snapshots) > 1_001 or len({item.device_id for item in snapshots}) != len(snapshots):
+            return ()
+        return snapshots
+
     def status(self, *, inspect_folder: bool = True) -> SyncStatus:
         configuration_error = False
         try:
@@ -748,6 +778,7 @@ class SyncService:
             last_sync_at=last_sync,
             last_error=last_error,
             remote_device_count=remote_device_count,
+            device_snapshots=self._device_snapshots(),
             record_count=record_count,
             relay_role=relay_role,
             relay_categories=tuple(relay_categories),
@@ -802,6 +833,21 @@ class SyncService:
         self.settings_repository.set(_SYNC_LAST_SYNC_KEY, result.completed_at.isoformat())
         self.settings_repository.set(_SYNC_RECORD_COUNT_KEY, result.record_count)
         self.settings_repository.set(_SYNC_REMOTE_DEVICE_COUNT_KEY, result.remote_device_count)
+        self.settings_repository.set(
+            _SYNC_DEVICE_SNAPSHOTS_KEY,
+            # Compact ISO UTC times and groups fit the settings repository's
+            # 128-item containers and 64 KiB value limit even at 1,001 devices.
+            [
+                {
+                    snapshot.device_id: snapshot.generated_at.isoformat()
+                    .replace("-", "")
+                    .replace(":", "")
+                    .replace("+0000", "Z")
+                    for snapshot in result.device_snapshots[offset : offset + 128]
+                }
+                for offset in range(0, len(result.device_snapshots), 128)
+            ],
+        )
         self.settings_repository.delete(_SYNC_LAST_ERROR_KEY)
         return result
 

@@ -585,6 +585,13 @@ export as sensitive because it intentionally contains your visible local content
 
 ## Sync across devices
 
+In **Settings → Device sync**, the per-device snapshot table shows this PC and each device
+seen in the last successful folder exchange, identified by its short ID. **Last snapshot**
+uses your Hub timezone; **Snapshot age** shows how old it is or flags a device clock ahead.
+Choose **Sync now** after upgrading to populate the list. Old snapshots keep their original
+dates when the folder is synced again. The list is saved across restarts and failed syncs;
+it describes received files rather than live device connectivity. Masking and lock hide it.
+
 For Android steps and separately approved travel across different Wi-Fi networks or cellular,
 use **Logging → Metrics → Devices and transfer → Encrypted cloud relay**. Deploy a private
 HTTPS server, connect the selected source on Windows, then select encrypted cloud mode and

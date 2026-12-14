@@ -112,7 +112,9 @@ def run(
         patch.object(WindowsObserver, "sample", return_value=Observation(None)),
         patch("personal_hub.places.network.MapResourceClient.get", side_effect=OSError("Offline")),
     ):
+        start = perf_counter()
         container = build_hub_container(HubSettings(data_dir=Path(root)))
+        results["container_startup_ms"] = round((perf_counter() - start) * 1000, 2)
         seed_usage(container, usage_intervals)
         if travel_fixes:
             travel_day = seed_travel(container, travel_fixes)
@@ -120,14 +122,17 @@ def run(
                 CombinedMetrics(container.controller).save(
                     CombinedMetric(name="Synthetic usage", metric_id=SCREEN_TIME, daily_card=True)
                 )
+        start = perf_counter()
         window = create_main_window(close_to_tray=False)
+        results["window_construction_ms"] = round((perf_counter() - start) * 1000, 2)
+        start = perf_counter()
         coordinator = HubDesktopCoordinator(container, window, application)
+        results["coordinator_startup_ms"] = round((perf_counter() - start) * 1000, 2)
         window.set_reduced_motion(True)
         for timer in window.findChildren(QTimer) + coordinator.findChildren(QTimer):
             timer.stop()
         try:
-            window.show()
-            application.processEvents()
+            measure("first_show", lambda: (window.show(), application.processEvents()))
             query_count = 0
 
             def count_query(*_):
@@ -155,6 +160,17 @@ def run(
                 results["synthetic_usage_intervals"] = usage_intervals
                 window.show_destination("Home")
                 measure("daily_review_navigation", lambda: window.show_destination("Summary"))
+                measure(
+                    "weekly_review_navigation", lambda: window.show_destination("Weekly review")
+                )
+                measure(
+                    "screen_time_navigation",
+                    lambda: (window.show_destination("Screen time"), application.processEvents()),
+                )
+                measure(
+                    "screen_time_refresh",
+                    lambda: (window.screen_time_page.refresh(), application.processEvents()),
+                )
             if travel_fixes:
                 results["synthetic_travel_fixes"] = travel_fixes
                 travel = window.metrics_page.travel

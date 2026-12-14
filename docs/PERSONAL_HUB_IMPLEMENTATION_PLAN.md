@@ -10,6 +10,17 @@
 
 ## Executive Decision
 
+December 13, 2026: Settings → Device sync lists each device shard's own creation time and age
+from the last successful folder exchange. Bounded local metadata persists across restarts
+and failed syncs; display never probes the shared folder. Privacy masking and lock clear
+the table. See `PERSONAL_HUB_DEVICE_SYNC.md` for clock and freshness semantics.
+
+December 13, 2026: Startup applies the existing default accessibility/theme stylesheet
+before native child-widget construction, avoiding an application-wide restyle of the
+completed shell. Live settings, accessibility and privacy behavior remain intact. Offline
+three-run medians reduced window construction from 2,196 ms to 1,040 ms; full-process and
+packaged launch remain separate measurements. See `PERSONAL_HUB_PERFORMANCE.md`.
+
 December 13, 2026: Metrics and Travel history batch read-only table updates to prevent
 automatic column sizing on every cell insertion. Section navigation/ticks avoid hidden
 Overview and Daily overview work, and combined usage totals share the indexed ownership

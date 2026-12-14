@@ -6,14 +6,19 @@ from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QListWidgetItem, QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QListWidgetItem, QStyle, QStyleOptionViewItem, QWidget
 
 from personal_hub.bootstrap import build_hub_container
 from personal_hub.config import HubSettings
 from personal_hub.screen_time.collector import Observation
 from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.ui.desktop.application import HubDesktopCoordinator
-from personal_hub.ui.desktop.main_window import TaskView, create_main_window
+from personal_hub.ui.desktop.main_window import (
+    PersonalHubMainWindow,
+    SettingsView,
+    TaskView,
+    create_main_window,
+)
 from personal_hub.ui.desktop.readable import ReadableList, present_item
 
 pytestmark = pytest.mark.ui
@@ -32,6 +37,40 @@ def ui(qapp, qtbot, tmp_path):
     yield container.controller, window, coordinator
     coordinator.shutdown()
     container.close()
+
+
+def test_startup_theme_does_not_restyle_built_controls_and_live_changes_still_apply(
+    qapp, qtbot, monkeypatch
+):
+    restyled_controls = []
+    built_windows = []
+    original_build = PersonalHubMainWindow._build_shell
+    original = QApplication.setStyleSheet
+
+    def build(window):
+        original_build(window)
+        built_windows.append(window)
+
+    def apply(application, stylesheet):
+        restyled_controls.append(sum(len(widget.findChildren(QWidget)) for widget in built_windows))
+        return original(application, stylesheet)
+
+    monkeypatch.setattr(PersonalHubMainWindow, "_build_shell", build)
+    monkeypatch.setattr(QApplication, "setStyleSheet", apply)
+    window = create_main_window(close_to_tray=False)
+    qtbot.addWidget(window)
+    assert restyled_controls and not any(restyled_controls)
+    initial_stylesheet = window.styleSheet()
+    assert qapp.styleSheet() == initial_stylesheet
+
+    settings = SettingsView(ui_theme="light", text_scale=1.5, reduced_motion=True)
+    window.render_settings(settings)
+    assert restyled_controls[-1] > 0
+    assert window.styleSheet() == qapp.styleSheet() != initial_stylesheet
+    assert window.text_scale == 1.5 and window.reduced_motion
+    applied_count = len(restyled_controls)
+    window.render_settings(settings)
+    assert len(restyled_controls) == applied_count
 
 
 def test_hidden_history_ticks_keep_collection_without_querying_history(ui, monkeypatch):

@@ -74,6 +74,14 @@ Existing histories and source identities remain intact; old transports do not st
 Under **Device sync**, the connection-health summary shows the last successful shared-folder
 exchange, peer and record counts, provider snapshot transfers and collector PC, and whether network
 settings are pausing transfers.
+The **Device / Last snapshot / Snapshot age** table lists this PC and each PC or phone shard
+seen in the last successful exchange, with short device IDs, creation times in the Hub timezone
+and elapsed ages. Times come from each device's clock; a future time is labeled **Device clock
+ahead**. A recent folder exchange does not make an older device snapshot recent or prove the
+device is online, and individual records can be older than their snapshot. Run **Sync now**
+after upgrading to populate the list. It persists across restarts and failed exchanges without
+probing the folder during display. Successful exchanges replace the list, so removed shards
+disappear; selecting another folder clears it. Masking and lock clear the visible table.
 Leave the provider role at **This device only** and connect provider accounts independently
 if both PCs should refresh their own providers. That role does not disable shared history.
 Alternatively keep the existing single **Provider collector** and **Snapshot consumer** setup

@@ -1,5 +1,62 @@
 # Personal Hub implementation status
 
+## Per-device snapshot freshness — December 13, 2026
+
+Settings → Device sync now lists this PC and every peer shard seen in the last successful
+folder exchange, with short IDs, source snapshot creation times in the configured timezone,
+and elapsed ages. Future timestamps flag the device clock. Compact rows keep IDs and dates
+readable in narrow panes, with native scrolling at larger text sizes. A successful exchange
+replaces the cached list; failed exchanges and restarts retain it, and changing folders
+clears it. Removing a shard removes its row after the next successful exchange.
+
+The bounded cache contains only IDs and timestamps in local settings, without a schema or
+wire-format change. It supports the existing 1,000-peer bound within settings JSON limits,
+including microsecond timestamps. Display does not probe the shared folder. Masking and
+lock clear the table immediately and keep it clear across status ticks. Android and its
+distribution are unchanged. Snapshot creation time does not establish live connectivity
+or the freshness of every record in the snapshot.
+
+Focused validation: **51 sync/device-sync/UI tests passed**, plus the maximum-peer storage
+and removed-shard case. After the compact layout adjustment, **9 UI cases passed**, covering
+sync, privacy/lock and minimum-size navigation. Synthetic wide and compact previews were
+rendered and inspected under `.benchmark-data/device-snapshot-list/`. Ruff format/lint,
+documentation consistency and Git whitespace checks pass. Physical two-device cloud-folder
+propagation and manual screen-reader acceptance remain external checks.
+
+The complete Hub lane ran **744 cases**: **743 passed**, with one mismatch because pytest
+loaded the snapshot UI test's earlier single-line assertion before the compact layout edit,
+then exercised the updated two-line table. The final test passed in isolation (**1 passed
+in 7.98 seconds**), as it also did in the final nine-case UI run. Thus all 744 distinct cases
+passed across the complete run and final rerun; a single uninterrupted green full run is
+not claimed. Logs are `.benchmark-data/device-snapshot-all-tests.log` and
+`.benchmark-data/device-snapshot-final-rerun.log`. The full run also reports the existing
+Qt `QDateTime` constructor deprecation warning.
+
+## Startup theme application — December 13, 2026
+
+Profiling found that startup applied its final theme after constructing the complete shell,
+restyling 2,504 child controls. The same stylesheet now applies before child construction;
+live appearance, accessibility and geometry updates retain their existing paths. No data,
+identity, permission, network, collection, retention, schema or Android changes were made.
+
+Three alternating unprofiled baseline/current runs on Windows with offscreen Qt and synthetic
+usage/travel data reduced median window construction from **2,196 ms to 1,040 ms**. Window,
+coordinator and first-show stages together fell from **2,917 ms to 1,746 ms**. First-show
+work did not grow; navigation differences were small and are not claimed improvements.
+The startup/UI/data/background path map, profiler findings, conditions, reproduction and
+remaining costs are in [Desktop responsiveness](PERSONAL_HUB_PERFORMANCE.md). These are
+stage measurements, not full-process, packaged-launch or physical-window acceptance.
+
+Focused performance/accessibility/appearance/readability validation passed 17 cases, then
+all eight performance cases passed with the new startup check. The final strengthened guard
+also passed independently and failed against baseline sources as expected. Format, lint,
+documentation consistency, Git whitespace, entry-point help and import isolation checks
+passed. The import report contains neither Assistant modules nor Qt before desktop startup.
+The complete `powershell -ExecutionPolicy Bypass -File scripts/test_personal_hub.ps1 -Lane all`
+run passed **736 tests in 694.97 seconds**, with one existing `QDateTime` deprecation warning.
+The full run covers UI, core, security, storage/migration/backup, isolation and release-contract
+cases. No new desktop package, live-provider check or physical-window acceptance is claimed.
+
 ## Metrics and Travel history freeze — December 13, 2026
 
 A comparable 598-fix route reproduced 7–9-second stalls. Qt table cell insertion consumed

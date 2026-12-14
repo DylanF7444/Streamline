@@ -3751,6 +3751,9 @@ class PersonalHubMainWindow(QMainWindow):
             "ui_background_color": "",
             "ui_surface_color": "",
         }
+        # Let children inherit the final theme as they are constructed. Applying
+        # it after building the shell forces Qt to restyle every native control.
+        self._apply_accessibility_stylesheet()
         self._compact_navigation = False
         self._inbox_items: tuple[InboxItemView, ...] = ()
         self._sources: tuple[SourceView, ...] = ()
@@ -11447,6 +11450,22 @@ class PersonalHubMainWindow(QMainWindow):
             for key in ("text_scale", "high_contrast", "reduced_motion"):
                 if key in self.settings_value_labels:
                     self.settings_value_labels[key].setText(self.settings_values[key])
+        self._apply_accessibility_stylesheet()
+        self._update_chrome_icons()
+        self._refresh_mini_calendar_geometry()
+        # Qt polishes the native calendar's internal table on the next event turn.
+        # Measure again after its font inherits a new text scale.
+        self._mini_calendar_geometry_timer.start(0)
+        self.dashboard.set_reduced_motion(self._reduced_motion)
+        self.dashboard.refresh_geometry()
+        self.appearance_panel.set_high_contrast(self._high_contrast)
+        for transition in getattr(self, "_motion_page_transitions", ()):
+            transition.set_reduced_motion(self._reduced_motion)
+        for transition in getattr(self, "_motion_disclosures", ()):
+            transition.set_reduced_motion(self._reduced_motion)
+        self._set_responsive_mode(self.width() < self.RESPONSIVE_BREAKPOINT)
+
+    def _apply_accessibility_stylesheet(self) -> None:
         rendered = _accessible_stylesheet(
             theme_stylesheet(
                 _BASE_STYLESHEET,
@@ -11464,19 +11483,6 @@ class PersonalHubMainWindow(QMainWindow):
             application.setStyleSheet(rendered)
         if self.styleSheet() != rendered:
             self.setStyleSheet(rendered)
-        self._update_chrome_icons()
-        self._refresh_mini_calendar_geometry()
-        # Qt polishes the native calendar's internal table on the next event turn.
-        # Measure again after its font inherits a new text scale.
-        self._mini_calendar_geometry_timer.start(0)
-        self.dashboard.set_reduced_motion(self._reduced_motion)
-        self.dashboard.refresh_geometry()
-        self.appearance_panel.set_high_contrast(self._high_contrast)
-        for transition in getattr(self, "_motion_page_transitions", ()):
-            transition.set_reduced_motion(self._reduced_motion)
-        for transition in getattr(self, "_motion_disclosures", ()):
-            transition.set_reduced_motion(self._reduced_motion)
-        self._set_responsive_mode(self.width() < self.RESPONSIVE_BREAKPOINT)
 
     set_accessibility_preferences = apply_accessibility_preferences
 

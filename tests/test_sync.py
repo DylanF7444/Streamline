@@ -127,6 +127,97 @@ def test_file_sync_engine_publishes_one_encrypted_shard_per_device(tmp_path: Pat
     assert decrypt_snapshot(engine.shard_path.read_bytes(), PASSPHRASE).records == local.records
 
 
+def test_device_snapshot_times_preserve_old_peer_on_repeat_failure_and_restart(
+    tmp_path, monkeypatch
+):
+    endpoint = tmp_path / "shared"
+    peer_id = "b" * 32
+    FileSyncEngine(endpoint, device_id=peer_id).synchronize(
+        SyncSnapshot(profile_id="profile-1", device_id=peer_id, generated_at=STAMP),
+        PASSPHRASE,
+        now=STAMP,
+    )
+    with build_hub_container(HubSettings(data_dir=tmp_path / "hub")) as container:
+        hub = container.controller
+        hub.configure_sync(endpoint)
+        local_id = hub.sync_service.device_id()
+        assert hub.sync_status().device_snapshots == ()
+        for days in (2, 3):
+            now = STAMP + timedelta(days=days)
+            result = hub.sync_now(PASSPHRASE, now=now)
+            assert {s.device_id: s.generated_at for s in result.device_snapshots} == {
+                local_id: now,
+                peer_id: STAMP,
+            }
+        saved = hub.sync_status().device_snapshots
+        with pytest.raises(SyncError, match="passphrase was rejected"):
+            hub.sync_now("incorrect passphrase", now=STAMP + timedelta(days=4))
+        assert hub.sync_status().device_snapshots == saved
+        assert "sync.device_snapshots" not in {
+            r.record_id
+            for r in hub._build_sync_snapshot(now=STAMP).records
+            if r.collection == "settings"
+        }
+
+    with build_hub_container(HubSettings(data_dir=tmp_path / "hub")) as reopened:
+        service = reopened.controller.sync_service
+
+        def disconnected():
+            raise AssertionError("Display status must not inspect the shared folder")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(service, "endpoint", disconnected)
+            assert service.status(inspect_folder=False).device_snapshots == saved
+        service.configure(endpoint)
+        assert service.status(inspect_folder=False).device_snapshots == saved
+        service.configure(tmp_path / "new-folder")
+        assert service.status(inspect_folder=False).device_snapshots == ()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "invalid",
+        ["invalid"],
+        [{"b" * 32: "2026-01-01T00:00:00"}],
+        [{"b" * 32: STAMP.isoformat()}] * 2,
+        [{}] * 9,
+    ],
+)
+def test_invalid_saved_device_snapshot_metadata_is_ignored(tmp_path, value):
+    with build_hub_container(HubSettings(data_dir=tmp_path / "hub")) as container:
+        container.controller.settings_repository.set("sync.device_snapshots", value)
+        assert container.controller.sync_status(inspect_folder=False).device_snapshots == ()
+
+
+def test_snapshot_metadata_supports_maximum_peers_without_exceeding_settings_bounds(tmp_path):
+    endpoint = tmp_path / "shared"
+    directory = endpoint / ".personal-hub-sync"
+    directory.mkdir(parents=True)
+    stamp = STAMP.replace(microsecond=123456)
+    for number in range(1_000):
+        device = f"{number:032x}"
+        snapshot = SyncSnapshot(profile_id="test-profile", device_id=device, generated_at=stamp)
+        (directory / f"device-{device}.sync").write_bytes(encrypt_snapshot(snapshot, None))
+    with build_hub_container(HubSettings(data_dir=tmp_path / "hub")) as container:
+        hub = container.controller
+        hub.configure_sync(endpoint)
+        hub.set_sync_passphrase_required(False)
+        hub.sync_now(now=stamp + timedelta(days=2))
+        status = hub.sync_status(inspect_folder=False)
+        assert len(status.device_snapshots) == 1_001
+        assert status.remote_device_count == 1_000
+        assert all(
+            item.generated_at == stamp
+            for item in status.device_snapshots
+            if item.device_id != status.device_id
+        )
+        # A removed shard disappears on the next successful exchange.
+        (directory / f"device-{'0' * 32}.sync").unlink()
+        hub.sync_now(now=stamp + timedelta(days=3))
+        assert len(hub.sync_status(inspect_folder=False).device_snapshots) == 1_000
+
+
 def test_controller_sync_round_trip_settings_and_deletion(tmp_path: Path) -> None:
     endpoint = tmp_path / "shared"
     first = build_hub_container(HubSettings(data_dir=tmp_path / "first"))

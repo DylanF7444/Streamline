@@ -1,5 +1,92 @@
 # Desktop responsiveness — December 12, 2026
 
+## Startup theme application — December 13, 2026
+
+The current startup, navigation and history paths were inspected before changing production
+code. An offline `cProfile` run of the existing desktop benchmark identified application-wide
+stylesheet application as the largest shell-construction cost: **1,331 ms**, plus **245 ms**
+applying the same theme to the window. Both ran after the complete shell had been built.
+The unprofiled baseline confirmed **2.16–2.22 seconds** constructing the window. Populated
+Daily overview, Weekly review and Screen time actions were much smaller, so their repeated
+summary queries were left alone instead of adding caches or changing aggregation behavior.
+
+The window now applies its existing generated stylesheet before constructing child widgets.
+Children inherit the theme during construction, avoiding a restyle of the populated shell.
+The stylesheet, application/window precedence, settings application, contrast, scaling,
+reduced motion, icons and geometry updates retain their existing behavior. Live appearance
+changes still restyle the window when needed; applying identical settings avoids that work.
+This adds no dependency, cache, background timer, schema or persisted data.
+
+### Execution-path map
+
+- **Startup:** `app.main` calls `bootstrap.build_hub_container`, which acquires the instance
+  lock before creating directories, validates settings, migrates the isolated SQLite
+  database, creates the vault and restores adapters/repositories. The entry point registers
+  Windows application identity, then loads Qt through `run_hub_desktop`. `create_main_window`
+  constructs native pages; `HubDesktopCoordinator.render_all` binds local projections.
+  Places creates its Chromium renderer only after that page is opened.
+- **Common UI work:** controller commands persist validated local mutations, then
+  `render_task_surfaces` updates Tasks, Today and Logging; Calendar has its own projection.
+  Tasks retain 100-row paging and unchanged-row reuse. Logging navigation queries its
+  requested destination, and usage/metrics timers rebuild only visible history sections.
+- **Data:** repositories use transactional SQLAlchemy sessions over Hub-owned SQLite.
+  App/site summaries aggregate clipped UTC intervals in SQL, details remain bounded and
+  validated, and Replay/combined totals share the indexed temporary ownership projection.
+  Retention and deletion/suppression remain at their existing boundaries.
+- **Background work:** provider refresh, maintenance and shared-folder exchange use their
+  existing worker threads. Provider workers own asyncio loops; pause checks precede network
+  access. Qt timers drive local focus/sync checks, five-second usage sampling and scheduled
+  refresh/storage checks. Map resources use their existing cancellable worker pool.
+
+### Measurements and reproduction
+
+Three alternating baseline/current fresh-process runs used Windows 11, Python 3.12.6,
+PySide6 6.11.1 and SQLAlchemy 2.0.36 on the same development machine, without concurrent
+test runs. Baseline sources were copied from the pre-change Git revision into an ignored
+directory; both versions ran the same extended benchmark. Each run created a temporary
+database with 2,500 usage intervals/ownership rows, 598 route fixes and a combined usage
+card. The benchmark's 300 task view records are exercised later, not stored at startup.
+The observer is fake, map requests fail offline, timers stop before presentation and Qt
+uses the offscreen platform. Values below are medians of unprofiled `perf_counter` timings.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Window construction | 2,196 ms | 1,040 ms |
+| Coordinator construction/local projections | 571 ms | 561 ms |
+| First show and Qt event processing | 144 ms | 137 ms |
+| Window + coordinator + first show (per-run sum) | 2,917 ms | 1,746 ms |
+| Daily overview navigation | 76 ms | 73 ms |
+| Weekly review navigation | 30 ms | 31 ms |
+| Screen time navigation, including Qt events | 56 ms | 58 ms |
+| Screen time refresh, including Qt events | 30 ms | 29 ms |
+
+Window construction improved **53%**; the combined presentation stages improved **40%**.
+First-show timing confirms the saved work was not simply moved into that stage. Small
+navigation differences are noise, not claimed improvements. Hidden-timer work remains
+six SQL statements across three cycles, and existing task/travel detail bounds are intact.
+
+```powershell
+$env:PYTHONPATH = Join-Path (Get-Location) 'src'
+python -m cProfile -o .benchmark-data/startup.prof scripts/benchmark_desktop_performance.py --usage-intervals 2500 --travel-fixes 598 --output .benchmark-data/profiled-startup.json
+python scripts/benchmark_desktop_performance.py --usage-intervals 2500 --travel-fixes 598 --output .benchmark-data/startup.json
+python -m pytest tests/ui/test_performance_ui.py tests/ui/test_phase7_accessibility.py tests/ui/test_appearance_controls.py tests/ui/test_readability_ui.py -q
+```
+
+Remaining costs include eager native-page construction, local projection rendering and
+container/database initialization (roughly 0.7–0.9 seconds in these fresh-database runs).
+Saved custom appearance is still applied through the settings render path and may require
+an additional restyle. Imports, process launch, single-instance acquisition, provider/map
+readiness, packaged startup and real-window frame rates are outside these stage timings;
+this does not establish the under-two-second full-launch target. No live user database or
+provider account was accessed, and Android was unchanged.
+
+The deterministic regression counts existing child controls when an application stylesheet
+is applied: startup must not restyle a built shell. It also verifies live theme/scaling/motion
+changes and avoids timing thresholds in tests. Against the baseline source it fails as
+expected, detecting a restyle of 2,504 child widgets; it passes with the optimized source.
+Validation results are recorded in
+`PERSONAL_HUB_IMPLEMENTATION_STATUS.md`.
+
 ## Metrics and Travel history freeze — December 13, 2026
 
 A synthetic 598-fix route reproduced the reported Travel history freeze. Opening or

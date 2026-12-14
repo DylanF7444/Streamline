@@ -1,5 +1,12 @@
 # Personal Hub privacy and data boundary
 
+December 13, 2026: Device sync saves per-device snapshot IDs and creation times locally after
+a successful folder exchange. This bounded operational metadata is included in database
+backups and excluded from shared preferences and JSON exports. Display reads the local cache
+without folder or network access; masking and lock clear its table. Selecting a different
+folder clears the cache, and the next successful exchange replaces it with the shards then
+present. It adds no collection, permission, transfer format or Android change.
+
 December 12, 2026 shared-folder-only update: current phone setup uses the shared folder in
 [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md). Metrics → Shared folder replaces
 Devices and transfer. Registration, pairing, per-source upload permission controls and paired

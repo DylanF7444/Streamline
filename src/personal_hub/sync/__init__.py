@@ -1,6 +1,7 @@
 """Encrypted, shared-folder synchronization for Personal Hub."""
 
 from personal_hub.sync.contracts import (
+    DeviceSnapshotStatus,
     SyncCollection,
     SyncRecord,
     SyncRelayCategory,
@@ -39,6 +40,7 @@ from personal_hub.sync.service import (
 )
 
 __all__ = [
+    "DeviceSnapshotStatus",
     "FileSyncEngine",
     "PROVIDER_RELAY_BUNDLE_FORMAT",
     "PROVIDER_RELAY_FORMAT",

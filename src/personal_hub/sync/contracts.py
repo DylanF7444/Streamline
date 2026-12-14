@@ -177,6 +177,18 @@ class SyncSnapshot(HubContract):
         return self
 
 
+class DeviceSnapshotStatus(HubContract):
+    """Creation time of one validated device shard from the last folder exchange."""
+
+    device_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    generated_at: datetime
+
+    @field_validator("generated_at")
+    @classmethod
+    def _generated_at_is_utc(cls, value: datetime) -> datetime:
+        return _utc(value)
+
+
 class SyncStatus(HubContract):
     """Safe status suitable for the Settings page."""
 
@@ -189,6 +201,7 @@ class SyncStatus(HubContract):
     last_sync_at: datetime | None = None
     last_error: str | None = Field(default=None, max_length=240)
     remote_device_count: int = Field(default=0, ge=0, le=1_000)
+    device_snapshots: tuple[DeviceSnapshotStatus, ...] = Field(default=(), max_length=1_001)
     record_count: int = Field(default=0, ge=0, le=50_000)
     relay_role: SyncRole = "local"
     relay_categories: tuple[SyncRelayCategory, ...] = (
@@ -241,6 +254,7 @@ class SyncResult(HubContract):
     profile_id: str = Field(min_length=1, max_length=128)
     completed_at: datetime
     remote_device_count: int = Field(default=0, ge=0, le=1_000)
+    device_snapshots: tuple[DeviceSnapshotStatus, ...] = Field(default=(), max_length=1_001)
     record_count: int = Field(default=0, ge=0, le=50_000)
     tombstone_count: int = Field(default=0, ge=0, le=50_000)
     conflict_count: int = Field(default=0, ge=0, le=50_000)
@@ -258,6 +272,7 @@ class SyncResult(HubContract):
 
 
 __all__ = [
+    "DeviceSnapshotStatus",
     "JSONValue",
     "SYNC_SNAPSHOT_FORMAT",
     "SyncCollection",

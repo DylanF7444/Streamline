@@ -1,5 +1,6 @@
 """Desktop peer setup and source-separated shared usage review."""
 
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QDate, QSignalBlocker, Qt, QTimer
@@ -50,6 +51,22 @@ class DeviceSyncCoordinator:
         self.connection_status = label("")
         self.connection_status.setAccessibleName("Cross-device connection health")
         layout.addWidget(self.connection_status)
+        layout.addWidget(
+            label(
+                "Device snapshots from the last successful folder exchange. Times come from each "
+                "device's clock and show when it created its snapshot. Records may be older. "
+                "Sync now to update the list; it does not indicate whether a device is online."
+            )
+        )
+        self.snapshot_table = QTableWidget(0, 3)
+        self.snapshot_table.setAccessibleName("Latest snapshot by device")
+        self.snapshot_table.setHorizontalHeaderLabels(["Device", "Last snapshot", "Snapshot age"])
+        self.snapshot_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.snapshot_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.snapshot_table.verticalHeader().hide()
+        self.snapshot_table.setMinimumHeight(150)
+        self.snapshot_table.setMaximumHeight(240)
+        layout.addWidget(self.snapshot_table)
         self.categories = {}
         for category, title in (
             ("usage", "Share PC and phone usage"),
@@ -130,7 +147,11 @@ class DeviceSyncCoordinator:
         self.status.setText(self.automation.status)
 
     def private(self):
-        return self.hub.metrics_locked or self.hub.settings.privacy_masking
+        return (
+            self.window.logging_workspace.masked
+            or self.hub.metrics_locked
+            or self.hub.settings.privacy_masking
+        )
 
     def _format_time(self, value):
         if value is None:
@@ -141,8 +162,10 @@ class DeviceSyncCoordinator:
     def _refresh_connection_status(self):
         if self.private():
             self.connection_status.setText("Cross-device connection status is hidden.")
+            self.snapshot_table.setRowCount(0)
             return
         status = self.hub.sync_status(inspect_folder=False)
+        self._refresh_snapshot_table(status)
         if status.state == "error":
             shared = (
                 f"Cross-device sync needs attention: {status.last_error}"
@@ -188,9 +211,67 @@ class DeviceSyncCoordinator:
             lines.append("Transfers are currently paused by network settings.")
         self.connection_status.setText("\n".join(lines))
 
+    def _refresh_snapshot_table(self, status, *, now=None):
+        now = now or datetime.now(UTC)
+        snapshots = {item.device_id: item.generated_at for item in status.device_snapshots}
+        snapshots.setdefault(status.device_id, None)
+        devices = sorted(snapshots, key=lambda device: (device != status.device_id, device))
+        self.snapshot_table.setUpdatesEnabled(False)
+        try:
+            metrics = self.snapshot_table.fontMetrics()
+            self.snapshot_table.horizontalHeader().setMinimumSectionSize(
+                max(
+                    metrics.horizontalAdvance("ID 888888888888"),
+                    metrics.horizontalAdvance("Snapshot age"),
+                )
+                + 16
+            )
+            self.snapshot_table.verticalHeader().setDefaultSectionSize(
+                metrics.lineSpacing() * 2 + 12
+            )
+            self.snapshot_table.setRowCount(len(devices))
+            for row, device in enumerate(devices):
+                stamp = snapshots[device]
+                if stamp is None:
+                    age = "Not available"
+                else:
+                    seconds = (now - stamp).total_seconds()
+                    minutes = int(seconds // 60)
+                    if seconds < 0:
+                        age = "Device clock\nahead"
+                    elif minutes < 1:
+                        age = "Under 1 min ago"
+                    elif minutes < 60:
+                        age = f"{minutes} min ago"
+                    elif minutes < 1_440:
+                        age = f"{minutes // 60}h {minutes % 60}m ago"
+                    else:
+                        age = f"{minutes // 1_440}d {minutes % 1_440 // 60}h ago"
+                name = "This PC" if device == status.device_id else "Device"
+                values = (
+                    f"{name}\nID {device[:12]}",
+                    self._format_time(stamp).replace(" ", "\n", 1)
+                    if stamp
+                    else "No snapshot recorded\nSync now",
+                    age,
+                )
+                for column, text in enumerate(values):
+                    item = self.snapshot_table.item(row, column)
+                    if item is None:
+                        item = QTableWidgetItem(text)
+                        item.setToolTip(text.replace("\n", " · "))
+                        self.snapshot_table.setItem(row, column, item)
+                    elif item.text() != text:
+                        item.setText(text)
+                        item.setToolTip(text.replace("\n", " · "))
+        finally:
+            self.snapshot_table.setUpdatesEnabled(True)
+
     def privacy_changed(self, *_):
         if self.private() or (_ and _[0] is True):
             self.usage.clear_private()
+            self.snapshot_table.setRowCount(0)
+            self.connection_status.setText("Cross-device connection status is hidden.")
 
     def tick(self):
         if self.hub.is_closed:
