@@ -110,7 +110,7 @@ class DayReplayPanel(QGroupBox):
         self.daily_values.setAccessibleName(
             "Day-level totals; timing within the day is unavailable"
         )
-        self.map_group = QGroupBox("Recorded route · offline coordinate overview")
+        self.map_group = QGroupBox("Recorded route · smoothed GPS overview")
         map_content = QVBoxLayout(self.map_group)
         self.preview = RoutePreview()
         map_content.addWidget(self.preview)

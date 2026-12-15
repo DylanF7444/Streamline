@@ -1,5 +1,89 @@
 # Personal Hub implementation status
 
+## Local road matching and GPS smoothing — December 14, 2026
+
+Travel history now defaults to **Smoothed GPS**, with **Recorded GPS** for comparison.
+The bounded display filter reduces small straight-line/stationary wobble and isolated fast
+out-and-back spikes while preserving sharp corners, endpoints and session/day/gap boundaries.
+Day Replay uses the filter only on revealed samples and labels the smoothed overview; it
+cannot use later points to reshape earlier playback. Native records, observed-distance
+calculations, transfers and retention are unchanged.
+
+**Snap to roads and paths…** explicitly downloads bounded OSM geometry from a fixed HTTPS
+Overpass origin for an outward-rounded 0.01° area. It sends no individual fixes, times or
+device IDs. A worker matches locally using per-sample uncertainty, connected OSM nodes,
+sequence continuity and detour penalties. Near-road candidate radii are 15–40 m. Ambiguous
+parallel-road endings, disconnected crossings and distant points stay unsnapped. At least
+three fixes are required. Road candidates can consider older fixes up to three minutes
+apart; only an accepted road estimate spans those longer intervals. Unsuccessful sections
+retain the one-minute observed GPS gaps, and no session/day or >3-minute gap is joined.
+
+The selected local period is bounded to 5,000 samples, 100 km² and 20 km per dimension.
+Network responses, graph size, CPU work/time and rendered coordinates are bounded; there
+is no disk cache, polling or automatic retry. Visibility, privacy, lock, selection/revision
+and pause checks cancel work and reject stale results. Exact table values remain raw;
+explicit GeoJSON exports label the chosen recorded/smoothed/road-matched display. The
+estimated display clears on hiding/masking/selection changes. Android 0.8.6 is unchanged
+in this follow-up; no new APK is needed. Restart the source-based desktop Hub to load it.
+
+Validation: the complete `scripts/test_personal_hub.ps1 -Lane all` run passed **765 tests**
+in **781.62 seconds**, with the existing Qt `QDateTime` deprecation warning. While that run
+was active, the sparse-history candidate limit, coarse-outlier download bounds and replay
+label were finalized. A fresh final focused run passed **65 tests** in **36.62 seconds**,
+including the two added legacy-gap/coarse-outlier cases. All 767 distinct final cases are
+covered across those runs; a second uninterrupted full run after the small follow-up edits
+is not claimed. The final focused command was
+`python -m pytest tests/test_road_matching.py tests/test_location_history.py tests/test_day_replay.py tests/ui/test_travel_ui.py tests/ui/test_road_matching_ui.py tests/ui/test_day_replay_ui.py -q`.
+The three map JavaScript tests, Ruff format/lint, documentation consistency, Git whitespace
+and standalone import-boundary checks also passed. No Assistant modules were imported.
+
+Synthetic native UI inspection shows the connected
+corner and readable display controls in `.benchmark-data/road-matching-ui.png`. A simple
+4,000-fix straight-road workload took **45.94 ms** to smooth and **129.35 ms** to match
+locally (104 graph nodes, 4,069 output coordinates). This small synthetic graph is not a
+city-scale performance or real-phone accuracy claim; results are in
+`.benchmark-data/road-matching-performance.json`.
+
+No live road download used private history. Real-provider availability, physical-phone
+GPS/road accuracy and battery behavior remain manual checks. Road estimates may be wrong
+with sparse fixes, overlapping roads, missing map data or systematic GPS offsets; Recorded
+GPS remains available. See `PERSONAL_HUB_LOCATION_HISTORY.md` for setup and limits.
+
+## Travel sampling accuracy — December 14, 2026
+
+Companion 0.8.6 (versionCode 18) requests fixes every ten seconds by default or five
+seconds with the existing detailed preference. The movement floor is five metres beyond
+accuracy jitter. Recent precise fixes reject substantially coarser replacements, and a
+precise fix immediately recovers from a coarse starting point. Provider fixes older than
+thirty seconds are ignored. Phone opt-ins, foreground notification, session IDs, queue
+bounds, retention and private shared-folder delivery remain unchanged.
+
+Travel history and Day Replay join only fixes within one minute with accuracy at most
+50 metres. Coarse points and missing samples break both sides of the line; saved records
+remain intact. This reduces misleading building-crossing chords without guessing road
+directions or recovering unrecorded turns. User guidance explains precise permission,
+battery/storage costs and restarting recording after changing frequency.
+
+Validation: focused Python travel/replay/UI suite **44 passed**; map JavaScript tests
+**3 passed**; Ruff format/lint, documentation consistency, whitespace and standalone
+entry-point/import-boundary checks passed. The Android build script passed **50 JVM tests**,
+lint (**0 errors**, 65 warnings) and APK assembly. The existing private School-account APK
+was replaced in place and metadata readback verified its name, folder, 38,873,738-byte size
+and matching SHA-256; the local manifest is marked `uploaded`.
+
+The complete `scripts/test_personal_hub.ps1 -Lane all` run passed **748 tests** in
+822.12 seconds, with the existing Qt `QDateTime` deprecation warning. This includes
+architecture, validation/security, migration/backup/restore, isolation, transfer,
+retention, native UI/privacy and release-contract coverage. Focused commands were
+`python -m pytest tests/test_location_history.py tests/test_day_replay.py tests/ui/test_travel_ui.py -q`
+and `node --test tests/travel_map.test.cjs`; Android verification used
+`scripts/build_android_steps.ps1` with the existing local JDK 17 and Android SDK.
+
+Real-phone screen-off road/corner accuracy and battery use remain manual checks; synthetic
+tests do not establish real GPS coverage. The existing desktop shortcut runs the repository
+source and loads the Windows changes after a Hub restart; the packaged Windows executable
+was not rebuilt for this change.
+
 ## Per-device snapshot freshness — December 13, 2026
 
 Settings → Device sync now lists this PC and every peer shard seen in the last successful

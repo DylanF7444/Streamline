@@ -248,7 +248,7 @@ class DayReplay:
             revealed = route.records[
                 : bisect_right(route.records, cursor, key=lambda r: r.recorded_at)
             ]
-            shaped, _ = route_features(revealed, self.timezone)
+            shaped, _ = route_features(revealed, self.timezone, smooth=True)
             for feature in shaped["features"]:
                 feature["properties"]["source"] = route.source_id
             features.extend(shaped["features"])

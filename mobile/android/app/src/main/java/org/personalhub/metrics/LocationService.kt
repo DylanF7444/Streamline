@@ -23,7 +23,7 @@ class LocationService : Service(), LocationListener {
     private lateinit var manager: LocationManager
     private val session = UUID.randomUUID().toString()
     private var previous: LocationFix? = null
-    private var interval = 120L
+    private var interval = LocationFilter.intervalSeconds(false)
     private var startedAtNanos = 0L
     private val prefs by lazy { getSharedPreferences("metrics", MODE_PRIVATE) }
 
@@ -86,7 +86,7 @@ class LocationService : Service(), LocationListener {
             stopSelf()
             return START_NOT_STICKY
         }
-        interval = if (prefs.getBoolean("location_detailed", false)) 60 else 120
+        interval = LocationFilter.intervalSeconds(prefs.getBoolean("location_detailed", false))
         startedAtNanos = SystemClock.elapsedRealtimeNanos()
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
@@ -150,7 +150,7 @@ class LocationService : Service(), LocationListener {
         val age = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
         if (
             !location.hasAccuracy() ||
-                age !in 0..120_000_000_000L ||
+                age !in 0..30_000_000_000L ||
                 location.elapsedRealtimeNanos < startedAtNanos
         )
             return

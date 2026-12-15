@@ -77,13 +77,13 @@ fun LocationControls(
         ToggleRow(
             detailed,
             available && !running,
-            "More frequent fixes (about 1 minute; uses more battery)",
+            "More frequent fixes (about 5 seconds; uses more battery)",
         ) {
             detailed = it
             prefs.edit().putBoolean("location_detailed", it).apply()
         }
         Text(
-            "Default requests are about 2 minutes; stationary points are saved about every 10 minutes. Android, signal and battery policies may create gaps. Approximate permission produces a less precise route. Keep up to 90 days on the phone; the PC has its own retention control. Stop and restart recording after changing frequency or restarting the phone."
+            "Default requests are about 10 seconds while recording; movement is saved beyond accuracy jitter, with stationary points about every 10 minutes. Allow precise location in Android settings for street-level detail. Android, signal and battery policies may create gaps. More frequent GPS uses more battery and storage. Keep up to 90 days or 100,000 samples on the phone; recording stops when full. Stop and restart recording after changing frequency or restarting the phone."
         )
         OutlinedTextField(
             passphrase,

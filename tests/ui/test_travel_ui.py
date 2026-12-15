@@ -48,7 +48,7 @@ def test_travel_day_week_deletion_privacy_and_map_lifecycle(qapp, qtbot, tmp_pat
                 LocationSample(
                     record_id=uuid4(),
                     session_id=session,
-                    recorded_at=now - timedelta(minutes=index * 2),
+                    recorded_at=now - timedelta(seconds=index * 10),
                     latitude=41.88 + index * 0.001,
                     longitude=-87.63,
                     accuracy_m=10,
@@ -66,6 +66,7 @@ def test_travel_day_week_deletion_privacy_and_map_lifecycle(qapp, qtbot, tmp_pat
             travel.refresh()
             assert travel.details.rowCount() == 3
             assert "3 recorded fixes" in travel.summary.text()
+            assert "Gaps over 1 minute" in travel.summary.text()
             assert travel.features["features"][0]["geometry"]["type"] == "LineString"
             travel.period.setCurrentIndex(1)
             assert "2026-11-23 through 2026-11-29" in travel.summary.text()

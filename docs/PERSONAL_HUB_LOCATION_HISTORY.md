@@ -1,5 +1,69 @@
 # Location recording and daily/weekly travel history
 
+## Road matching and GPS smoothing — December 14, 2026
+
+Travel history opens in **Smoothed GPS**. An accuracy-weighted local display filter reduces
+small straight-section wiggles and uncertainty-sized stationary wobble, and replaces an
+isolated fast spike followed by an immediate return with an interpolated estimate. Sharp
+corners, endpoints, session/day boundaries and long gaps are preserved. **Recorded GPS**
+shows the original saved coordinates. The exact sample table, shared/exported source records
+and approximate connected distance continue to use the recorded observations.
+
+Choose **Snap to roads and paths…** to download OpenStreetMap highway/path geometry for
+the selected period. The confirmation explains the provider and data boundary. The fixed
+HTTPS origin is `overpass-api.de`; it receives your IP and a padded bounding area rounded
+outward to 0.01 degrees, without individual GPS fixes, timestamps or device IDs. This does
+not contact an online route-matching service. A local sequence matcher projects fixes onto
+nearby road candidates and compares connected-road distance with observed movement. Actual
+shared OSM nodes define junctions, so a bridge crossing another road is not automatically
+an intersection. Road and path edges are undirected; this is historical visualization,
+not turn-by-turn navigation or a determination of travel mode or traffic legality.
+
+Successful sections appear in **Roads and paths (estimated)** with OpenStreetMap attribution.
+GPS uncertainty controls candidate radii, bounded to 15–40 metres. Substantially distant
+points, ambiguous parallel-road endings, disconnected geometry and unlikely detours are
+left unsnapped. At least three connected fixes are needed for a matched section. Matching
+does not bridge pauses, dates, gaps over three minutes or fixes worse than 50 metres.
+This allows plausible matches for older 1–2-minute recordings. Unsuccessful matches keep
+the GPS view's one-minute gaps; only accepted road estimates can span longer intervals.
+Missing turns may be inferred only within the accepted connected section; they are estimates, not
+new observations. Wrong/missing map data, overlapping roads, sparse fixes or systematic GPS
+offsets can still produce a wrong match. Compare **Recorded GPS** when uncertain.
+
+Matching currently supports local selected periods with at most 5,000 samples and a bounding
+area up to 100 km², no more than 20 km across either dimension. Choose Day instead of Week
+for a smaller range. Response data is limited to 8 MB, 6,000 ways, 120,000 geometry points,
+30,000 graph nodes and 40,000 graph edges. CPU work/time and the 100,000-coordinate matched
+display are bounded. An oversized/incomplete response or work limit leaves GPS available.
+
+Downloads and matching run off the UI thread, one worker at a time, with no polling,
+automatic retries, prefetch or disk cache. Network pause/lock/masking is checked before
+DNS, transport, response reads and accepting results. Changing the selected source/range
+or its records, hiding the page, privacy masking and shutdown cancel work and discard its
+estimated display. Stale worker results cannot repopulate a masked or different period.
+Explicit GeoJSON export includes the chosen display with `presentation` properties:
+`recorded`, `gps_smoothed` or `road_matched`; road geometry is an estimate. Choose Recorded
+GPS before exporting original positions. Other retained-history exports remain unchanged.
+
+Day Replay applies smoothing only to fixes already revealed by its cursor and never uses
+later fixes to shape an earlier view. Road downloading/matching is currently a Travel history
+action. These desktop changes require restarting Hub through the existing source shortcut;
+the previously delivered Android companion 0.8.6 works without another APK update.
+
+Provider format/geometry and bounded queries follow the
+[Overpass data formats](https://dev.overpass-api.de/overpass-doc/en/targets/formats.html)
+and [request limits](https://dev.overpass-api.de/command_line.html).
+
+## Recording improvements — December 14, 2026
+
+December 14, 2026: Companion 0.8.6 (versionCode 18) requests fixes about every ten
+seconds, or five seconds with **More frequent fixes**. Precise moving fixes retain
+smaller movements and turns, coarse fixes cannot displace a recent precise track,
+and a precise fix promptly replaces a coarse starting point. Windows Travel history
+and Day Replay now break lines at gaps over one minute and accuracy worse than
+50 metres. This improves future sampling; old missing turns cannot be reconstructed.
+No road matching, location upload to a routing provider or additional permission is added.
+
 November 30, 2026: precise travel can additionally be forwarded between PC hubs through
 separately enabled history sharing on both PCs. Original phone source/sample identities
 and deletion suppression remain intact; direct phone receipt permissions stay local.
@@ -7,7 +71,7 @@ See `PERSONAL_HUB_DEVICE_SYNC.md`; this extends the shared-folder exclusion belo
 
 November 28, 2026: separately approved travel can also use the opt-in **Encrypted cloud relay** mode. Existing phone and PC travel permissions remain required. See [cloud relay setup and privacy](PERSONAL_HUB_CLOUD_RELAY.md). LAN-only statements below apply to LAN mode.
 
-Personal Hub Companion 0.3.0 adds optional phone location recording alongside steps.
+Personal Hub Companion introduced optional phone location recording in version 0.3.0.
 The phone saves timestamped fixes locally. Windows Personal Hub shows daily or Monday–Sunday
 routes under **Logging → Metrics → Travel history**. This is a separate opt-in extension
 to the former no-location boundary; installing the update does not start recording or
@@ -18,9 +82,10 @@ enable location uploads. Saved Places and manually logged visits remain separate
 Install `dist/android/PersonalHubCompanion-debug.apk` and open the companion. The package
 identity is unchanged, so it can update Personal Hub Steps when signed by the same key.
 Existing step histories, sources and pairings remain intact.
-For the matching Windows development build, quit the existing Hub process and launch
-`dist/travel-history/PersonalHub.exe`. Its new Travel history tab requires schema 20; the
-normal data migration preserves existing content. The source launch also uses this feature.
+For the current Windows source changes, quit Hub and reopen it using the repository's
+existing desktop shortcut, or run `python -m personal_hub.app` from the repository root.
+An older packaged executable does not acquire source changes automatically. Existing
+history is preserved; this update adds no database migration.
 
 Choose **Start travel recording** and grant location access. Precise access gives a more
 useful route; approximate access is also honored when a network location provider is
@@ -31,14 +96,18 @@ action. The app's **Pause travel** also stops collection immediately. Notificati
 can be enabled through the companion's notification button or Android settings; without it,
 Android may show the ongoing service only in its active-app controls.
 
-Default provider requests are about every two minutes. The optional more-frequent setting
-requests about one minute and takes effect on the next start. Movement must exceed 20 metres
+Default provider requests are about every ten seconds. The optional more-frequent setting
+requests about five seconds and takes effect on the next start. Movement must exceed five metres
 and the fixes' accuracy estimates; stationary heartbeats are saved about every ten minutes
-when fixes are available. The first usable fix is retained. Fixes older than two minutes,
+when fixes are available. The first usable fix is retained. Fixes older than thirty seconds,
 invalid coordinates and accuracy outside 0–10,000 metres are rejected. Provider updates,
 radio availability, indoors, battery restrictions and Android scheduling can produce gaps.
 No exact update cadence or continuous GPS coverage is promised. This is a travel diary,
 not a navigation or safety service. GPS sampling can increase battery use.
+During the two minutes after a saved fix accurate to 50 metres or better, fixes worse
+than both 50 metres and twice that accuracy are ignored. A subsequent fix accurate to
+50 metres or better immediately recovers from a coarse fix, without waiting for the
+normal sampling interval or movement threshold. Approximate-only recording remains available.
 
 After a reboot, force-stop, or service termination, open the app and start recording again.
 No background-location permission, boot-start recorder, covert collection, reverse geocoding,
@@ -55,6 +124,11 @@ Deleting phone history or forgetting its paired travel connection also disables 
 uploads. Sharing permission is checked before each batch; an already in-flight request may finish.
 
 ## Transfer to Personal Hub
+
+Current companion setup uses the [shared-folder workflow](PERSONAL_HUB_DEVICE_SYNC.md).
+Enable **Share phone travel history** on the phone and precise travel sharing in each
+PC's **Settings → Device sync**. The LAN/cloud pairing instructions below describe older
+releases; current shared-folder setup does not require device registration or pairing.
 
 Travel uses the **phone sensor Source ID**, independently of the selected Health Connect
 source. Find **Travel connection, export and privacy → Travel Source ID**. Register that
@@ -123,10 +197,13 @@ Closing the online map, changing pages/tabs, hiding the window, masking/lock, ne
 and shutdown stop the renderer. Network gating is checked before map resource requests.
 
 Each weekday has a distinct color. Lines join saved fixes only within the same session/day,
-with gaps no greater than fifteen minutes and accuracy at most 200 metres. Large impossible
+with gaps no greater than one minute and accuracy at most 50 metres. Large impossible
 jumps and dateline crossings break the line. Poor-accuracy fixes remain isolated points.
 The distance is an approximate sum of connected observed movements beyond accuracy jitter;
 it is not a road distance, complete distance travelled or a reconstruction of missing paths.
+Recorded GPS lines join observations directly. Smoothed GPS and explicitly requested road
+matches are display estimates as described above. Older sparse recordings can appear as
+isolated points. Existing saved coordinates are preserved.
 An empty period means no recorded data, not that the user stayed at home.
 
 Up to 20,000 samples are drawn per selected period; the exact table shows the first 200.

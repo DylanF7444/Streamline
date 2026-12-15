@@ -196,7 +196,7 @@ def test_day_and_week_bounds_follow_dst(day, hours):
 
 def test_route_projection_breaks_gaps_sessions_bad_accuracy_and_dateline():
     first = point()
-    second = point(recorded_at=first.recorded_at + timedelta(minutes=2), longitude=-87.62)
+    second = point(recorded_at=first.recorded_at + timedelta(seconds=10), longitude=-87.62)
     third = point(recorded_at=second.recorded_at + timedelta(minutes=20), longitude=-87.61)
     fourth = point(recorded_at=third.recorded_at + timedelta(minutes=2), session_id=uuid4())
     bad = point(
@@ -213,6 +213,40 @@ def test_route_projection_breaks_gaps_sessions_bad_accuracy_and_dateline():
     )
     assert all(f["geometry"]["type"] == "Point" for f in dateline["features"])
     assert distance == 0
+
+
+@pytest.mark.parametrize(
+    "seconds,accuracy,connected", [(60, 50, True), (61, 10, False), (10, 51, False)]
+)
+def test_route_connections_require_recent_precise_fixes(seconds, accuracy, connected):
+    first = point()
+    second = point(
+        recorded_at=first.recorded_at + timedelta(seconds=seconds),
+        longitude=first.longitude + 0.001,
+        accuracy_m=accuracy,
+    )
+    features, distance = route_features((first, second), "UTC")
+    assert len(features["features"]) == (1 if connected else 2)
+    assert (distance > 0) == connected
+    coordinates = [feature["geometry"]["coordinates"] for feature in features["features"]]
+    expected = [[first.longitude, first.latitude], [second.longitude, second.latitude]]
+    assert (coordinates[0] if connected else coordinates) == expected
+
+
+def test_coarse_fix_breaks_both_sides_without_bridging_missing_turns():
+    first = point()
+    records = (
+        first,
+        point(recorded_at=first.recorded_at + timedelta(seconds=10), accuracy_m=100),
+        point(recorded_at=first.recorded_at + timedelta(seconds=20), longitude=-87.629),
+        point(recorded_at=first.recorded_at + timedelta(seconds=30), longitude=-87.628),
+    )
+    features, _ = route_features(records, "UTC")
+    assert [f["geometry"]["type"] for f in features["features"]] == [
+        "Point",
+        "Point",
+        "LineString",
+    ]
 
 
 def test_midnight_breaks_weekly_routes_and_jump_does_not_invent_travel():

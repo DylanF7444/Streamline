@@ -1,5 +1,26 @@
 # Personal Hub privacy and data boundary
 
+December 14, 2026 road-matching follow-up: Travel history defaults to local GPS display
+smoothing, with an original Recorded GPS view. **Snap to roads and paths…** explicitly
+downloads OpenStreetMap road geometry from `https://overpass-api.de/api/interpreter` for
+a padded area rounded outward to 0.01 degrees. The provider sees this area and the IP;
+individual fixes, timestamps, source IDs and credentials are never sent. Matching runs
+locally, with bounded responses/work and no disk cache or background polling. Masking,
+lock, selection/record changes, hiding and shutdown discard the inferred display and
+cancel pending work. Pause is checked before DNS/transport/reads and accepting results.
+Native records, retention, sharing and observed distance remain unchanged. Explicit
+GeoJSON export contains the selected display, labeled as recorded, smoothed or road-matched.
+Day Replay smooths only revealed points and makes no new network request. See
+[road matching and GPS smoothing](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+December 14, 2026: Companion 0.8.6 requests locations about every ten seconds, or five
+with the existing more-frequent preference, while travel recording is explicitly active.
+This can retain more precise location samples and use more battery/storage. Existing
+90-day/100,000-sample phone bounds, opt-ins and private sharing remain enforced. Windows
+breaks route lines across gaps over one minute or fixes worse than 50 metres without
+changing stored coordinates. No routing provider receives the track and no missing path
+is reconstructed. See [Location history](PERSONAL_HUB_LOCATION_HISTORY.md).
+
 December 13, 2026: Device sync saves per-device snapshot IDs and creation times locally after
 a successful folder exchange. This bounded operational metadata is included in database
 backups and excluded from shared preferences and JSON exports. Display reads the local cache

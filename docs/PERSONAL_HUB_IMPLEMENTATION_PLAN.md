@@ -10,6 +10,21 @@
 
 ## Executive Decision
 
+December 14, 2026 road-matching follow-up: Travel history offers **Smoothed GPS**,
+**Recorded GPS** and explicitly requested **Roads and paths (estimated)** views.
+OpenStreetMap road geometry is downloaded from a fixed Overpass origin for an outward-rounded
+area; individual track fixes/timestamps never leave the PC. Bounded local sequence matching
+uses connected roads, GPS uncertainty and route continuity, preserving gaps and leaving
+ambiguous or distant sections unsnapped. Day Replay also smooths only revealed fixes.
+Recorded coordinates, distance calculations, sharing and Android 0.8.6 remain unchanged.
+See `PERSONAL_HUB_LOCATION_HISTORY.md` for network, size and accuracy limits.
+
+December 14, 2026: Companion 0.8.6 increases travel requests from 1–2 minutes to
+5–10 seconds and filters coarse replacements of recent precise fixes. Windows route
+projections break at gaps over one minute and accuracy worse than 50 metres. Stored
+coordinates, opt-ins, sharing, bounds and retention remain intact; no road-matching
+service or invented historical path is added. See `PERSONAL_HUB_LOCATION_HISTORY.md`.
+
 December 13, 2026: Settings → Device sync lists each device shard's own creation time and age
 from the last successful folder exchange. Bounded local metadata persists across restarts
 and failed syncs; display never probes the shared folder. Privacy masking and lock clear

@@ -713,12 +713,28 @@ See [Android screen-time setup](PERSONAL_HUB_ANDROID_SCREEN_TIME.md) for permiss
 background refresh, retention and accuracy limits.
 
 The Android companion can also record travel when you explicitly start it and grant location
-access. Open **Logging → Metrics → Travel history** to review a **Day** or **Week** on an
+access. Companion 0.8.6 requests fixes about every ten seconds, or five with **More frequent
+fixes** in travel settings. Allow precise location in Android settings for better street
+detail; faster recording uses more battery and storage. Pause and restart recording after
+changing frequency. Map lines break across gaps over one minute or accuracy worse than
+50 metres. Old missing turns cannot be recovered and lines are not road-snapped directions.
+Open **Logging → Metrics → Travel history** to review a **Day** or **Week** on an
 offline route overview or optional street map. Phone travel uploads and PC location receipt
 have separate opt-ins, independent of steps. You can import encrypted `.phlocations` files,
 choose retention and delete selected periods. [Location history setup](PERSONAL_HUB_LOCATION_HISTORY.md)
-explains the source ID, pairing, permissions and gaps; real-phone battery/accuracy checks
+explains shared-folder delivery, permissions and gaps; real-phone battery/accuracy checks
 remain necessary.
+
+Travel history defaults to **Smoothed GPS** to reduce wiggles and isolated spikes. Choose
+**Recorded GPS** to compare original fixes. **Snap to roads and paths…** asks to download
+OpenStreetMap road data for a rounded area from Overpass; matching stays on the PC and no
+individual fixes/timestamps are sent. The resulting **Roads and paths (estimated)** view
+follows connected roads where a plausible match exists, including older fixes up to three
+minutes apart. Unsuccessful matches keep the one-minute GPS gaps; longer gaps and distant
+fixes stay unmatched. It supports local periods up to 5,000 fixes and 100 km²; use Day for smaller
+ranges. Changing the range or hiding/masking the page clears the estimate. GeoJSON exports
+the selected display and labels estimates. Recorded history remains intact. Restart Hub
+to load these desktop changes; the existing companion 0.8.6 is compatible.
 
 
 ## Background recording indicators — November 15, 2026

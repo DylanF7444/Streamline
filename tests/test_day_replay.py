@@ -327,7 +327,7 @@ def test_routes_reveal_only_reached_samples_and_preserve_sources_sessions_gaps(h
             accuracy_m=10,
             timezone="America/Chicago",
         )
-        for index, minute in enumerate((0, 5, 40, 45))
+        for index, minute in enumerate((0, 1, 40, 45))
     )
     hub.location_repository.ingest(LocationBatch(source_id="phone", records=records))
     projection = hub.day_replay(date(2026, 11, 1))

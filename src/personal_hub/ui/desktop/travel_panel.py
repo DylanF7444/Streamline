@@ -1,10 +1,13 @@
 """Daily/weekly private travel review with offline preview and an opt-in basemap."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime, timedelta
+from threading import Event
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QDate, QPointF, QSignalBlocker, Qt
+from PySide6.QtCore import QDate, QPointF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QFormLayout,
@@ -19,6 +22,8 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.location_history.files import MAX_FILE, decrypt_batch
+from personal_hub.location_history.road_matching import RoadMatchError, match_features, road_bounds
+from personal_hub.location_history.road_network import download_roads
 from personal_hub.location_history.routes import period_bounds, route_features
 from personal_hub.places.contracts import MapPosition
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit, WheelSafeSpinBox
@@ -86,12 +91,20 @@ class RoutePreview(QWidget):
 
 
 class TravelPanel(QScrollArea):
+    road_result = Signal(object)
+
     def __init__(self, owner):
         super().__init__()
         self.owner, self.controller = owner, None
         self.private, self.browser = False, None
         self.features = {"type": "FeatureCollection", "features": []}
         self.records = ()
+        self._road_features = None
+        self._road_job = None
+        self._road_pool = None
+        self._road_future = None
+        self._route_revision = 0
+        self.road_result.connect(self._road_finished)
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAccessibleName("Metrics · Travel history")
@@ -131,6 +144,21 @@ class TravelPanel(QScrollArea):
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.summary)
+        self.route_view = WheelSafeComboBox()
+        self.route_view.addItem("Smoothed GPS", "smoothed")
+        self.route_view.addItem("Recorded GPS", "recorded")
+        self.route_view.setAccessibleName("Travel route display")
+        layout.addWidget(self.route_view)
+        self.snap_button = owner.button(
+            layout, "Snap to roads and paths…", self.snap_roads, refresh_after=False
+        )
+        self.route_status = QLabel(
+            "GPS smoothing reduces small wiggles and isolated spikes while preserving turns. "
+            "Road matching estimates a connected road or path; recorded fixes stay unchanged."
+        )
+        self.route_status.setWordWrap(True)
+        self.route_status.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.route_status)
         self.preview = RoutePreview()
         layout.addWidget(self.preview)
         self.map_layout = QVBoxLayout()
@@ -180,6 +208,7 @@ class TravelPanel(QScrollArea):
         self.source.currentIndexChanged.connect(self.refresh)
         self.period.currentIndexChanged.connect(self.refresh)
         self.day.dateChanged.connect(self.refresh)
+        self.route_view.currentIndexChanged.connect(self.render_route)
 
     def bind(self, controller):
         self.controller = controller
@@ -208,12 +237,16 @@ class TravelPanel(QScrollArea):
         self.private = private
         self.setEnabled(not private)
         if private:
+            self.clear_matching()
             self.stop_map()
             self.records = ()
             self.features = {"type": "FeatureCollection", "features": []}
             self.preview.set_features(self.features)
             self.details.setRowCount(0)
             self.summary.clear()
+            self.route_status.clear()
+            self.recorded_features = {"type": "FeatureCollection", "features": []}
+            self.smoothed_features = {"type": "FeatureCollection", "features": []}
             with QSignalBlocker(self.source):
                 self.source.clear()
         else:
@@ -243,11 +276,21 @@ class TravelPanel(QScrollArea):
         key = (source, start, end)
         fit = getattr(self, "_selection_key", None) != key or not self.records
         self._selection_key = key
-        self.records = repository.records(source, start, end) if source else ()
-        self.features, distance = route_features(
+        records = repository.records(source, start, end) if source else ()
+        if records != self.records or key != getattr(self, "_route_key", None):
+            self.clear_matching()
+            self._route_key = key
+        self.records = records
+        self.recorded_features, distance = route_features(
             self.records, self.controller.settings.default_timezone
         )
-        self.preview.set_features(self.features)
+        self.smoothed_features, _ = route_features(
+            self.records, self.controller.settings.default_timezone, smooth=True
+        )
+        self.render_route(fit=fit)
+        self.snap_button.setEnabled(
+            bool(self.records) and self.map_allowed() and not self._road_job
+        )
         count = repository.count(source, start, end) if source else 0
         selected_source = self.controller.metrics_repository.source(source) if source else None
         source_label = (
@@ -261,7 +304,7 @@ class TravelPanel(QScrollArea):
             f"Device/source: {source_label}\n"
             f"{start.date()} through {(end - timedelta(days=1)).date()} · {self.controller.settings.default_timezone}\n"
             f"{count:,} recorded fixes; {len(self.records):,} displayed. Approximate connected distance: {distance / 1000:.2f} km.\n"
-            "Lines connect samples only; gaps, pauses and poor accuracy break routes. Days use different colors. No data means unrecorded travel, not staying home."
+            "Gaps over 1 minute, pauses and accuracy worse than ±50 m break routes. Road matching is an estimate; compare Recorded GPS for original fixes. Days use different colors."
             + (
                 " Narrow the range to see the remaining samples."
                 if count > len(self.records)
@@ -293,11 +336,141 @@ class TravelPanel(QScrollArea):
                 for record in self.records[:200]
             ),
         )
-        if self.browser:
-            if not self.map_allowed():
-                self.stop_map()
-            else:
-                self.browser.set_route(self.features, fit=fit)
+        if not self.map_allowed():
+            self.cancel_matching()
+            self.stop_map()
+
+    def render_route(self, *_args, fit=False):
+        if self.private or not hasattr(self, "smoothed_features"):
+            return
+        view = self.route_view.currentData()
+        self.features = (
+            self._road_features
+            if view == "roads" and self._road_features is not None
+            else self.recorded_features
+            if view == "recorded"
+            else self.smoothed_features
+        )
+        self.preview.set_features(self.features)
+        if self.browser and self.map_allowed():
+            self.browser.set_route(self.features, fit=fit)
+
+    def cancel_matching(self):
+        if self._road_job:
+            self._road_job.set()
+            self._road_job = None
+        if self._road_future:
+            self._road_future.cancel()
+            self._road_future = None
+
+    def clear_matching(self):
+        self.cancel_matching()
+        self._route_revision += 1
+        self._road_features = None
+        with QSignalBlocker(self.route_view):
+            index = self.route_view.findData("roads")
+            if index >= 0:
+                selected = self.route_view.currentData() == "roads"
+                self.route_view.removeItem(index)
+                if selected:
+                    self.route_view.setCurrentIndex(0)
+        self.route_status.setText(
+            "Smoothed GPS reduces small wiggles and isolated spikes. "
+            "Road matching is local and leaves uncertain sections unsnapped."
+        )
+        self.render_route()
+
+    def snap_roads(self):
+        if not self.map_allowed() or not self.records or self._road_job:
+            return
+        try:
+            bounds = road_bounds(self.records)
+        except RoadMatchError as error:
+            self.route_status.setText(str(error))
+            return
+        if (
+            self.owner.confirm(
+                "Download roads for local matching?",
+                "Download OpenStreetMap roads and paths from overpass-api.de for this range? "
+                "The provider receives a rounded map area and your IP address. Individual GPS "
+                "fixes and timestamps stay on this PC. The estimated route and road data remain "
+                "in memory for this selection; changing the range, hiding this page or privacy "
+                "masking clears them. Matching can be wrong where roads overlap or data is missing.",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        if not self.map_allowed():
+            return
+        stopped = Event()
+        self._road_job = stopped
+        revision = self._route_revision
+        controller = self.controller
+        features, _ = route_features(
+            self.records, controller.settings.default_timezone, max_gap_seconds=180
+        )
+        self.snap_button.setEnabled(False)
+        self.route_status.setText("Downloading area road data and matching locally…")
+
+        def allowed():
+            return not (
+                stopped.is_set()
+                or controller.is_closed
+                or controller.network_requests_paused
+                or controller.metrics_locked
+                or controller.settings.privacy_masking
+            )
+
+        def work():
+            try:
+                graph = download_roads(bounds, allowed=allowed)
+                shaped, count = match_features(features, graph, cancelled=lambda: not allowed())
+                result = (revision, stopped, shaped, count, "")
+            except RoadMatchError as error:
+                result = (revision, stopped, None, 0, str(error))
+            except Exception:
+                result = (
+                    revision,
+                    stopped,
+                    None,
+                    0,
+                    "Road matching could not finish. Try a smaller range.",
+                )
+            if not stopped.is_set():
+                with suppress(RuntimeError):
+                    self.road_result.emit(result)
+
+        if self._road_pool is None:
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hub-road-match")
+            self._road_pool = pool
+            self.destroyed.connect(lambda: pool.shutdown(wait=False, cancel_futures=True))
+        self._road_future = self._road_pool.submit(work)
+
+    def _road_finished(self, result):
+        revision, stopped, features, count, error = result
+        if stopped.is_set() or revision != self._route_revision or self._road_job is not stopped:
+            return
+        self._road_job = None
+        if not self.map_allowed():
+            return
+        self.snap_button.setEnabled(bool(self.records))
+        if error:
+            self.route_status.setText(error)
+            return
+        if not count:
+            self.route_status.setText(
+                "No confident connected road match. Showing GPS; try a shorter range or compare recorded fixes."
+            )
+            return
+        self._road_features = features
+        if self.route_view.findData("roads") < 0:
+            self.route_view.addItem("Roads and paths (estimated)", "roads")
+        self.route_view.setCurrentIndex(self.route_view.findData("roads"))
+        self.render_route()
+        self.route_status.setText(
+            f"{count:,} fixes matched locally to roads or paths (estimated). "
+            "Other sections remain GPS. © OpenStreetMap contributors. Compare Recorded GPS to review uncertainty."
+        )
 
     def configure(self):
         source = self.source.currentData()
@@ -353,8 +526,16 @@ class TravelPanel(QScrollArea):
         self.close_map_button.setEnabled(False)
 
     def hideEvent(self, event):
+        self.clear_matching()
         self.stop_map()
         super().hideEvent(event)
+
+    def close_runtime(self):
+        self.clear_matching()
+        self.stop_map()
+        if self._road_pool:
+            self._road_pool.shutdown(wait=False, cancel_futures=True)
+            self._road_pool = None
 
     def import_file(self):
         path = self.owner.choose_file(
@@ -387,7 +568,9 @@ class TravelPanel(QScrollArea):
         if (
             self.owner.confirm(
                 "Export private route",
-                "GeoJSON contains precise location history in plaintext. Anyone with the file can read it. Export the displayed route?",
+                "GeoJSON contains precise location history in plaintext. Anyone with the file can read it. "
+                "Smoothed or road-matched displays contain estimates labeled in the file. "
+                "Choose Recorded GPS for original coordinates. Export the displayed route?",
             )
             != QMessageBox.StandardButton.Yes
         ):

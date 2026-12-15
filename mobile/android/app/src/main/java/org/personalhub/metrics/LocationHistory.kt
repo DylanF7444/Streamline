@@ -23,6 +23,8 @@ data class LocationFix(
 )
 
 object LocationFilter {
+    fun intervalSeconds(detailed: Boolean): Long = if (detailed) 5 else 10
+
     fun valid(fix: LocationFix): Boolean =
         fix.latitude.isFinite() &&
             fix.longitude.isFinite() &&
@@ -38,7 +40,13 @@ object LocationFilter {
         if (!valid(fix)) return false
         if (previous == null) return true
         val seconds = (fix.elapsedNanos - previous.elapsedNanos) / 1_000_000_000.0
-        if (seconds < intervalSeconds || fix.atMillis <= previous.atMillis) return false
+        if (seconds <= 0 || fix.atMillis <= previous.atMillis) return false
+        // A coarse network fix must not pull a recent precise track across a block.
+        if (seconds < 120 && previous.accuracy <= 50 && fix.accuracy > maxOf(50.0, previous.accuracy * 2))
+            return false
+        // Recover promptly from a coarse first fix, even before the normal interval.
+        if (previous.accuracy > 50 && fix.accuracy <= 50) return true
+        if (seconds < intervalSeconds) return false
         val lat1 = Math.toRadians(previous.latitude)
         val lat2 = Math.toRadians(fix.latitude)
         val value =
@@ -47,7 +55,7 @@ object LocationFilter {
                     cos(lat2) *
                     sin(Math.toRadians(fix.longitude - previous.longitude) / 2).pow(2)
         val distance = 6371000 * 2 * asin(sqrt(value.coerceIn(0.0, 1.0)))
-        return seconds >= 600 || distance >= maxOf(20.0, previous.accuracy, fix.accuracy)
+        return seconds >= 600 || distance >= maxOf(5.0, previous.accuracy, fix.accuracy)
     }
 
     fun payload(
