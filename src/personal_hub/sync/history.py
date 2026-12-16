@@ -12,13 +12,14 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, tuple_, update
 
 from personal_hub.browser_time.contracts import BrowserTimeSession
 from personal_hub.location_history.contracts import LocationSample
 from personal_hub.metrics.contracts import Contract, Measurement, MetricDefinition, MetricSource
 from personal_hub.phone_usage import PhoneUsage
 from personal_hub.places.contracts import MAX_PLACES, MAX_VISITS, Place, Visit
+from personal_hub.playback.contracts import MAX_PLAYBACK_RECORDS, PlaybackInterval
 from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.storage.database import (
     HubBrowserTimeRow,
@@ -30,6 +31,7 @@ from personal_hub.storage.database import (
     HubMetricSourceRow,
     HubPhoneUsageRow,
     HubPlaceRow,
+    HubPlaybackRow,
     HubScreenTimeRow,
     HubSettingRow,
     HubVisitRow,
@@ -41,6 +43,7 @@ CATEGORIES = {
     "metrics": ("measurements",),
     "travel": ("locations",),
     "places": ("places", "visits"),
+    "playback": ("media_usage",),
 }
 HISTORY_COLLECTIONS = frozenset(
     {"metric_definitions", "metric_sources"} | {c for group in CATEGORIES.values() for c in group}
@@ -68,6 +71,7 @@ SPECS = {
     "locations": (HubLocationSampleRow, LocationSample, "payload", "record_id"),
     "app_usage": (HubScreenTimeRow, ScreenTimeSession, "payload_json", "session_id"),
     "site_usage": (HubBrowserTimeRow, BrowserTimeSession, "payload_json", "session_id"),
+    "media_usage": (HubPlaybackRow, PlaybackInterval, "payload_json", "session_id"),
     "phone_usage": (HubPhoneUsageRow, PhoneUsage, "payload", "record_id"),
     "places": (HubPlaceRow, Place, "payload_json", "place_id"),
     "visits": (HubVisitRow, Visit, "payload_json", "visit_id"),
@@ -147,6 +151,28 @@ def digest(payload):
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+def _native_rows(session, parsed):
+    """Fetch bounded batches and retain ORM rows for all validation lookups."""
+    keys = {}
+    for record, _, _, key in parsed:
+        keys.setdefault(record.collection, set()).add(tuple(key))
+    result = {}
+    for collection, identifiers in keys.items():
+        row_type, _, _, id_column = SPECS[collection]
+        columns = [getattr(row_type, id_column)]
+        if collection in SOURCED:
+            columns.insert(0, row_type.source_id)
+        identifiers = list(identifiers)
+        for offset in range(0, len(identifiers), 400):
+            rows = session.scalars(
+                select(row_type).where(tuple_(*columns).in_(identifiers[offset : offset + 400]))
+            )
+            for row in rows:
+                key = tuple(getattr(row, column.key) for column in columns)
+                result[(collection, key)] = row
+    return result
 
 
 class HistorySync:
@@ -290,6 +316,10 @@ class HistorySync:
                 raise ValueError("shared restoration requires a timezone")
             _, model, _, id_column = SPECS[record.collection]
             value = model.model_validate_json(json.dumps(wrapper.data))
+            if record.collection == "media_usage" and (
+                wrapper.source_id is not None or wrapper.origin != value.device_id
+            ):
+                raise ValueError("Playback must retain its original device identity")
             key = ([wrapper.source_id] if record.collection in SOURCED else []) + [
                 str(getattr(value, id_column))
             ]
@@ -336,6 +366,35 @@ class HistorySync:
                 ):
                     raise ValueError("shared measurement does not match its definition")
         with self.hub.database.session() as session:
+            native_rows = _native_rows(session, parsed)
+            source_ids = {wrapper.source_id for _, wrapper, _, _ in parsed if wrapper.source_id}
+            existing_sources = set()
+            source_ids = list(source_ids)
+            for offset in range(0, len(source_ids), 400):
+                existing_sources.update(
+                    session.scalars(
+                        select(HubMetricSourceRow.source_id).where(
+                            HubMetricSourceRow.source_id.in_(source_ids[offset : offset + 400])
+                        )
+                    )
+                )
+            usage_metadata = {}
+            usage_ids = [
+                (record.collection, record.record_id)
+                for record, _, _, _ in parsed
+                if record.collection in {"app_usage", "site_usage"}
+            ]
+            for offset in range(0, len(usage_ids), 400):
+                usage_metadata.update(
+                    ((row.collection, row.record_id), row)
+                    for row in session.scalars(
+                        select(HubHistorySyncRow).where(
+                            tuple_(HubHistorySyncRow.collection, HubHistorySyncRow.record_id).in_(
+                                usage_ids[offset : offset + 400]
+                            )
+                        )
+                    )
+                )
             incoming_sources = {
                 value.source_id
                 for record, _, value, _ in parsed
@@ -343,12 +402,15 @@ class HistorySync:
             }
             for record, wrapper, value, key in parsed:
                 collection = record.collection
-                row_type = SPECS[collection][0]
-                native = session.get(row_type, tuple(key) if len(key) > 1 else key[0])
+                native = native_rows.get((collection, tuple(key)))
+                if collection == "media_usage" and native:
+                    old = PlaybackInterval.model_validate_json(native.payload_json)
+                    if old.model_dump(exclude={"end"}) != value.model_dump(exclude={"end"}):
+                        raise ValueError("Shared playback interval identity changed")
                 if (
                     collection in SOURCED
                     and wrapper.source_id not in incoming_sources
-                    and session.get(HubMetricSourceRow, wrapper.source_id) is None
+                    and wrapper.source_id not in existing_sources
                 ):
                     raise ValueError("shared history requires source metadata")
                 if native and not getattr(native, "suppressed", False):
@@ -370,7 +432,7 @@ class HistorySync:
                     ):
                         raise ValueError("shared location cannot change identity")
                 if collection in {"app_usage", "site_usage"}:
-                    metadata = session.get(HubHistorySyncRow, (collection, record.record_id))
+                    metadata = usage_metadata.get((collection, record.record_id))
                     if metadata and not metadata.deleted and metadata.origin != wrapper.origin:
                         raise ValueError("shared PC usage cannot change its original device")
             for collection, maximum in (("places", MAX_PLACES), ("visits", MAX_VISITS)):
@@ -497,14 +559,23 @@ class HistorySync:
                         native.recorded_at = value.recorded_at.replace(tzinfo=None)
                     else:
                         native.day = str(value.day)
-                elif collection in {"app_usage", "site_usage"}:
+                elif collection in {"app_usage", "site_usage", "media_usage"}:
+                    if (
+                        collection == "media_usage"
+                        and native
+                        and PlaybackInterval.model_validate_json(native.payload_json).end
+                        > value.end
+                    ):
+                        continue
                     if native is None:
                         native = row_type(session_id=key[0])
                     native.start, native.end = (
                         value.start.astimezone(UTC).replace(tzinfo=None),
                         value.end.astimezone(UTC).replace(tzinfo=None),
                     )
-                    if collection == "app_usage":
+                    if collection == "media_usage":
+                        native.app, native.device_id = value.app, value.device_id
+                    elif collection == "app_usage":
                         native.app = value.app
                     else:
                         native.domain, native.browser = value.domain, value.browser
@@ -553,6 +624,10 @@ class HistorySync:
             for row_type, maximum in ((HubPlaceRow, MAX_PLACES), (HubVisitRow, MAX_VISITS)):
                 if session.scalar(select(func.count()).select_from(row_type)) > maximum:
                     raise ValueError("shared places or visits exceed storage limits")
+            if (
+                session.scalar(select(func.count()).select_from(HubPlaybackRow)) or 0
+            ) > MAX_PLAYBACK_RECORDS:
+                raise ValueError("Shared playback exceeds its storage limit")
 
     @staticmethod
     def _erase(session, meta):

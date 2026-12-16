@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from personal_hub.sync.automation import SyncAutomation
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
+from personal_hub.ui.desktop.database_access import try_database_access
 from personal_hub.ui.desktop.device_labels import device_origin_label
 
 
@@ -34,6 +35,7 @@ class DeviceSyncCoordinator:
         self.coordinator = coordinator
         self.hub, self.window = coordinator.container.controller, coordinator.window
         self.automation = SyncAutomation(self.hub, coordinator.container.secret_vault)
+        self.manual_sync_pending = False
         self.hub.sync_automation = self.automation
         self.panel = QGroupBox("Device sync")
         self.panel.setAccessibleName("Shared history and automatic sync")
@@ -73,6 +75,7 @@ class DeviceSyncCoordinator:
             ("metrics", "Share received metrics"),
             ("travel", "Share precise travel history"),
             ("places", "Share saved Places and visits"),
+            ("playback", "Share listening history"),
         ):
             box = QCheckBox(title)
             box.setChecked(
@@ -278,12 +281,20 @@ class DeviceSyncCoordinator:
             return
         self.privacy_changed()
         self.panel.setEnabled(not self.private())
+        with try_database_access(self.hub) as ready:
+            if ready:
+                self._tick()
+
+    def _tick(self):
         self._refresh_connection_status()
         if self.automation.completed and not self.private() and not self.hub.network_refresh_paused:
             self.automation.completed = False
             if not self.private():
                 self.coordinator.render_all()
                 self.usage.refresh()
+                if self.manual_sync_pending:
+                    self.manual_sync_pending = False
+                    self.coordinator._sync_completed(self.automation.manual_result)
         self.automation.tick()
         self.status.setText(self.automation.status)
 

@@ -97,7 +97,7 @@ def seed_travel(container, count):
 
 
 def run(
-    task_count: int, *, usage_intervals=0, online_map=False, travel_fixes=0
+    task_count: int, *, usage_intervals=0, online_map=False, travel_fixes=0, shared_sync=False
 ) -> dict[str, object]:
     application = QApplication.instance() or QApplication([])
     results: dict[str, object] = {"synthetic_tasks": task_count, "platform": "offscreen"}
@@ -156,6 +156,21 @@ def run(
                 ],
             )
             results["logging_navigation_queries"] = query_count
+            if shared_sync:
+                hub = container.controller
+                hub.history_sync.configure("usage", True)
+                with hub.metrics_repository.lock, hub.database.operation_lock:
+                    start = perf_counter()
+                    snapshot = hub._build_sync_snapshot(now=datetime.now(UTC))
+                    results["sync_snapshot_ms"] = round((perf_counter() - start) * 1000, 2)
+                query_count = 0
+                measure(
+                    "unchanged_sync_rebase",
+                    lambda: hub._apply_sync_rebased(
+                        snapshot, original=snapshot, allowed=lambda: True
+                    ),
+                )
+                results["unchanged_sync_rebase_queries"] = query_count
             if usage_intervals:
                 results["synthetic_usage_intervals"] = usage_intervals
                 window.show_destination("Home")
@@ -273,6 +288,9 @@ def main():
     parser.add_argument("--travel-fixes", type=int, default=0)
     parser.add_argument("--online-map", action="store_true", help="Use offline fake map responses")
     parser.add_argument(
+        "--shared-sync", action="store_true", help="Measure local shared-history locks"
+    )
+    parser.add_argument(
         "--output", type=Path, default=Path(".benchmark-data/desktop-performance.json")
     )
     args = parser.parse_args()
@@ -287,6 +305,7 @@ def main():
         usage_intervals=args.usage_intervals,
         online_map=args.online_map,
         travel_fixes=args.travel_fixes,
+        shared_sync=args.shared_sync,
     )
     report = json.dumps(results, indent=2) + "\n"
     args.output.parent.mkdir(parents=True, exist_ok=True)

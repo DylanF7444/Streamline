@@ -30,6 +30,7 @@ SOURCES = (
     ("travel", "Recorded route"),
     ("phone_usage", "Phone daily totals"),
     ("calendar", "Scheduled calendar"),
+    ("playback", "Listening"),
 )
 
 

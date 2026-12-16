@@ -49,7 +49,6 @@ from personal_hub.notifications import (
 from personal_hub.sources import SourceResult, SourceState, safe_state_message
 from personal_hub.startup import WindowsStartupRegistration
 from personal_hub.storage.usage import format_storage_size, measure_local_storage
-from personal_hub.sync import SyncError
 from personal_hub.sync.calendar_source import ProviderRelayCalendarSource
 from personal_hub.tasks import Recurrence
 from personal_hub.ui.desktop.calendar_item_dialog import CalendarItemDialog
@@ -742,6 +741,7 @@ class HubDesktopCoordinator(QObject):
         self.places_coordinator = PlacesCoordinator(container.controller, window)
         window.metrics_page.bind(container.controller, window.logging_workspace.daily)
         window.screen_time_page.bind(container.controller, window)
+        window.listening_page.bind(container.controller, window)
         for name in ("Sources", "Settings"):
             target = window.page_widgets[name]
             target = target.widget() if hasattr(target, "widget") else target
@@ -2467,21 +2467,26 @@ class HubDesktopCoordinator(QObject):
     def _sync_requested(self, passphrase: str) -> None:
         if not self.window.logging_workspace.flush():
             return
+        self.window.clear_sync_passphrase()
         try:
-            result = self.container.controller.sync_now(passphrase)
-        except (OSError, RuntimeError, TypeError, ValueError, SyncError):
-            self.window.clear_sync_passphrase()
-            status = self.container.controller.sync_status(inspect_folder=False)
-            self.window.render_sync_status(status)
+            self.device_sync_coordinator.automation.request_sync(passphrase)
+        except (RuntimeError, ValueError):
             self.window.set_settings_status(
-                status.last_error
+                "Wait for active sync to finish, resume network refresh and unlock Hub before syncing."
+            )
+            return
+        self.device_sync_coordinator.manual_sync_pending = True
+        self.window.set_settings_status("Sync is running. You can continue using Hub.")
+
+    def _sync_completed(self, result) -> None:
+        sync_status = self.container.controller.sync_status(inspect_folder=False)
+        self.window.render_sync_status(sync_status)
+        if result is None:
+            self.window.set_settings_status(
+                sync_status.last_error
                 or "Sync failed safely. Check the shared folder and protection setting."
             )
             return
-        self.window.clear_sync_passphrase()
-        self.render_all()
-        sync_status = self.container.controller.sync_status(inspect_folder=False)
-        self.window.render_sync_status(sync_status)
         if sync_status.last_error:
             self.window.set_settings_status(
                 f"Hub records synced. Provider relay needs attention: {sync_status.last_error}"
@@ -3819,6 +3824,7 @@ class HubDesktopCoordinator(QObject):
         self.window.metrics_page.travel.close_runtime()
         self.window.logging_workspace.daily.replay.clear()
         self.window.screen_time_page.close_runtime()
+        self.window.listening_page.close_runtime()
         self._scheduler_timer.stop()
         self._system_notification_timer.stop()
         self._pending_system_notifications.clear()

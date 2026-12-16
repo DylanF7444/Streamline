@@ -1,5 +1,87 @@
 # Desktop responsiveness — December 12, 2026
 
+## Shared-folder sync stalls — December 15, 2026
+
+The laptop report describes frequent, recoverable pauses across actions. The laptop is
+not available in this development session. Existing offline navigation workloads remain
+responsive here, but a separate concurrent-work investigation reproduced a global stall:
+sync holds the same operation lock that UI database calls acquire. Reapplying 2,500
+unchanged app intervals issued **10,070 SQL statements**; a profiled run held that lock
+for **5,337 ms**. The one-second focus/status timers could wait behind it even with no
+focus session, and the five-second usage timer could do the same. The earlier navigation
+benchmark stopped timers and did not exercise sync, so it missed this workload.
+
+History validation now loads native rows and ownership metadata in batches of at most
+400 identities, retaining all schema, source, immutable-identity, revision, permission
+and capacity checks. After validation, the locked rebase compares incoming records with
+its freshly captured local snapshot and skips unchanged history/task writes. Settings
+skip a write only when the durable value and edit clock already match, so first-time
+settings still receive stable clocks. No record is truncated to obtain the improvement.
+
+Recurring focus, usage, metrics, sync-status and weekly-review work attempts the metrics
+and database locks without waiting, in the same order as sync. It keeps those locks for
+the whole tick to avoid a check/use race. Busy ticks retain pending work and retry at their
+normal cadence. Privacy clearing still runs immediately. Collection keeps its existing
+consent and gap rules: delayed samples do not invent usage through a long interruption;
+focus retains its existing long-delay pause behavior. Weekly refresh queries its selected
+review rather than rebuilding every Logging page and its task choices.
+
+Explicit **Sync now** runs in the existing sync worker lane, clears the passphrase editor
+immediately, and reports completion through the UI timer. A second request cannot launch
+a concurrent worker. Pause, lock, masking, disabling sync, and folder/protection/profile
+changes are rechecked before transfer/application. A first exchange may assign its own
+profile. Context comparisons read saved metadata, including when called under the rebase
+lock; they do not probe a remote folder. Actual exchange retains path validation,
+encryption, rebasing, durable deletion and private sharing.
+
+Three alternating fresh-process baseline/current runs used the same Windows development
+machine, Python 3.12.6, PySide6 6.11.1 and 2,500 synthetic app intervals. Baseline sources
+came from Git revision `3c55c66`; both versions ran the updated benchmark. No test suite or
+build ran concurrently with these six measurements. Unprofiled medians were:
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Snapshot construction | 367 ms | 371 ms |
+| Unchanged sync rebase (database lock held) | 2,945 ms | 562 ms |
+| SQL statements in that rebase | 10,070 | 59 |
+
+The rebase improved **81%**, with **99.4% fewer SQL statements**. Snapshot construction
+is unchanged within noise. The synthetic workload contains no saved tasks or actual
+remote shard, and the later task-rendering workload remains in-memory. Task-write skipping
+is covered by correctness tests, not a separate speed claim. Per-run reports are retained
+locally as `.benchmark-data/freeze-sync-before-{1,2,3}.json` and matching `after` files.
+
+A supplementary offscreen check at device-pixel ratio 2, text scale 1.75 and with
+animations enabled exercised 300 synthetic tasks (100 rendered rows), six navigation
+changes and 120 scrollbar updates. The worst navigation/event call was 108 ms; scrollbar
+updates took at most 5 ms each, 416 ms in total. This ran during the test suite and is
+only a rendering-path check, not an isolated benchmark or physical laptop/GPU result.
+It did not reproduce the several-second stall without database contention.
+
+The local packaged executable at investigation start was dated December 10, before
+the December 12–13 responsiveness fixes. The desktop shortcut selects the source
+checkout's virtual-environment Python. This does not establish what the laptop runs,
+but packaged/source version differences must be checked during its retest. A rebuilt
+Windows candidate includes all current desktop changes.
+
+Reproduce without real accounts, folders or private history:
+
+```powershell
+$env:PYTHONPATH = Join-Path (Get-Location) 'src'
+python scripts/benchmark_desktop_performance.py --usage-intervals 2500 --shared-sync --output .benchmark-data/sync-responsiveness.json
+python -m pytest tests/test_sync_performance.py tests/test_device_sync.py tests/test_sync.py tests/ui/test_performance_ui.py tests/ui/test_sync_ui.py tests/ui/test_weekly_review_ui.py tests/ui/test_task_focus_ui.py -q
+```
+
+The benchmark reports local snapshot and unchanged rebase duration/query counts separately
+from encryption, folder propagation and online providers. Regression tests assert SQL work
+bounds, complete totals, ownership validation beyond the first batch, remote task edits,
+nonblocking timer behavior under both locks, deferred completion and privacy clearing.
+Manual-sync UI coverage holds a worker behind an event while navigating, rejects duplicate
+launches and checks cancellation after pause or a folder change. No live database was
+read or modified for reproduction. Actual laptop responsiveness still needs a restart and
+retest; these results establish the reproduced blocking path, not a hardware diagnosis or
+a claim that every possible stall has been eliminated.
+
 ## Startup theme application — December 13, 2026
 
 The current startup, navigation and history paths were inspected before changing production

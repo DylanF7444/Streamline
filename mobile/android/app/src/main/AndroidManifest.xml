@@ -18,6 +18,11 @@
     <application android:label="Personal Hub Companion" android:icon="@drawable/ic_steps" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules"
         android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name=".StepService" android:exported="false" android:foregroundServiceType="health" />
+        <service android:name=".PlaybackListener" android:label="Personal Hub media-session access"
+            android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+            <meta-data android:name="android.service.notification.default_filter_types" android:value="0" />
+        </service>
         <service android:name=".LocationService" android:exported="false" android:foregroundServiceType="location" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

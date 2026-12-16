@@ -273,6 +273,16 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
     items, coverage, values, providers, routes = [], [], [], [], []
     total = 0
     local_device = hub.sync_service.device_id()
+    if enabled("playback"):
+        from personal_hub.playback.replay import PlaybackStatProvider
+
+        extra_providers = (
+            *extra_providers,
+            *(
+                PlaybackStatProvider(hub.playback_repository, day, timezone, device)
+                for device in hub.playback_repository.devices()
+            ),
+        )
 
     for sites in (False, True):
         collection = "site_usage" if sites else "app_usage"
@@ -635,7 +645,7 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
                 )
             )
     coverage.append(
-        Coverage("sleep", "Sleep", None, "Not tracked", "Sleep and music collection are deferred.")
+        Coverage("sleep", "Sleep", None, "Not tracked", "Sleep collection is deferred.")
     )
     for category, key in (("steps", "metrics"), ("travel", "travel")):
         if (

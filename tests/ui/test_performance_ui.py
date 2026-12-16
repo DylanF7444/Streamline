@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from threading import Event, Thread
 from unittest.mock import Mock
 
 import pytest
@@ -156,9 +157,70 @@ def test_desktop_status_timers_do_not_probe_the_shared_folder(ui, monkeypatch):
     endpoint = Mock(side_effect=AssertionError("Desktop folder probe"))
     monkeypatch.setattr(hub.sync_service, "endpoint", endpoint)
     coordinator.device_sync_coordinator.tick()
+    coordinator.device_sync_coordinator.automation.context()
     window.show_destination("Metrics")
     window.metrics_page.tick()
     endpoint.assert_not_called()
+
+
+@pytest.mark.parametrize("held_lock", ["metrics", "database"])
+def test_periodic_ticks_yield_to_sync_and_resume_without_losing_pending_work(
+    ui, monkeypatch, held_lock
+):
+    hub, window, coordinator = ui
+    focus = coordinator.focus_coordinator
+    focus.last_tick -= 2
+    last_tick = focus.last_tick
+    page = window.screen_time_page
+    page.recorder.running = True
+    observe = Mock()
+    monkeypatch.setattr(page.observer, "sample", lambda: Observation("editor.exe"))
+    monkeypatch.setattr(page.recorder, "observe", observe)
+    sync = coordinator.device_sync_coordinator
+    sync.automation.completed = True
+    render = Mock()
+    monkeypatch.setattr(coordinator, "render_all", render)
+    monkeypatch.setattr(sync.usage, "refresh", Mock())
+    weekly = window.logging_workspace.weekly
+    monkeypatch.setattr(weekly, "isVisible", lambda: True)
+    refresh_logging = Mock()
+    monkeypatch.setattr(coordinator.logging_coordinator, "refresh", refresh_logging)
+    locked, release, expired = Event(), Event(), Event()
+    lock = hub.metrics_repository.lock if held_lock == "metrics" else hub.database.operation_lock
+
+    def background_work():
+        with lock:
+            locked.set()
+            if not release.wait(3):
+                expired.set()
+
+    worker = Thread(target=background_work, daemon=True)
+    worker.start()
+    assert locked.wait(3)
+    try:
+        page.tick()
+        window.metrics_page.tick()
+        focus.tick()
+        sync.tick()
+        weekly.refresh_if_visible()
+        assert not expired.is_set(), "A desktop timer waited for the background database lock"
+        assert sync.automation.completed
+        assert not observe.called and not render.called and not refresh_logging.called
+        assert page.recorder.running and focus.last_tick == last_tick
+        # Privacy clearing must remain immediate even when a refresh is deferred.
+        window.logging_workspace.masked = True
+        sync.tick()
+        assert sync.snapshot_table.rowCount() == 0
+        window.logging_workspace.masked = False
+    finally:
+        release.set()
+        worker.join(3)
+    page.tick()
+    focus.tick()
+    sync.tick()
+    observe.assert_called_once()
+    render.assert_called_once()
+    assert not sync.automation.completed
 
 
 def test_ten_thousand_tasks_are_paged_searchable_and_reuse_unchanged_rows(qtbot):

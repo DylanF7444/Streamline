@@ -19,6 +19,7 @@ from personal_hub.browser_time.contracts import BrowserTimeSettings
 from personal_hub.logging.weekly_review import week_bounds
 from personal_hub.screen_time.contracts import ScreenTimeSettings
 from personal_hub.ui.desktop.controls import WheelSafeSpinBox
+from personal_hub.ui.desktop.database_access import try_database_access
 
 
 class LoggingCoordinator:
@@ -218,6 +219,7 @@ class LoggingCoordinator:
                 )
                 self.view.weekly.render_review(review)
                 self.render_usage(self.view.weekly, apps=review.apps, sites=review.sites)
+                self.render_listening(self.view.weekly, review.start, review.end)
                 self.view.statuses[name].setText("")
                 return
             if name == "Summary":
@@ -228,6 +230,7 @@ class LoggingCoordinator:
                     self.controller.list_reflections(options.model_copy(update={"limit": 10_000})),
                 )
                 self.render_usage(self.view.daily)
+                self.render_listening(self.view.daily, self.view.daily.day, self.view.daily.day)
                 self.render_replay()
                 self.view.statuses[name].setText("")
                 return
@@ -246,6 +249,10 @@ class LoggingCoordinator:
             self.view.statuses[name].setText("Logging could not be loaded. Try again.")
 
     def clear_usage(self, name):
+        if name in ("Summary", "Weekly review"):
+            page = self.view.daily if name == "Summary" else self.view.weekly
+            page.listening.clear()
+            page.listening.hide()
         if name == "Summary":
             self.view.daily.replay.clear()
         if name in ("Summary", "Weekly review"):
@@ -261,6 +268,23 @@ class LoggingCoordinator:
                 limit=panel.limit,
             )
         )
+
+    def render_listening(self, page, start, end):
+        values = self.controller.playback_repository.summary(
+            start, end, self.controller.settings.default_timezone
+        )
+        totals = {}
+        for device, _app, _artist, _title, seconds, _count in values:
+            totals[device] = totals.get(device, 0) + seconds
+        page.listening.setText(
+            "Observed media playback · "
+            + " · ".join(
+                f"{device[:12]}: {seconds // 3600}h {(seconds % 3600) // 60}m"
+                for device, seconds in sorted(totals.items())
+            )
+            + "\nDevices and sessions may overlap; audibility is unknown."
+        )
+        page.listening.setVisible(bool(totals) and not self.view.masked)
 
     def render_usage(self, page, *, apps=None, sites=None):
         options = page.options()
@@ -321,6 +345,12 @@ class LoggingCoordinator:
                         page.start_date.setDate(QDate(self.view.daily.day))
                         page.end_date.setDate(QDate(self.view.daily.day))
                     page.refresh()
+                elif payload.destination == "Listening history":
+                    page = self.window.listening_page
+                    with QSignalBlocker(page.start), QSignalBlocker(page.end):
+                        page.start.setDate(QDate(self.view.daily.day))
+                        page.end.setDate(QDate(self.view.daily.day))
+                    page.filters_changed()
                 elif payload.kind == "steps":
                     page = self.window.metrics_page
                     page.metric_choice.setCurrentIndex(page.metric_choice.findData("steps"))
@@ -333,7 +363,11 @@ class LoggingCoordinator:
             elif action == "query":
                 self.query(payload)
             elif action == "refresh_weekly_review":
-                self.refresh()
+                self.refresh(destination="Weekly review")
+            elif action == "refresh_weekly_review_tick":
+                with try_database_access(self.controller) as ready:
+                    if ready:
+                        self.refresh(destination="Weekly review")
             elif action == "save_activity":
                 entry, values = payload["entry"], payload["values"]
                 if entry:

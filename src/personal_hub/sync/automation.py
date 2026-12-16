@@ -14,6 +14,7 @@ class SyncAutomation:
         self.next_attempt = 0
         self.status = "Automatic sync is off."
         self.completed = False
+        self.manual_result = None
         self.stopping = threading.Event()
 
     def blocked(self):
@@ -26,7 +27,9 @@ class SyncAutomation:
         )
 
     def context(self):
-        status = self.hub.sync_status()
+        # Identity checks also run inside the rebase's database lock. They need
+        # saved configuration, never a potentially disconnected folder probe.
+        status = self.hub.sync_status(inspect_folder=False)
         return (
             status.endpoint,
             status.passphrase_required,
@@ -105,7 +108,7 @@ class SyncAutomation:
                         not self.blocked()
                         and context == self.context()
                         and settings.get("sync.automatic", False) is True
-                        and self.hub.sync_status().enabled
+                        and self.hub.sync_status(inspect_folder=False).enabled
                     ),
                 )
                 self.status = "Automatic sync completed."
@@ -142,6 +145,51 @@ class SyncAutomation:
                 self.completed = True
 
         self.thread = threading.Thread(target=run, name="hub-sync-setup", daemon=True)
+        self.thread.start()
+
+    def request_sync(self, passphrase=""):
+        """Run an explicit exchange on the same worker lane as automatic sync."""
+        if self.blocked():
+            raise ValueError("Resume network refresh and unlock Hub before syncing.")
+        if self.thread and self.thread.is_alive():
+            raise ValueError("Wait for the active sync to finish.")
+        self.completed = False
+        self.manual_result = None
+        self.status = "Shared-folder sync is running…"
+
+        def run():
+            try:
+                if self.blocked():
+                    return
+                context = self.context()
+
+                def allowed():
+                    if self.blocked():
+                        return False
+                    current = self.context()
+                    # A first exchange assigns the profile itself. Folder and
+                    # protection changes still cancel it, as does replacing an
+                    # already established profile.
+                    return (
+                        current[:2] == context[:2]
+                        and (context[2] is None or current[2] == context[2])
+                        and self.hub.sync_status(inspect_folder=False).enabled
+                    )
+
+                self.manual_result = self.hub.sync_now(
+                    passphrase,
+                    allowed=allowed,
+                )
+                self.status = "Shared-folder sync completed."
+            except Exception:
+                # Detailed, already-sanitized sync errors remain in sync_status.
+                self.status = (
+                    "Shared-folder sync could not finish. Check the folder and protection."
+                )
+            finally:
+                self.completed = True
+
+        self.thread = threading.Thread(target=run, name="hub-manual-sync", daemon=True)
         self.thread.start()
 
     def close(self):

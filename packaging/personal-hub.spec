@@ -25,6 +25,17 @@ hub_datas = collect_data_files("certifi") + collect_data_files("tzdata") + [
     for path in hub_map_assets.iterdir() if path.is_file()
 ]
 
+# PyWinRT 4 loads namespace projection tables at runtime, beside each package.
+# The native runtime is an ordinary extension dependency; these tables are data.
+hub_media_projections = [
+    "winrt.system", "winrt.windows.foundation", "winrt.windows.foundation.collections",
+    "winrt.windows.media", "winrt.windows.media.control", "winrt.windows.storage.streams",
+]
+if sys.platform == "win32":
+    for projection in hub_media_projections:
+        hub_datas += collect_data_files(projection, includes=["*.pywinrt"])
+    hub_hiddenimports += hub_media_projections
+
 hub_datas += [
     (str(path), "personal_hub/browser_time/extension")
     for path in (hub_source / "personal_hub" / "browser_time" / "extension").iterdir()

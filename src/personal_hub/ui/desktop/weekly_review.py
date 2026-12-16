@@ -299,7 +299,7 @@ class WeeklyReviewPage(DailyOverview):
 
     def refresh_if_visible(self):
         if self.isVisible() and not self.masked:
-            self.requested.emit("refresh_weekly_review", None)
+            self.requested.emit("refresh_weekly_review_tick", None)
 
     def toggle_metric(self, enabled):
         identifier = self.metric_choice.currentData()

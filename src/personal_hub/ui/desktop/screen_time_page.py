@@ -28,6 +28,7 @@ from personal_hub.screen_time.contracts import AppRule, ScreenTimeSettings
 from personal_hub.screen_time.repository import bounds
 from personal_hub.ui.desktop.browser_time_panel import BrowserTimePanel
 from personal_hub.ui.desktop.controls import WheelSafeDateEdit, WheelSafeSpinBox
+from personal_hub.ui.desktop.database_access import try_database_access
 from personal_hub.ui.desktop.recording_indicator import RecordingIndicator
 from personal_hub.ui.desktop.usage_categories import (
     category_picker,
@@ -300,6 +301,11 @@ class ScreenTimePage(QScrollArea):
     def tick(self):
         if not self.controller or self.controller.is_closed:
             return
+        with try_database_access(self.controller) as ready:
+            if ready:
+                self._tick()
+
+    def _tick(self):
         try:
             observation = Observation(None)
             if self.window.locked:

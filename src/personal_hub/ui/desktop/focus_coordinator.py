@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, QTimer
 from sqlalchemy.exc import SQLAlchemyError
 
 from personal_hub.tasks.focus import FocusRepository
+from personal_hub.ui.desktop.database_access import try_database_access
 
 
 class FocusCoordinator(QObject):
@@ -82,6 +83,11 @@ class FocusCoordinator(QObject):
             self.window.task_status_label.setText("Timer changes could not be saved. Try again.")
 
     def tick(self):
+        with try_database_access(self.owner.container.controller) as ready:
+            if ready:
+                self._tick()
+
+    def _tick(self):
         now = self.clock()
         elapsed = now - self.last_tick
         if elapsed < 1:

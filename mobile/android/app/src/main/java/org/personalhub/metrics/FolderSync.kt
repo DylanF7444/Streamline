@@ -285,6 +285,7 @@ object PhoneFolderSync {
             .putBoolean("folder_share_steps", false)
             .putBoolean("folder_share_usage", false)
             .putBoolean("folder_share_travel", false)
+            .putBoolean("folder_share_playback", false)
             .remove("folder_sync_last_status")
             .remove("last_auto_attempt")
             .apply()
@@ -318,6 +319,7 @@ object PhoneFolderSync {
             .putBoolean("folder_share_steps", false)
             .putBoolean("folder_share_usage", false)
             .putBoolean("folder_share_travel", false)
+            .putBoolean("folder_share_playback", false)
             .remove("folder_sync_last_success")
             .putString("folder_sync_last_status", "Shared-folder upload disconnected.")
             .apply()
@@ -347,6 +349,7 @@ object PhoneFolderSync {
                     ?: throw IllegalStateException("Shared sync folder could not be created.")
                 require(directory.isDirectory && directory.canWrite())
                 val profileId = discoverProfile(directory, config.passphrase, config.deviceId, context)
+                val playbackGeneration = PlaybackHistory.generation(context)
                 val (records, counts) = buildRecords(context, prefs)
                 val plain = PhoneFolderSnapshot.snapshot(
                     config.deviceId,
@@ -355,10 +358,12 @@ object PhoneFolderSync {
                     records,
                 )
                 val bundle = SharedFolderBundle.encrypt(plain, config.passphrase)
+                if (counts.playback > 0 && (!prefs.getBoolean("folder_share_playback",false) || playbackGeneration != PlaybackHistory.generation(context)))
+                    return "Playback sharing or recording changed before publication. Retry the upload; phone originals are preserved."
                 if (automatic && !prefs.getBoolean("folder_sync_automatic", false))
                     return "Automatic folder upload was paused before publishing. Phone history is unchanged."
                 publish(directory, "device-${config.deviceId}.sync", bundle, context)
-                val status = "Uploaded ${counts.steps} step, ${counts.usage} app-usage, and ${counts.travel} travel records to the shared folder. Phone originals are preserved."
+                val status = "Uploaded ${counts.steps} step, ${counts.usage} app-usage, ${counts.travel} travel and ${counts.playback} playback records to the shared folder. Phone originals are preserved."
                 prefs.edit()
                     .putLong("folder_sync_last_success", System.currentTimeMillis())
                     .putString("folder_sync_last_status", status)
@@ -373,7 +378,7 @@ object PhoneFolderSync {
             }
         }
 
-    private data class Counts(val steps: Int, val usage: Int, val travel: Int)
+    private data class Counts(val steps: Int, val usage: Int, val travel: Int, val playback: Int = 0)
 
     private suspend fun buildRecords(context: Context, prefs: android.content.SharedPreferences): Pair<List<JSONObject>, Counts> {
         val shareSteps = prefs.getBoolean("folder_share_steps", false)
@@ -384,6 +389,25 @@ object PhoneFolderSync {
         var stepCount = 0
         var usageCount = 0
         var travelCount = 0
+        var playbackCount = 0
+        if (prefs.getBoolean("folder_share_playback", false)) {
+            val dao = PlaybackDatabase.get(context).playback()
+            dao.prune(System.currentTimeMillis()-30L*86400000)
+            val device = PlaybackHistory.device(context)
+            var offset = 0
+            while (true) {
+                val page = dao.page(offset)
+                if (page.isEmpty()) break
+                for (row in page) {
+                    val data = PlaybackWire.record(device,row.span())
+                    records.add(PhoneFolderSnapshot.historyRecord("media_usage",
+                        PhoneFolderSnapshot.identity("media_usage",row.id), data.getString("end"), device, null, data))
+                    playbackCount += 1
+                }
+                offset += page.size
+                require(records.size <= SYNC_RECORD_LIMIT)
+            }
+        }
 
         if (shareSteps) {
             val timezone = prefs.getString("timezone", "UTC") ?: "UTC"
@@ -490,14 +514,14 @@ object PhoneFolderSync {
             if (travelCount > 0) sources.putIfAbsent(phoneSource, "Android phone" to null)
         }
 
-        if (records.isNotEmpty()) {
+        if (sources.isNotEmpty()) {
             records.add(PhoneFolderSnapshot.definitionRecord())
             for ((sourceId, details) in sources) {
                 records.add(PhoneFolderSnapshot.sourceRecord(sourceId, details.first, details.second))
             }
         }
         require(records.size <= SYNC_RECORD_LIMIT) { "Phone shared history exceeds its record limit." }
-        return records to Counts(stepCount, usageCount, travelCount)
+        return records to Counts(stepCount, usageCount, travelCount, playbackCount)
     }
 
     private fun publish(directory: DocumentFile, name: String, bytes: ByteArray, context: Context) {

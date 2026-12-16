@@ -10,6 +10,19 @@
 
 ## Executive Decision
 
+December 15, 2026: Direct device listening history uses opt-in Windows media sessions
+and Android media controllers, without provider credentials or audio capture. It has
+separate collection/sharing consent, bounded local storage, original-device intervals,
+retention/deletion, export/backup and Summary/Weekly review/Day Replay integration.
+See [Listening history](PERSONAL_HUB_LISTENING_HISTORY.md) for semantics and acceptance limits.
+
+December 15, 2026: Shared-folder sync validates history in bounded batches and skips
+unchanged writes under its existing locked rebase. Recurring UI timers defer during
+background database contention; explicit Sync now uses the existing worker lane with
+pause/privacy/context checks. Weekly refresh queries the selected review. Collection,
+validation, sharing and deletion boundaries remain intact. See `PERSONAL_HUB_PERFORMANCE.md`
+for the reproduced global stall and laptop acceptance limits.
+
 December 14, 2026 road-matching follow-up: Travel history offers **Smoothed GPS**,
 **Recorded GPS** and explicitly requested **Roads and paths (estimated)** views.
 OpenStreetMap road geometry is downloaded from a fixed Overpass origin for an outward-rounded

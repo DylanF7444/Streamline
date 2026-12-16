@@ -1,5 +1,10 @@
 # Personal Hub user guide
 
+For background music and other media playback on Windows and Android, see
+[Listening history](PERSONAL_HUB_LISTENING_HISTORY.md). Open **Logging → Listening history**
+on desktop. On Android, grant media-session access and separately enable recording.
+Recording and shared-folder delivery each start off and have separate controls.
+
 Large task lists show 100 matching tasks at a time. Use **Previous tasks** and **Next tasks**
 below the list to move between pages. Search, filters and sorting cover the full task list,
 so you can find older tasks without paging through every row. Screen-time recording continues

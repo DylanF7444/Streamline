@@ -46,6 +46,7 @@ def test_minimum_window_and_maximum_supported_text_scale_keep_all_destinations_a
                 "Places",
                 "Metrics",
                 "Screen time",
+                "Listening history",
             },
         ),
     ):

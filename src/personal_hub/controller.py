@@ -307,6 +307,10 @@ class HubController:
         self.reflection_repository = ReflectionRepository(selected_database)
         self.screen_time_repository = ScreenTimeRepository(selected_database)
         self.screen_time_runtime = None
+        from personal_hub.playback.repository import PlaybackRepository
+
+        self.playback_repository = PlaybackRepository(selected_database)
+        self.playback_runtime = None
         self.browser_time_repository = BrowserTimeRepository(selected_database)
         self.browser_time_runtime = None
         self.metrics_repository = MetricsRepository(selected_database)
@@ -717,6 +721,12 @@ class HubController:
             "messages": self.message_repository.cleanup(now=timestamp),
             "notifications": self.notification_repository.cleanup(now=timestamp),
             "location_history": self.location_repository.cleanup(now=timestamp),
+            "playback": self.playback_repository.cleanup(
+                int(
+                    self.settings_repository.get("playback.settings", {}).get("retention_days", 30)
+                ),
+                timestamp,
+            ),
         }
         self.audit_repository.add(
             AuditEvent(
@@ -3302,6 +3312,17 @@ class HubController:
         from personal_hub.sync.history import HISTORY_COLLECTIONS
 
         history = self.history_sync.validate(merged)
+        current_records = {
+            (record.collection, record.record_id): record for record in current.records
+        }
+        merged_records = {
+            (record.collection, record.record_id): record for record in merged.records
+        }
+
+        def unchanged(collection, identifier):
+            key = (collection, identifier)
+            return key in current_records and current_records[key] == merged_records.get(key)
+
         tombstone_keys = {
             (tombstone.collection, tombstone.record_id) for tombstone in merged.tombstones
         }
@@ -3455,25 +3476,32 @@ class HubController:
             self.update_settings(revised_settings)
             if self.container is not None and hasattr(self.container, "settings"):
                 self.container.settings = revised_settings
+        persisted_settings = self.settings_repository.all_with_timestamps()
         for key, (value, updated_at) in setting_records.items():
-            self.settings_repository.set_at(key, value, updated_at=updated_at)
+            if persisted_settings.get(key) != (value, updated_at):
+                self.settings_repository.set_at(key, value, updated_at=updated_at)
         for key, (value, updated_at) in dynamic_settings.items():
-            self.settings_repository.set_at(key, value, updated_at=updated_at)
+            if persisted_settings.get(key) != (value, updated_at):
+                self.settings_repository.set_at(key, value, updated_at=updated_at)
 
         for identifier in deleted("task_lists"):
             self.task_list_repository.delete(identifier)
         for task_list in task_lists.values():
-            self.task_list_repository.add(task_list)
+            if not unchanged("task_lists", str(task_list.list_id)):
+                self.task_list_repository.add(task_list)
         for identifier in deleted("tasks"):
             self.task_repository.delete(identifier)
         for task in tasks.values():
+            if unchanged("tasks", str(task.task_id)):
+                continue
             self.task_repository.add(
                 task,
                 record_activity=False,
                 sync_occurrence=task_occurrences.get(str(task.task_id)),
                 stamp_origin_device=False,
             )
-        self.task_repository.rebuild_recurrence_links()
+        if deleted("tasks") or any(not unchanged("tasks", identifier) for identifier in tasks):
+            self.task_repository.rebuild_recurrence_links()
 
         for identifier in deleted("calendar_imports"):
             self.calendar_import_repository.delete_import(identifier)
@@ -3534,7 +3562,17 @@ class HubController:
                 save_activity(session, entry)
             for entry in reflections.values():
                 self.reflection_repository.save_in_session(session, entry)
-        self.history_sync.apply(merged, history)
+        # The rebase captured current under the same operation lock. Validate the
+        # entire incoming snapshot above, but avoid reloading/flushing every native
+        # history row when it is already identical on this PC.
+        self.history_sync.apply(
+            merged,
+            [
+                item
+                for item in history
+                if current_records.get((item[0].collection, item[0].record_id)) != item[0]
+            ],
+        )
         self._restore_feed_service(reset=True)
 
     # ------------------------------------------------------------------
@@ -3665,6 +3703,8 @@ class HubController:
                 item.model_dump(mode="json") for item in self.browser_time_repository.all()
             ],
             "browser_time_settings": self.settings_repository.get("browser_time.settings", {}),
+            "listening_history": [],
+            "playback_settings": self.settings_repository.get("playback.settings", {}),
             "screen_time_settings": self.settings_repository.get("screen_time.settings", {}),
             "activity": [item.model_dump(mode="json") for item in self.activity_repository.all()],
             "reflections": [
@@ -3700,6 +3740,12 @@ class HubController:
             "records": [],
         }
         payload["location_history"] = []
+        playback_offset = 0
+        while playback_page := self.playback_repository.records(limit=1000, offset=playback_offset):
+            payload["listening_history"].extend(
+                item.model_dump(mode="json") for item in playback_page
+            )
+            playback_offset += len(playback_page)
         payload["phone_screen_time"] = [
             {"source_id": source, **record.model_dump(mode="json")}
             for source, record in self.phone_usage_repository.records(date.min, date.max)
@@ -3769,6 +3815,10 @@ class HubController:
         if self._sync_guard.locked():
             raise ValueError("Wait for shared-folder sync before restoring a backup.")
         local_device_id = self.sync_service.device_id()
+        if self.playback_runtime:
+            self.playback_runtime.configure(
+                self.playback_runtime.settings.model_copy(update={"enabled": False})
+            )
         if getattr(self, "sync_automation", None):
             self.sync_automation.close()
         if self.metrics_cloud_relay:
@@ -3796,6 +3846,16 @@ class HubController:
             self._restore_provider_relay_cache()
             self.settings_repository.set("sync.device_id", local_device_id)
             self.settings_repository.set("sync.automatic", False)
+            from personal_hub.playback.contracts import PlaybackSettings
+
+            restored_playback = PlaybackSettings.model_validate(
+                self.settings_repository.get("playback.settings", {})
+            ).model_copy(update={"enabled": False})
+            self.settings_repository.set(
+                "playback.settings", restored_playback.model_dump(mode="json")
+            )
+            if self.playback_runtime:
+                self.playback_runtime.configure(restored_playback)
         return restored
 
     restore = restore_database
@@ -3816,6 +3876,8 @@ class HubController:
     async def shutdown(self, *, close_database: bool | None = None) -> None:
         """Stop refresh work and optionally close a database owned by this controller."""
 
+        if self.playback_runtime:
+            self.playback_runtime.close()
         if getattr(self, "sync_automation", None):
             self.sync_automation.close()
         if self.metrics_cloud_relay:
@@ -3845,6 +3907,8 @@ class HubController:
         :meth:`shutdown`, which waits until cancelled source work has unwound.
         """
 
+        if self.playback_runtime:
+            self.playback_runtime.close()
         if getattr(self, "sync_automation", None):
             self.sync_automation.close()
         if self.metrics_cloud_relay:

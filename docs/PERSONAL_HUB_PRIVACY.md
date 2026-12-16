@@ -1,5 +1,16 @@
 # Personal Hub privacy and data boundary
 
+## Direct media-session observation — December 15, 2026
+
+[Listening history](PERSONAL_HUB_LISTENING_HISTORY.md) describes the default-off Windows
+and Android collectors, exact metadata, limits, separate sharing consent and deletion.
+Android requires broad OS notification access, but Hub only queries media controllers and
+does not implement notification-content callbacks. No audio is captured. Windows privacy
+mask/lock invalidates sampling; restored backups leave recording off. Exports/backups include
+history and remain independent copies. Phone deletion turns recording/sharing off; previously
+delivered PC copies require deletion on the PC. Playback can include videos/podcasts and
+does not prove audible listening.
+
 December 14, 2026 road-matching follow-up: Travel history defaults to local GPS display
 smoothing, with an original Recorded GPS view. **Snap to roads and paths…** explicitly
 downloads OpenStreetMap road geometry from `https://overpass-api.de/api/interpreter` for

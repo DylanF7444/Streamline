@@ -34,6 +34,7 @@ SyncCollection = Literal[
     "app_usage",
     "site_usage",
     "phone_usage",
+    "media_usage",
     "places",
     "visits",
 ]

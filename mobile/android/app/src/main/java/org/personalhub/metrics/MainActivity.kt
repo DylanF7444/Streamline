@@ -345,6 +345,8 @@ class MainActivity : ComponentActivity() {
                                 action = { block -> action(block) },
                                 message = { status = it },
                             )
+                            PlaybackControls(this@MainActivity, available,
+                                action = { block -> action(block) }, message = { status = it })
                             LocationControls(
                                 this@MainActivity,
                                 available,

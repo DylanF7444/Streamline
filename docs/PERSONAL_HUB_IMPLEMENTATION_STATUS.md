@@ -1,5 +1,99 @@
 # Personal Hub implementation status
 
+## Direct device listening history — December 15, 2026
+
+Windows and Android now have independent, default-off native media-session collection.
+Desktop Listening history supports date/device/search review, complete totals, paging,
+retention, exclusions and confirmed deletion. Daily/weekly review and Day Replay include
+source-separated observed playback. Schema 24 adds playback intervals; JSON exports and
+backups include them, while restores leave recording off. Shared-folder playback is a
+separate opt-in category on each PC and the phone, preserving original device identity and
+retry-safe deletion. Folder protection follows the existing passphrase/no-passphrase choice.
+Android 0.9.0 (19) uses explicitly granted notification-listener access
+only for local media controllers. No audio or notification contents are read.
+
+Implementation details, evidence scope and real-device acceptance are documented in
+[Listening history](PERSONAL_HUB_LISTENING_HISTORY.md). The older sleep/music deferrals
+below describe earlier milestones; direct playback is now implemented, while sleep
+collection remains deferred. Android real-device and player acceptance remain pending.
+
+Android's build script passed unit tests (54 tests), lint and debug assembly. The Room
+instrumentation APK compiled; no attached device/emulator was available to execute it.
+Companion 0.9.0 (19) replaced the existing private school Drive APK in place. File name,
+parent, size (39,876,029 bytes), owner-only sharing and SHA-256 were verified; the local
+upload manifest is marked uploaded. APK SHA-256:
+`c5bb6983586005853cbab9d2b2d478fcc1b7daf146bdc4a0cc0e83293e5381f9`.
+
+The Windows executable was rebuilt and passed archive/analysis isolation checks and
+packaged `--help`. Its archive includes all five required WinRT projection tables. A
+separate frozen, nonpersisting worker-thread probe successfully queried native media
+sessions and returned zero supported playing sessions. The local source app was restarted,
+schema 24 and Listening history were verified through computer use, and the original tray
+preference was restored. Recording and playback sharing remain off.
+
+The unsigned Windows candidate, including the unchanged browser helper, is
+`dist/PersonalHub-Windows-2026-12-15-listening.zip` (227,873,311 bytes); ZIP integrity passed.
+ZIP SHA-256: `b5f50aa191da833d9d6bc34d4b8f5a4bf2301c15f5f7d4cf0b4d0f89e77080ed`.
+Main executable SHA-256:
+`019977a20e5ee545602f8935154d4e7f9849dfe694f91b8f5039e81a1ab89f42`.
+This candidate supersedes the earlier same-day Windows ZIP below for listening support.
+It is not a signed installer or published Windows update.
+
+The full Hub test lane ran 789 tests: 787 passed and two older navigation tests failed
+because their explicit expected-page lists omitted Listening history (811.50 seconds).
+Those lists were updated; both affected navigation/accessibility files then passed all
+9 tests in 22.16 seconds, without further product-code changes. All 15 new playback
+backend/Qt cases passed, including encrypted exchange, deletion suppression, restore-off
+consent and busy-storage deferral. Ruff format/lint, documentation consistency, whitespace
+and standalone import checks passed. The full run retained the existing Qt QDateTime
+deprecation warning.
+
+## Shared-sync desktop stalls — December 15, 2026
+
+The reported laptop pauses affect scrolling, navigation and idle periods. The laptop
+itself was unavailable, but an offline reproduction identified background sync holding
+the database lock needed by recurring UI timers. An unchanged 2,500-interval rebase
+performed 10,070 SQL statements. Batching history validation and skipping already-current
+history/tasks/settings reduced three alternating unprofiled run medians from **2,945 ms
+to 562 ms**, with **59 SQL statements**. Complete records, edit clocks, ownership,
+revision/identity validation, permissions, rebasing and deletion controls are preserved.
+
+Recurring focus, screen-time, metrics, sync-status and weekly-review work now acquires
+both locks without waiting and retries on the next tick. Pending work survives deferral;
+privacy clearing remains immediate and existing collection-gap/focus-delay rules remain
+in force. Weekly refresh updates its selected projection. Explicit Sync now uses the
+existing worker lane, clears the passphrase editor and rechecks pause/privacy/context
+before access. Identity checks inside the database lock use metadata without folder I/O.
+Manual sync tests exercise first-profile setup, duplicate requests, continued navigation,
+pause and folder-change cancellation. The SQL work-budget test fails against the baseline
+revision as expected (4,874 queries for 1,201 intervals against a budget below 100).
+
+Validation: `powershell -ExecutionPolicy Bypass -File scripts/test_personal_hub.ps1 -Lane all`
+passed **774 tests in 716.77 seconds**, with the existing Qt QDateTime deprecation warning.
+Ruff format (282 files), lint, documentation consistency, whitespace and standalone import
+boundaries passed. The current main executable passed archive/analysis dependency checks
+and a packaged `--help` smoke test. No Assistant modules or model/audio runtime were added.
+See `PERSONAL_HUB_PERFORMANCE.md` for benchmark commands, baseline provenance, bounded-work
+regressions, and the supplementary animation-enabled 200%-DPI/175%-text rendering check.
+
+Both Windows executables were rebuilt with PyInstaller. The browser helper's original
+output was locked by its native-messaging runtime, so its new candidate is under
+`dist/windows-freeze-fix/PersonalHubBrowserHost.exe`. The complete unsigned test build is
+`dist/PersonalHub-Windows-2026-12-15.zip` (227,552,099 bytes), containing PersonalHub.exe,
+the helper, instructions and SHA-256 checksums. ZIP integrity passed. Main executable
+SHA-256: `cf9370336a86aa70d729ff5d39ad12c91a4d9fbbc74739e1f9cbdba2c2d58a8a`.
+Commands were `python -m PyInstaller --clean --noconfirm packaging/personal-hub.spec` and
+`python -m PyInstaller --noconfirm --distpath dist/windows-freeze-fix packaging/personal-hub-browser-host.spec`.
+This is a local candidate; a signed installer/update was not produced or published.
+
+The existing local Windows executable was dated December 10 and lacked the later source
+responsiveness fixes; this desktop's shortcut runs source. The laptop's actual launch
+target remains unverified. Quit Hub from its tray, extract the new ZIP on the laptop and
+run its PersonalHub.exe; retarget the shortcut if it selected an older copy. The current
+source checkout also loads the fixes after restarting Hub. Real laptop acceptance remains
+pending. No live user database, private history, provider or remote folder was used for
+reproduction, and Android was unchanged.
+
 ## Local road matching and GPS smoothing — December 14, 2026
 
 Travel history now defaults to **Smoothed GPS**, with **Recorded GPS** for comparison.

@@ -79,6 +79,17 @@ class HubSchemaVersionRow(HubBase):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class HubPlaybackRow(HubBase):
+    __tablename__ = "hub_playback_intervals"
+    session_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    app: Mapped[str] = mapped_column(String(255), nullable=False)
+    start: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    end: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    __table_args__ = (Index("ix_hub_playback_day_device", "end", "start", "device_id"),)
+
+
 class HubHistorySyncRow(HubBase):
     """Content-free change clock, ownership and durable deletion for shared history."""
 
@@ -742,7 +753,7 @@ class HubDatabase:
     # Version 17 adds focus sessions; version 18 adds local screen-time intervals.
     # Version 21 adds hidden device deletion markers without changing the wire contract.
     # Version 23 records origin devices for tasks, calendars, Activity, Reflection and place history.
-    CURRENT_SCHEMA_VERSION: ClassVar[int] = 23
+    CURRENT_SCHEMA_VERSION: ClassVar[int] = 24
     REQUIRED_TABLES: ClassVar[frozenset[str]] = frozenset(
         {
             "hub_schema_migrations",
@@ -886,7 +897,8 @@ class HubDatabase:
         "hub_phone_usage",
     }
     REQUIRED_TABLES_BY_VERSION[23] = REQUIRED_TABLES_BY_VERSION[22]
-    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[23]
+    REQUIRED_TABLES_BY_VERSION[24] = REQUIRED_TABLES_BY_VERSION[23] | {"hub_playback_intervals"}
+    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[24]
 
     def __init__(self, path: Path | str) -> None:
         self.operation_lock = RLock()

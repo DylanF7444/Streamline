@@ -46,6 +46,7 @@ fun FolderSyncControls(
     var shareSteps by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_share_steps", false)) }
     var shareUsage by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_share_usage", false)) }
     var shareTravel by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_share_travel", false)) }
+    var sharePlayback by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_share_playback", false)) }
     var automatic by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_sync_automatic", false)) }
     var interval by remember(refreshKey) {
         mutableStateOf(SyncInterval.minutes(prefs.getInt("sync_interval_minutes", 15)))
@@ -75,6 +76,10 @@ fun FolderSyncControls(
     ToggleRow(shareTravel, available, "Share phone travel history") {
         shareTravel = it
         prefs.edit().putBoolean("folder_share_travel", it).apply()
+    }
+    ToggleRow(sharePlayback, available, "Share listening history") {
+        sharePlayback = it
+        prefs.edit().putBoolean("folder_share_playback", it).apply()
     }
     Text(
         "Collection and folder sharing are separate. Steps keep their source identity; phone app usage retains the latest 30 days; travel retains the latest 90 days. The phone keeps its local history after upload.",

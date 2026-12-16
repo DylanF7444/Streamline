@@ -42,6 +42,7 @@ from personal_hub.ui.desktop.controls import (
     WheelSafeComboBox,
     WheelSafeDateEdit,
 )
+from personal_hub.ui.desktop.database_access import try_database_access
 from personal_hub.ui.desktop.readable import SummaryCards
 from personal_hub.ui.desktop.status_label import StatusLabel
 from personal_hub.ui.desktop.tables import set_readonly_rows
@@ -507,6 +508,11 @@ class MetricsPage(QWidget):
         if not self.controller or self.controller.is_closed:
             self.timer.stop()
             return
+        with try_database_access(self.controller) as ready:
+            if ready:
+                self._tick()
+
+    def _tick(self):
         if not self.private:
             if self.isVisible():
                 self._refresh_current_section(background=True)

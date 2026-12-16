@@ -76,6 +76,7 @@ from personal_hub.ui.desktop.focus_panel import FocusPanel
 from personal_hub.ui.desktop.home_summary import HomeSummary
 from personal_hub.ui.desktop.hourly_calendar import HourlyCalendarGrid
 from personal_hub.ui.desktop.icons import hub_icon
+from personal_hub.ui.desktop.listening_page import ListeningPage
 from personal_hub.ui.desktop.logging_workspace import LoggingWorkspace
 from personal_hub.ui.desktop.metrics_page import MetricsPage
 from personal_hub.ui.desktop.mini_calendar import MiniCalendar, MiniCalendarItem
@@ -110,6 +111,7 @@ NAVIGATION_DESTINATIONS: Final[tuple[str, ...]] = (
     "Metrics",
     "Screen time",
     "Weekly review",
+    "Listening history",
 )
 NAVIGATION_LABELS: Final[tuple[str, ...]] = tuple(
     "Daily overview" if name == "Summary" else name for name in NAVIGATION_DESTINATIONS
@@ -131,6 +133,7 @@ _NAVIGATION_OBJECT_NAMES: Final[dict[str, str]] = {
     "Metrics": "metricsButton",
     "Screen time": "screenTimeButton",
     "Weekly review": "weeklyReviewButton",
+    "Listening history": "listeningHistoryButton",
 }
 _WORKSPACE_DESTINATIONS: Final[tuple[str, ...]] = NAVIGATION_DESTINATIONS[:5]
 _MANAGEMENT_DESTINATIONS: Final[tuple[str, ...]] = ("Sources", "Settings")
@@ -142,6 +145,7 @@ _LOGGING_DESTINATIONS: Final[tuple[str, ...]] = (
     "Places",
     "Metrics",
     "Screen time",
+    "Listening history",
 )
 _MAX_TEXT_LENGTH: Final = 500
 _MAX_ID_LENGTH: Final = 128
@@ -3841,6 +3845,7 @@ class PersonalHubMainWindow(QMainWindow):
         self.places_page = PlacesPage(self)
         self.metrics_page = MetricsPage(self)
         self.screen_time_page = ScreenTimePage(self)
+        self.listening_page = ListeningPage(self)
 
         self._ui_bridge = _UiSignalBridge(self)
         self._ui_bridge.source_failure.connect(self._receive_source_failure)
@@ -3919,6 +3924,8 @@ class PersonalHubMainWindow(QMainWindow):
                 page = self.metrics_page
             elif destination == "Screen time":
                 page = self.screen_time_page
+            elif destination == "Listening history":
+                page = self.listening_page
             elif destination == "Places":
                 page = self.places_page
             elif destination in _LOGGING_DESTINATIONS:
@@ -11317,6 +11324,7 @@ class PersonalHubMainWindow(QMainWindow):
         self.screen_time_page.set_state(private=bool(masked) or self._locked, locked=self._locked)
         self.metrics_page.set_state(private=bool(masked) or self._locked, locked=self._locked)
         self.logging_workspace.set_private(bool(masked) or self._locked)
+        self.listening_page.set_private(bool(masked) or self._locked)
         self.places_page.set_state(private=bool(masked) or self._locked)
         self._privacy_masked = bool(masked)
         self.focus_panel.set_private(self._privacy_masked or self._locked)
@@ -11356,6 +11364,7 @@ class PersonalHubMainWindow(QMainWindow):
             private=bool(locked) or self._privacy_masked, locked=bool(locked)
         )
         self.logging_workspace.set_private(bool(locked) or self._privacy_masked)
+        self.listening_page.set_private(bool(locked) or self._privacy_masked)
         self.places_page.set_state(private=bool(locked) or self._privacy_masked)
         self._locked = bool(locked)
         self.home_summary.set_masked(self._privacy_masked or self._locked)

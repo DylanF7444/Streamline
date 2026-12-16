@@ -1,5 +1,22 @@
 # Personal Hub release runbook
 
+For direct listening history, run playback, device-sync, replay and Qt listening tests,
+then the full Hub lane. Verify frozen PyWinRT projection tables and native media API access,
+not just imports. Build Android via `scripts/build_android_steps.ps1`; compile and, when a
+device is available, execute the new Room instrumentation tests. Publish the versioned APK
+in place using the configured school Drive account and verify metadata/checksum. Real-device
+notification grant/revoke, background playback, OEM power behavior and Windows player
+compatibility remain acceptance checks. See [Listening history](PERSONAL_HUB_LISTENING_HISTORY.md).
+
+For the December 15 shared-sync responsiveness fix, add `--usage-intervals 2500 --shared-sync`
+to the desktop benchmark. Compare snapshot/rebase lock duration and SQL work separately
+from provider/folder timing. Run sync performance, device sync, existing sync and the UI
+performance/manual-sync/weekly-review/focus tests, then the full Hub lane. Check that timers
+yield to both locks, pending completion survives deferral, privacy clearing is immediate,
+manual sync permits navigation and cancels on pause/context change, and edits/deletions
+still rebase correctly. Restart and retest the laptop with its normal workload; desktop
+synthetic timings alone do not establish that device's responsiveness.
+
 For the December 13 Metrics/Travel freeze fix, run the desktop benchmark with
 `--usage-intervals 2500 --travel-fixes 598`. Include visible table population, repeated
 Travel refreshes, a saved combined usage card and Qt event processing. Verify delegate

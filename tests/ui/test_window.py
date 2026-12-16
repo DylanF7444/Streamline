@@ -28,6 +28,7 @@ EXPECTED_NAVIGATION = (
     "Metrics",
     "Screen time",
     "Weekly review",
+    "Listening history",
 )
 
 
