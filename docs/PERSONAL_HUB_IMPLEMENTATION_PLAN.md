@@ -10,6 +10,13 @@
 
 ## Executive Decision
 
+December 17, 2026: Screen time Timeline aligns stored/shared PC intervals across
+devices, with All devices or source filtering and Separate devices / Overlap devices
+views. Original ownership, simultaneous use, timezone/DST clipping, fair bounded
+paging and source-attributed hover/detail remain explicit. Daily-only phone totals
+are labeled without inferred timestamps. No collection authority, schema, sync scope
+or Android change is added. See `PERSONAL_HUB_SCREEN_TIME.md`.
+
 December 16, 2026: Windows and Companion 0.9.1 (20) defer new listening-history
 records until one minute of continuous observed playback, retaining the first minute
 once qualified. Quick skips are discarded from memory; discontinuities reset qualification.

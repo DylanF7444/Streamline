@@ -1,5 +1,27 @@
 # Screen time
 
+December 17, 2026: Timeline now defaults to **All devices**, using the timestamped
+PC history already available in this Hub. Choose **Separate devices** for independent
+Apps/Websites lanes per PC, or **Overlap devices** for shared lanes with stable device
+colors and distinct vertical edges. Both views use the same clock; concurrent use is
+retained on each device. A device selector narrows the view without changing recording
+or sharing permissions. The legend, exact interval table, selection and hover identify
+the original source, including simultaneous use of the same app on different PCs.
+
+PC timestamps are clipped to the selected local day in Hub's reporting timezone.
+Device clocks are used as recorded. The initial page loads up to 200 intervals per
+device/kind, with fair ordering across sources and a global cap of 10,000 per kind.
+**Load more** raises the per-device bound; partial captions and hover qualification
+remain visible. Existing suppressed/deleted history is excluded before paging.
+Legacy PC intervals without ownership metadata retain the existing local fallback.
+
+Phone records currently supplied to Hub contain daily app totals, with no exact
+start/end times. Timeline shows these as **Daily totals only — time of day unavailable**,
+retaining the source date/timezone. They are selectable without drawing invented
+intervals. Recording, phone collection, database schema and Android delivery are
+unchanged. All source choices, labels, legend, selected keys and hover data clear
+under privacy masking/lock.
+
 December 16, 2026: review now opens in **Apps**, with peer **Websites**, **Timeline**
 and **Devices** views. Apps/Websites show this PC's ownership-filtered foreground
 time, a labeled seven-day trend and one item/category breakdown, initially five rows.
@@ -8,7 +30,7 @@ The shared date selector offers Today, Yesterday, Last 7 days and Custom range.
 Settings, rule editors and history no longer occupy the initial review scroll.
 
 **Timeline** displays the last selected local day in parallel Apps and Websites lanes.
-It uses this PC's recorded intervals, clips at local midnight and preserves real gaps
+It uses the selected devices' recorded intervals, clips at local midnight and preserves real gaps
 and 23/25-hour days. Select an interval on the canvas or in the keyboard-accessible
 table for its exact name, timestamps and seconds. Short segments can be inspected in
 the table even when their names cannot fit on the canvas. **Zoom to recorded hours**
@@ -21,11 +43,11 @@ to loaded history. Zoom and daylight-saving repeated hours use the same UTC scal
 as the drawing. Hover does not change the selected interval or query storage.
 Tooltips clear when leaving/hiding the timeline or enabling privacy masking/lock.
 
-The initial bounded query
-loads 200 records per lane, with a visible partial caption and Load more up to 10,000
-per lane. Phone daily totals have no invented intervals and remain in Devices.
-Apps/sites overlap and must not be added together. Other PCs remain available in
-Devices and the existing intentional Combined metrics workflow.
+The bounded query starts at 200 records per device/kind, with a partial caption and
+Load more up to 10,000 per device/kind, subject to the global 10,000-per-kind cap.
+Phone daily totals have no invented intervals. Apps/sites overlap and must not be
+added together. Devices and the existing intentional Combined metrics workflow also
+retain other PCs and phone sources.
 
 The compact recording disclosure exposes independent app/site Start/Pause controls,
 with persistent storage errors outside the disclosure. **Settings** contains independent

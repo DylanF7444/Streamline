@@ -1,6 +1,7 @@
 """Task-oriented presentation of existing recording, review and rule controls."""
 
 from datetime import datetime, timedelta
+from html import escape
 from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QDate, QSignalBlocker, Qt
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.screen_time.categories import usage_label
-from personal_hub.screen_time.repository import bounds
+from personal_hub.screen_time.timeline import device_timeline
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.screen_time_widgets import (
     CurrentPageStack,
@@ -34,6 +35,7 @@ class ScreenTimeWorkspace:
         self.mode = "review"
         self.history_kind = 0
         self.timeline_limit = 200
+        self.timeline_keys = ()
         self.return_focus = None
         content = QWidget()
         self.content = content
@@ -90,6 +92,7 @@ class ScreenTimeWorkspace:
 
         self.stack = CurrentPageStack()
         layout.addWidget(self.stack)
+        layout.addStretch(1)
         review_page = QWidget()
         review_layout = QVBoxLayout(review_page)
         review_layout.setContentsMargins(0, 0, 0, 0)
@@ -134,8 +137,28 @@ class ScreenTimeWorkspace:
         self.timeline_page = QWidget()
         timeline_layout = QVBoxLayout(self.timeline_page)
         timeline_layout.setContentsMargins(0, 0, 0, 0)
+        timeline_controls = QFormLayout()
+        timeline_controls.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.timeline_source = WheelSafeComboBox()
+        self.timeline_source.setAccessibleName("Timeline devices")
+        self.timeline_source.setMinimumContentsLength(12)
+        self.timeline_source.setSizeAdjustPolicy(
+            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.timeline_source.addItem("All devices", None)
+        self.timeline_mode = WheelSafeComboBox()
+        self.timeline_mode.setAccessibleName("Timeline device layout")
+        self.timeline_mode.addItems(["Separate devices", "Overlap devices"])
+        timeline_controls.addRow("Devices", self.timeline_source)
+        timeline_controls.addRow("View", self.timeline_mode)
+        timeline_layout.addLayout(timeline_controls)
         self.timeline_caption = text_label()
         timeline_layout.addWidget(self.timeline_caption)
+        self.timeline_legend = text_label()
+        self.timeline_legend.setTextFormat(Qt.TextFormat.RichText)
+        timeline_layout.addWidget(self.timeline_legend)
+        self.timeline_daily = text_label()
+        timeline_layout.addWidget(self.timeline_daily)
         self.timeline_zoom = action("Zoom to recorded hours", self.zoom_timeline)
         self.timeline_zoom.setCheckable(True)
         timeline_layout.addWidget(self.timeline_zoom, 0, Qt.AlignmentFlag.AlignLeft)
@@ -146,12 +169,18 @@ class ScreenTimeWorkspace:
         )
         timeline_layout.addWidget(self.timeline_detail)
         self.timeline_table = quiet_table(
-            "Day timeline intervals", ["Started", "Ended", "Kind", "App / website", "Duration"]
+            "Day timeline intervals",
+            ["Started", "Ended", "Device", "Kind", "App / website", "Duration"],
         )
         timeline_layout.addWidget(self.timeline_table)
         self.timeline_more = action("Load more day intervals", self.load_timeline)
         timeline_layout.addWidget(self.timeline_more, 0, Qt.AlignmentFlag.AlignLeft)
         self.day_timeline.interval_selected.connect(self.select_interval)
+        self.day_timeline.colors_changed.connect(self.update_timeline_legend)
+        self.timeline_source.currentIndexChanged.connect(self.change_timeline_source)
+        self.timeline_mode.currentIndexChanged.connect(
+            lambda index: self.day_timeline.set_overlap_devices(index == 1)
+        )
         self.timeline_table.currentCellChanged.connect(
             lambda row, *_: self.select_interval(row, select_row=False)
         )
@@ -389,6 +418,18 @@ class ScreenTimeWorkspace:
         )
         self.day_timeline.update()
 
+    def change_timeline_source(self):
+        self.timeline_limit = 200
+        self.page.refresh()
+
+    def update_timeline_legend(self):
+        self.timeline_legend.setText(
+            " · ".join(
+                f'<span style="color:{self.day_timeline.device_color(identity).name()}">●</span> {escape(label)}'
+                for identity, label in self.day_timeline.source_labels.items()
+            )
+        )
+
     def refresh_timeline(self):
         page = self.page
         if page.private or page.locked or not page.controller:
@@ -398,47 +439,94 @@ class ScreenTimeWorkspace:
         zone = ZoneInfo(zone_name)
         day = page.end_date.date().toPython()
         if page.end_date.date() < page.start_date.date():
-            self.clear_timeline()
+            self.clear_timeline(clear_sources=False)
             self.timeline_caption.setText("Choose an end date on or after the start date.")
             return
-        lower, upper = bounds(day, day, zone_name)
-        intervals = []
-        partial = False
-        device = page.controller.sync_service.device_id()
-        for kind, repo, rules, website in (
-            ("Apps", page.controller.screen_time_repository, page.settings.rules, False),
-            (
-                "Websites",
-                page.controller.browser_time_repository,
-                page.browser.settings.rules,
-                True,
-            ),
-        ):
-            records = repo.records(
-                day, day, zone_name, limit=self.timeline_limit, local_device_id=device
-            )
-            partial |= len(records) == self.timeline_limit
-            for record in records:
-                name = usage_label(
-                    record.domain if website else record.app, rules, website=website
-                )[0]
-                if website:
-                    name += f" ({record.browser})"
-                intervals.append((kind, name, max(record.start, lower), min(record.end, upper)))
-        intervals.sort(key=lambda item: (item[2], item[0], item[1]))
+        source = self.timeline_source.currentData()
+        projection = device_timeline(
+            page.controller, day, zone_name, limit=self.timeline_limit, device_id=source
+        )
+        local = page.controller.sync_service.device_id()
+        known = {
+            value.source_id: value.name for value in page.controller.metrics_repository.sources()
+        }
+        daily_sources = {value[0] for value in projection.daily_totals}
+        available = set(projection.devices) | daily_sources
+        if source is not None:
+            available.add(source)  # Keep a selected device on dates with no records.
+        labels = {}
+        for identity in sorted(available, key=lambda value: (value != local, value)):
+            if identity == local:
+                label = "This PC"
+            else:
+                label = f"{known.get(identity, 'Device' if identity in daily_sources else 'Other PC')} · ID {identity[:12]}"
+            if label in labels.values():
+                label += f" ({identity})"
+            labels[identity] = label
+        with QSignalBlocker(self.timeline_source):
+            self.timeline_source.clear()
+            self.timeline_source.addItem("All devices", None)
+            for identity, label in labels.items():
+                suffix = (
+                    " (daily totals)"
+                    if identity in daily_sources and identity not in projection.devices
+                    else ""
+                )
+                self.timeline_source.addItem(label + suffix, identity)
+            self.timeline_source.setCurrentIndex(max(0, self.timeline_source.findData(source)))
         selected = (
-            self.day_timeline.intervals[self.day_timeline.selected]
-            if 0 <= self.day_timeline.selected < len(self.day_timeline.intervals)
+            self.timeline_keys[self.day_timeline.selected]
+            if 0 <= self.day_timeline.selected < len(self.timeline_keys)
             else None
         )
-        # Axis labels use local wall-clock time while lengths use actual UTC time.
+        intervals = []
+        sources = []
+        for record in projection.intervals:
+            rules = (
+                page.browser.settings.rules if record.kind == "Websites" else page.settings.rules
+            )
+            name = usage_label(record.identity, rules, website=record.kind == "Websites")[0]
+            if record.browser:
+                name += f" ({record.browser})"
+            intervals.append((record.kind, name, record.start, record.end))
+            sources.append(record.device_id)
+        self.timeline_keys = tuple(record.key for record in projection.intervals)
+        timed_sources = {
+            identity: label
+            for identity, label in labels.items()
+            if identity in projection.devices and (source is None or identity == source)
+        }
+        if source is not None and source not in daily_sources:
+            timed_sources.setdefault(source, labels[source])
         self.day_timeline.display_zone = zone
-        self.day_timeline.set_data(lower, upper, intervals, partial=partial)
+        self.day_timeline.set_data(
+            projection.lower,
+            projection.upper,
+            intervals,
+            partial=projection.partial,
+            sources=sources,
+            source_labels=timed_sources,
+        )
+        self.day_timeline.setVisible(bool(timed_sources))
+        self.update_timeline_legend()
+        daily = [value for value in projection.daily_totals if source is None or value[0] == source]
+        self.timeline_daily.setText(
+            "Daily totals only — time of day unavailable:\n"
+            + "\n".join(
+                f"{labels[identity]} · {short_duration(round(seconds))} · {day} in {source_zone}"
+                for identity, source_zone, seconds, _ in daily
+            )
+            if daily
+            else ""
+        )
+        self.timeline_daily.setVisible(bool(daily))
+        scope = "All devices" if source is None else labels[source]
         self.timeline_caption.setText(
-            f"{day:%b %d, %Y} · This PC · {zone_name}\nApps and websites are parallel lanes; website time is included in browser app time. Blank areas are unrecorded. "
+            f"{day:%b %d, %Y} · {scope} · {zone_name} · Available history on this PC\n"
+            "Simultaneous device use is preserved on one clock. Website time overlaps browser app time; blank areas are unrecorded. "
             + (
-                f"Partial: first {self.timeline_limit} intervals per lane."
-                if partial
+                f"Partial: first {self.timeline_limit} intervals per device/kind, capped at 10,000 per kind across devices."
+                if projection.partial
                 else "All recorded day intervals shown."
             )
             + (
@@ -453,21 +541,22 @@ class ScreenTimeWorkspace:
                 (
                     start.astimezone(zone).isoformat(timespec="seconds"),
                     end.astimezone(zone).isoformat(timespec="seconds"),
+                    labels[identity],
                     kind,
                     name,
                     short_duration(round((end - start).total_seconds())),
                 )
-                for kind, name, start, end in intervals
+                for identity, (kind, name, start, end) in zip(sources, intervals, strict=True)
             ],
         )
-        self.timeline_more.setVisible(partial and self.timeline_limit < 10000)
+        self.timeline_more.setVisible(projection.can_load_more and self.timeline_limit < 10000)
         self.timeline_detail.setText(
             "Select an interval below or on the timeline for exact details."
             if intervals
-            else "No recorded app or website intervals for this day."
+            else "No timed app or website intervals for this day and device selection."
         )
-        if selected in intervals:
-            self.select_interval(intervals.index(selected), select_row=False)
+        if selected in self.timeline_keys:
+            self.select_interval(self.timeline_keys.index(selected), select_row=False)
 
     def select_interval(self, index, *, select_row=True):
         if not 0 <= index < len(self.day_timeline.intervals):
@@ -480,11 +569,18 @@ class ScreenTimeWorkspace:
         kind, name, start, end = self.day_timeline.intervals[index]
         zone = ZoneInfo(self.page.controller.settings.default_timezone)
         self.timeline_detail.setText(
-            f"{kind} · {name}\n{start.astimezone(zone).isoformat(timespec='seconds')} – {end.astimezone(zone).isoformat(timespec='seconds')} · {round((end - start).total_seconds())} seconds"
+            f"{self.day_timeline.source_labels.get(self.day_timeline.sources[index], 'This PC')} · {kind} · {name}\n{start.astimezone(zone).isoformat(timespec='seconds')} – {end.astimezone(zone).isoformat(timespec='seconds')} · {round((end - start).total_seconds())} seconds"
         )
 
-    def clear_timeline(self):
+    def clear_timeline(self, *, clear_sources=True):
         self.day_timeline.clear()
+        self.timeline_keys = ()
+        self.timeline_legend.clear()
+        self.timeline_daily.clear()
+        if clear_sources:
+            with QSignalBlocker(self.timeline_source):
+                self.timeline_source.clear()
+                self.timeline_source.addItem("All devices", None)
         clear_table(self.timeline_table)
         self.timeline_caption.clear()
         self.timeline_detail.clear()

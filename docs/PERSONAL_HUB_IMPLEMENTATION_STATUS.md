@@ -1,5 +1,35 @@
 # Personal Hub implementation status
 
+## Multi-device Screen time timeline — December 17, 2026
+
+Timeline now reviews available PC interval history across original devices. Separate
+devices gives each PC Apps/Websites lanes; Overlap devices overlays colored source
+bands on shared lanes with distinct visible edges. Both preserve simultaneous use,
+with device selection, source legend, exact interval table and source-attributed
+hover. Layout switches operate on the same projection without querying storage.
+
+The read-only query reuses indexed ownership metadata, excludes suppressed/deleted
+intervals before ranking, preserves the legacy local fallback and clips every source
+to one configured local day. Fair rank-first paging starts at 200 per device/kind;
+each kind has a global 10,000-record cap and explicit partial feedback. Selected
+interval identities survive refresh. Device colors/labels adapt to theme and text
+scaling; masking/lock clears source choices, labels, hover and cached selection keys.
+
+Phone daily totals retain source-day/timezone metadata in a labeled, unpositioned
+summary. No fabricated phone intervals, new collection, permissions, schema, network
+requests, sync settings or Android update are introduced. An Android APK upload is
+therefore not part of this desktop-only change.
+
+Validation: new multi-device core/UI batch **12 passed**. Broader timeline, hover,
+ownership, Screen time, device-sync, performance and window batch **55 passed**.
+Native Qt synthetic-data inspection verified four separate lanes versus two overlap
+lanes, device names, concurrent bands and zero horizontal/vertical scrolling at a
+1250 × 999 content size. The final core, timeline, hover and window batch passed
+**32 tests**. The final cap/paging core rerun passed **8 tests**; these counts overlap.
+Repository Ruff formatting/lint, documentation consistency, pre-desktop import
+isolation and whitespace checks passed. No installer or full-suite rerun is claimed
+for this change.
+
 ## Minimum listening duration — December 16, 2026
 
 Windows and Companion 0.9.1 (20) keep new plays in memory until 60 seconds of

@@ -101,12 +101,19 @@ Screen time opens with **Apps**, **Websites**, **Timeline** and **Devices** view
 Apps and Websites show this PC's total, a seven-day trend and one breakdown. Switch
 **Group by** between items and categories; **Show all** expands the initial five rows.
 Use **History** for exact intervals. The date selector applies across all views.
-**Timeline** shows the last selected local day in separate Apps and Websites lanes;
+**Timeline** shows the last selected local day across available device history. Use
+**Devices** within Timeline to choose All devices or one source. **View → Separate
+devices** gives each PC its own app/site lanes; **Overlap devices** places device
+activity on shared lanes with device colors. Concurrent usage stays visible on each
+device. The legend, hover and exact table identify its source. Timeline shows the
+last selected day when reviewing a range;
 select a segment or table row for exact names, times and seconds. Hover over the
 timeline for the exact time and both the app and website
 recorded at that moment; this also works when zoomed. Partial history is labeled.
-Blank areas are unrecorded, and website time overlaps browser app time. Devices retains other PC and
-phone sources; phone daily totals are not rendered as invented day intervals.
+Blank areas are unrecorded, and website time overlaps browser app time. Phone sources
+currently provide daily totals only; Timeline labels those with their reporting
+timezone and does not assign made-up times. The separate Devices view also retains
+PC and phone totals.
 
 For website breakdowns in Chrome, Edge or Brave, use **Settings > Browser connection > Set up browser extension**,
 enable tracking in the extension popup. Hub starts browser recording on launch unless

@@ -1,10 +1,11 @@
 """Quiet native review controls and accessible screen-time charts."""
 
 from datetime import datetime, timedelta
+from hashlib import sha256
 from html import escape
 
 from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QPainter, QPalette
+from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -318,6 +319,7 @@ class DayTimelineCanvas(QWidget):
     """Two parallel interval lanes with gaps, names and selectable exact detail."""
 
     interval_selected = Signal(int)
+    colors_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -327,19 +329,28 @@ class DayTimelineCanvas(QWidget):
         self.selected = -1
         self.zoomed = False
         self.partial = False
+        self.sources = ()
+        self.source_labels = {}
+        self.overlap_devices = False
         self._hover_position = self._hover_global_position = None
         self.setMouseTracking(True)
         self.setMinimumHeight(170)
         self.setMinimumWidth(0)
         self.setAccessibleName("Day timeline: Apps and Websites in separate lanes")
 
-    def set_data(self, lower, upper, intervals, *, partial=False):
+    def set_data(self, lower, upper, intervals, *, partial=False, sources=None, source_labels=None):
         intervals = tuple(intervals)
-        changed = (lower, upper, intervals, partial) != (
+        sources = tuple(sources) if sources is not None else ("",) * len(intervals)
+        if len(sources) != len(intervals):
+            raise ValueError("Timeline intervals require matching source identities")
+        source_labels = dict(source_labels or {})
+        changed = (lower, upper, intervals, partial, sources, source_labels) != (
             self.lower,
             self.upper,
             self.intervals,
             self.partial,
+            self.sources,
+            self.source_labels,
         )
         hover = self._hover_position, self._hover_global_position
         if changed:
@@ -347,13 +358,17 @@ class DayTimelineCanvas(QWidget):
         self.lower, self.upper = lower, upper
         self.intervals = intervals
         self.partial = partial
+        self.sources, self.source_labels = sources, source_labels
         self.selected = -1
         self.setAccessibleDescription(
             "\n".join(
-                f"{kind}: {name}, {start.isoformat()} to {end.isoformat()}"
-                for kind, name, start, end in self.intervals
+                f"{self.source_labels.get(source, 'This PC')} · {kind}: {name}, {start.isoformat()} to {end.isoformat()}"
+                for source, (kind, name, start, end) in zip(
+                    self.sources, self.intervals, strict=True
+                )
             )
         )
+        self.update_height()
         if changed and hover[0] is not None and self.isVisible():
             self.show_hover(*hover)
         self.update()
@@ -362,14 +377,79 @@ class DayTimelineCanvas(QWidget):
         self.hide_hover()
         self.lower = self.upper = None
         self.intervals = ()
+        self.sources = ()
+        self.source_labels = {}
         self.hit_boxes = []
         self.selected = -1
         self.setAccessibleDescription("")
+        self.update_height()
         self.update()
+
+    def device_order(self):
+        return tuple(self.source_labels) or tuple(dict.fromkeys(self.sources)) or ("",)
+
+    def lane_definitions(self):
+        devices = self.device_order()
+        if self.overlap_devices:
+            return [(None, kind, kind) for kind in ("Apps", "Websites")]
+        return [
+            (
+                source,
+                kind,
+                f"{self.source_labels.get(source, source)} · {kind}" if len(devices) > 1 else kind,
+            )
+            for source in devices
+            for kind in ("Apps", "Websites")
+        ]
+
+    def update_height(self):
+        line = self.fontMetrics().lineSpacing()
+        self.setFixedHeight(max(170, line * 2 + len(self.lane_definitions()) * (line * 3 + 12) + 8))
+
+    def set_overlap_devices(self, enabled):
+        self.hide_hover()
+        self.overlap_devices = enabled
+        self.update_height()
+        self.update()
+
+    def device_color(self, source):
+        color = self.palette().color(QPalette.ColorRole.Highlight)
+        if source:
+            hue = int.from_bytes(sha256(source.encode()).digest()[:2], "big") % 360
+            dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
+            color = QColor.fromHsv(hue, 110 if dark else 180, 240 if dark else 130)
+        return color
+
+    @staticmethod
+    def bar_ink(color, background):
+        alpha = color.alphaF()
+        channels = [
+            (front * alpha + back * (1 - alpha)) / 255
+            for front, back in zip(color.getRgb()[:3], background.getRgb()[:3], strict=True)
+        ]
+        linear = [
+            value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+            for value in channels
+        ]
+        luminance = sum(
+            value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True)
+        )
+        return Qt.GlobalColor.black if luminance > 0.179 else Qt.GlobalColor.white
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "sources"):
+            self.update_height()
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "source_labels"):
+            self.colors_changed.emit()
+            self.update()
 
     def plot_geometry(self):
         """Share the exact UTC scale between painting and pointer inspection."""
-        left = self.fontMetrics().horizontalAdvance("Websites") + 12
+        label_width = max(
+            self.fontMetrics().horizontalAdvance(label) for _, _, label in self.lane_definitions()
+        )
+        left = min(label_width + 12, max(72, int(self.width() * 0.3)))
         width = max(1, self.width() - left - 8)
         lower, upper = self.lower, self.upper
         if lower and upper and self.zoomed and self.intervals:
@@ -392,18 +472,33 @@ class DayTimelineCanvas(QWidget):
         stamp = lower + timedelta(seconds=seconds)
         local = stamp.astimezone(getattr(self, "display_zone", lower.tzinfo))
         lines = [local.isoformat(timespec="seconds")]
-        for kind in ("Apps", "Websites"):
-            names = list(
-                dict.fromkeys(
-                    name
-                    for item_kind, name, start, end in self.intervals
-                    if item_kind == kind and start <= stamp < end
+        devices = self.device_order()
+        if len(devices) > 1:
+            active = {
+                source
+                for source, (_, _, start, end) in zip(self.sources, self.intervals, strict=True)
+                if start <= stamp < end
+            }
+            devices = tuple(sorted(devices, key=lambda source: source not in active))
+        for source in devices[:8]:
+            if self.source_labels:
+                lines.append(self.source_labels.get(source, source))
+            for kind in ("Apps", "Websites"):
+                names = list(
+                    dict.fromkeys(
+                        name
+                        for item_source, (item_kind, name, start, end) in zip(
+                            self.sources, self.intervals, strict=True
+                        )
+                        if item_source == source and item_kind == kind and start <= stamp < end
+                    )
                 )
-            )
-            value = ", ".join(names[:5]) if names else "No recorded interval"
-            if len(names) > 5:
-                value += f" (+{len(names) - 5} more)"
-            lines.append(f"{kind}: {value}")
+                value = ", ".join(names[:5]) if names else "No recorded interval"
+                if len(names) > 5:
+                    value += f" (+{len(names) - 5} more)"
+                lines.append(f"{kind}: {value}")
+        if len(devices) > 8:
+            lines.append(f"{len(devices) - 8} more devices; see the interval table.")
         if self.partial:
             lines.append("Loaded intervals only; load more for additional history.")
         return "\n".join(lines)
@@ -464,28 +559,42 @@ class DayTimelineCanvas(QWidget):
         line = painter.fontMetrics().lineSpacing()
         left, width, lower, upper = self.plot_geometry()
         span = max(1, (upper - lower).total_seconds())
-        for lane, kind in enumerate(("Apps", "Websites")):
+        grouped = {}
+        for index, (source, interval) in enumerate(zip(self.sources, self.intervals, strict=True)):
+            key = (None if self.overlap_devices else source, interval[0])
+            grouped.setdefault(key, []).append(index)
+        devices = self.device_order()
+        for lane, (source, kind, label) in enumerate(self.lane_definitions()):
             top = line * 2 + lane * (line * 3 + 12)
             painter.setPen(palette.color(QPalette.ColorRole.Text))
             painter.drawText(
-                QRectF(0, top, left - 6, line * 2), Qt.AlignmentFlag.AlignVCenter, kind
+                QRectF(0, top, left - 6, line * 2),
+                Qt.AlignmentFlag.AlignVCenter,
+                painter.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, int(left - 6)),
             )
             track = palette.color(QPalette.ColorRole.Window)
             track = track.lighter(120) if track.lightness() < 128 else track.darker(105)
             painter.fillRect(QRectF(left, top, width, line * 2), track)
-            for index, (item_kind, name, start, end) in enumerate(self.intervals):
-                if item_kind != kind:
-                    continue
+            for index in sorted(grouped.get((source, kind), ()), key=lambda i: i == self.selected):
+                _, name, start, end = self.intervals[index]
                 # UTC fractions preserve real gaps and 23/25-hour days.
                 x = left + (start - lower).total_seconds() / span * width
                 length = max(2, (end - start).total_seconds() / span * width)
-                rect = QRectF(x, top, length, line * 2)
-                color = palette.color(QPalette.ColorRole.Highlight)
+                offset = (
+                    (devices.index(self.sources[index]) * min(4, line / max(1, len(devices))))
+                    if self.overlap_devices
+                    else 0
+                )
+                rect = QRectF(x, top + offset, length, line * 2 - offset)
+                color = self.device_color(self.sources[index])
                 if index != self.selected:
-                    color.setAlpha(170 if lane == 0 else 110)
+                    color.setAlpha(230)
                 painter.fillRect(rect, color)
+                if index == self.selected:
+                    painter.setPen(self.bar_ink(color, track))
+                    painter.drawRect(rect)
                 if length > painter.fontMetrics().horizontalAdvance(name) + 8:
-                    painter.setPen(palette.color(QPalette.ColorRole.HighlightedText))
+                    painter.setPen(self.bar_ink(color, track))
                     painter.drawText(
                         rect.adjusted(4, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, name
                     )
