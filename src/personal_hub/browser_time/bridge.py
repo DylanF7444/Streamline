@@ -15,6 +15,7 @@ from personal_hub.browser_time.contracts import (
     BrowserSample,
     BrowserTimeSession,
 )
+from personal_hub.browser_time.favicons import FaviconStore
 from personal_hub.screen_time.collector import Observation, ScreenTimeRecorder
 from personal_hub.screen_time.contracts import ScreenTimeSettings
 
@@ -38,7 +39,7 @@ def write_json(path: Path, value):
 
 
 def receive(root: Path, payload, *, now=None):
-    """Native host accepts metadata only, never an interval or arbitrary file path."""
+    """Accept hostnames and bounded pixels, never intervals, URLs or file paths."""
     sample = BrowserSample.model_validate(payload)
     now = time.time() if now is None else now
     lease = read_json(root / "lease.json")
@@ -50,7 +51,9 @@ def receive(root: Path, payload, *, now=None):
         sample.domain == d or sample.domain.endswith("." + d)
         for d in lease.get("excluded_domains", [])
     ):
-        sample = sample.model_copy(update={"domain": None})
+        sample = sample.model_copy(update={"domain": None, "favicon": None, "favicon_lease": None})
+    if not lease.get("icons") or sample.favicon_lease != lease["id"]:
+        sample = sample.model_copy(update={"favicon": None, "favicon_lease": None})
     write_json(
         root / f"{sample.browser}.json",
         {
@@ -61,6 +64,12 @@ def receive(root: Path, payload, *, now=None):
         },
     )
     response = {"recording": True}
+    if (
+        lease.get("icons")
+        and sample.domain
+        and not FaviconStore(root.parent).fresh(sample.domain, now)
+    ):
+        response["favicon_request"] = {"domain": sample.domain, "lease": lease["id"]}
     usage = lease.get("usage")
     if usage and sample.domain:
         response["usage"] = {**usage, "current": None}
@@ -100,6 +109,7 @@ class BrowserTimeRuntime:
         self.settings = settings
         self.timezone = "UTC"
         self.private = False
+        self.icons = FaviconStore(Path(data_dir))
         self.recorder = _BrowserRecorder(repository)
         self.seen = {}
         self.generation = uuid4().hex
@@ -132,6 +142,7 @@ class BrowserTimeRuntime:
             with suppress(OSError, ValueError):
                 lease = read_json(self.root / "lease.json")
                 lease.pop("usage", None)
+                lease["icons"] = False
                 write_json(self.root / "lease.json", lease)
 
     def daily_usage(self, now, identity):
@@ -190,6 +201,11 @@ class BrowserTimeRuntime:
                     )
                 ):
                     identity = f"{browser}|{domain}"
+                    if collect and not self.private and sample.favicon is not None:
+                        # Decoration failures must never interrupt time recording.
+                        with suppress(OSError, ValueError):
+                            if sample.favicon_lease == self.generation:
+                                self.icons.save(domain, sample.favicon, now=now)
                 self.seen[browser] = value["id"]
             except (OSError, ValueError, KeyError, TypeError):
                 pass
@@ -216,6 +232,7 @@ class BrowserTimeRuntime:
                 "id": self.generation,
                 "expires": now + 12,
                 "collect": collect,
+                "icons": collect and not self.private,
                 "excluded_domains": self.settings.excluded_domains,
                 "state": state,
                 "confirmed": hashlib.sha256(identity.encode()).hexdigest()

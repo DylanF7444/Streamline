@@ -10,6 +10,24 @@
 
 ## Executive Decision
 
+December 16, 2026: Windows and Companion 0.9.1 (20) defer new listening-history
+records until one minute of continuous observed playback, retaining the first minute
+once qualified. Quick skips are discarded from memory; discontinuities reset qualification.
+Existing history and transport contracts remain compatible. See `PERSONAL_HUB_LISTENING_HISTORY.md`.
+
+December 16, 2026: website usage rows can show browser-cached favicons supplied by
+extension 0.1.9. Fixed-size validated pixels stay in a bounded local cache; no website
+or icon service is contacted. Existing recording consent, exclusions, privacy and
+lease gates apply. See `PERSONAL_HUB_BROWSER_TIME.md` for update and deletion behavior.
+
+December 16, 2026: Screen time uses Apps, Websites, Timeline and Devices views, with
+one ranked item/category breakdown, five initial rows, native seven-day trends and
+on-demand settings, rule editors and exact history. This PC review filters original
+ownership metadata; Timeline shows bounded app/site intervals in parallel lanes for
+the selected local day. Recording authority, startup defaults, privacy/lock behavior,
+deletion confirmation and shared device identities remain intact. See
+`PERSONAL_HUB_SCREEN_TIME.md` for review semantics and validation scope.
+
 December 15, 2026: Direct device listening history uses opt-in Windows media sessions
 and Android media controllers, without provider credentials or audio capture. It has
 separate collection/sharing consent, bounded local storage, original-device intervals,

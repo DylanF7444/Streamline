@@ -24,7 +24,9 @@ async function harness(enabled = true, options = {}) {
     getContext() {
       const canvas = this;
       return new Proxy({
-        getImageData() {return {width: canvas.width, height: canvas.height};},
+        drawImage(bitmap) {canvas.defaultIcon = bitmap.defaultIcon;},
+        getImageData() {return {width: canvas.width, height: canvas.height,
+          data: new Uint8ClampedArray(canvas.width * canvas.height * 4).fill(options.emptyIcon ? 0 : canvas.defaultIcon ? 80 : 255)};},
       }, {get(target, key) {return target[key] || (() => {});},
         set(target, key, value) {drawings.push({key, value}); target[key] = value; return true;}});
     }
@@ -33,17 +35,98 @@ async function harness(enabled = true, options = {}) {
     action: {setIcon: v => Object.assign(badge, v), setBadgeText: v => Object.assign(badge, v), setBadgeBackgroundColor: v => Object.assign(badge, v), setTitle: v => Object.assign(badge, v)},
     storage: {local: {get: async () => state, set: async value => Object.assign(state, value)}, onChanged: event()},
     permissions: {contains: async () => true, onRemoved: event()},
-    runtime: {connectNative: () => native, onStartup: event(), onInstalled: event(), onMessage: event(), onConnect: event()},
+    runtime: {getURL: path => `chrome-extension://${'a'.repeat(32)}/${path.replace(/^\//, '')}`, connectNative: () => native, onStartup: event(), onInstalled: event(), onMessage: event(), onConnect: event()},
     alarms: {create() {}, onAlarm: event()},
     windows: {getLastFocused: async () => ({id: 1, focused: true, incognito: false, type: 'normal'}), onFocusChanged: event()},
     tabs: {query: async () => {reads++; return [{url: 'https://example.com/private?q=secret'}];}, onActivated: event(), onUpdated: event(), onRemoved: event()},
   };
-  const context = vm.createContext({chrome, OffscreenCanvas, navigator: options.navigator || {userAgent: 'Chrome'}, URL, setInterval(f) {intervals.push(f); return 1;}, clearInterval() {}});
+  const fetches = [];
+  const context = vm.createContext({chrome, OffscreenCanvas, AbortController, Blob, setTimeout, clearTimeout,
+    btoa: value => Buffer.from(value, 'binary').toString('base64'),
+    createImageBitmap: async blob => ({width: 32, height: 32,
+      defaultIcon: new Uint8Array(await blob.arrayBuffer())[0] === 1, close() {}}),
+    fetch: async (url, init) => {
+      fetches.push(url);
+      if (options.fetch) return options.fetch(url, init);
+      const chunks = [new Uint8Array(options.oversizeIcon ? 32769 : 10).fill(options.genericIcon || url.includes('favicon.invalid') ? 1 : 2)];
+      return {ok: true, body: {getReader: () => ({read: async () => chunks.length ? {value: chunks.pop(), done: false} : {done: true}, cancel: async () => {}, releaseLock() {}})}};
+    }, navigator: options.navigator || {userAgent: 'Chrome'}, URL, setInterval(f) {intervals.push(f); return 1;}, clearInterval() {}});
   vm.runInContext(source, context);
   const flush = () => new Promise(resolve => setImmediate(resolve));
   await flush();
-  return {chrome, native, context, messages, intervals, state, badge, drawings, reads: () => reads, flush};
+  return {chrome, native, context, messages, intervals, state, badge, drawings, fetches, reads: () => reads, flush};
 }
+
+const iconRequest = domain => ({domain, lease: 'b'.repeat(32)});
+async function askForIcon(h, domain = 'example.com') {
+  h.native.onMessage.handlers[0]({recording: true});
+  await h.intervals[0]();
+  h.native.onMessage.handlers[0]({recording: true, favicon_request: iconRequest(domain)});
+  await h.intervals[0]();
+  await h.flush();
+}
+
+test('favicons use only the local cache after a matching Hub request, without delaying samples', async () => {
+  const h = await harness();
+  assert.equal(h.fetches.length, 0);
+  await askForIcon(h);
+  assert.equal(h.messages.at(-1).favicon, undefined);
+  await h.intervals[0]();
+  assert.equal(Buffer.from(h.messages.at(-1).favicon, 'base64').length, 4096);
+  assert.equal(h.messages.at(-1).favicon_lease, 'b'.repeat(32));
+  const url = new URL(h.fetches[0]);
+  assert.equal(url.protocol, 'chrome-extension:');
+  assert.equal(url.pathname, '/_favicon/');
+  assert.equal(url.searchParams.get('pageUrl'), 'https://example.com/');
+  assert.equal(url.searchParams.get('allowGoogleServerFallback'), '0');
+  assert.equal(url.searchParams.get('fallbackToHost'), '1');
+  assert.equal(new URL(h.fetches[1]).searchParams.get('pageUrl'), 'https://favicon.invalid/');
+  assert.equal(h.fetches.length, 2);
+  assert.equal(JSON.stringify(h.state).includes('example.com'), false);
+  assert.equal(JSON.stringify(h.messages).includes('secret'), false);
+  h.native.onMessage.handlers[0]({recording: true}); // Cached or masked: no icon request.
+  await h.intervals[0]();
+  assert.equal(h.messages.at(-1).favicon, undefined);
+});
+
+test('excluded/mismatched sites, empty icons, oversize responses and unavailable API keep initials', async () => {
+  const mismatch = await harness();
+  await askForIcon(mismatch, 'blocked.org');
+  assert.equal(mismatch.fetches.length, 0);
+  for (const options of [{genericIcon: true}, {emptyIcon: true}, {oversizeIcon: true}, {fetch: async () => {throw new Error('unavailable');}}]) {
+    const h = await harness(true, options);
+    await askForIcon(h);
+    await h.intervals[0]();
+    assert.equal(h.messages.at(-1).favicon, undefined);
+    assert.equal(h.fetches.length, options.genericIcon ? 2 : 1); // Failures are throttled.
+  }
+});
+
+test('private tabs, stale requests, pause and in-flight tab changes cannot send favicon pixels', async () => {
+  const h = await harness();
+  await askForIcon(h);
+  h.chrome.tabs.query = async () => [{url: 'https://example.com', incognito: true}];
+  await h.intervals[0]();
+  assert.equal(h.messages.at(-1).favicon, undefined);
+  assert.equal(h.messages.at(-1).domain, null);
+  h.native.onMessage.handlers[0]({recording: true, favicon_request: iconRequest('example.com')});
+  await h.intervals[0]();
+  assert.equal(h.messages.at(-1).favicon, undefined);
+
+  let resolve;
+  const inflight = await harness(true, {fetch: () => new Promise(r => {resolve = r;})});
+  await askForIcon(inflight);
+  inflight.chrome.tabs.query = async () => [{url: 'https://other.org'}];
+  await inflight.intervals[0]();
+  resolve({ok: false});
+  await inflight.flush();
+  await inflight.intervals[0]();
+  assert.equal(inflight.messages.at(-1).favicon, undefined);
+  assert.equal(inflight.messages.at(-1).domain, 'other.org');
+  inflight.native.onMessage.handlers[0]({recording: false});
+  await inflight.intervals[0]();
+  assert.equal(inflight.messages.at(-1).favicon, undefined);
+});
 test('no URL access until both extension and Hub opt in', async () => {
   const disabled = await harness(false);
   assert.equal(disabled.messages.length, 0);

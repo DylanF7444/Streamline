@@ -40,6 +40,7 @@ def test_browser_consent_review_mask_lock_and_delete(screen_ui, monkeypatch, qtb
     page.end_date.setDate(QDate(2026, 11, 10))
     panel.refresh()
     assert panel.sites.rowCount() == 1
+    page.workspace.open_history(panel)
     assert panel.sessions.item(0, 2).text() == "brave"
     assert "10m" in panel.total.text()
     panel.domain.setText("example.com")

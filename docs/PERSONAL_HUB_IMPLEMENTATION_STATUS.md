@@ -1,5 +1,134 @@
 # Personal Hub implementation status
 
+## Minimum listening duration — December 16, 2026
+
+Windows and Companion 0.9.1 (20) keep new plays in memory until 60 seconds of
+continuous observed playback, then save the first minute and subsequent observations.
+Skips, pauses, rewinds, gaps, clock discontinuities and collector resets discard pending
+qualification. Qualified long plays retain qualification across ten-minute storage chunks.
+Existing records, sync validation and separate collection/sharing permissions remain intact.
+Both listening-history screens explain the threshold.
+
+Validation: playback/core and Qt tests **23 passed**; Android JVM tests **56 passed**,
+including six playback tests. Android lint and debug APK assembly passed using
+`scripts/build_android_steps.ps1`. Repository Ruff format/lint, import isolation,
+documentation consistency and whitespace checks passed. Real-player timing and physical
+phone acceptance remain manual; no new desktop executable is claimed.
+
+Companion APK replaced the configured stable private Drive file through the School
+connector. Readback verified its name, parent, 38,988,614-byte size, private sharing and
+SHA-256 `38879612a138a5e7937b2976f3f3f148d7ae966a1cba3d61189a612f8ab32a64`.
+The local upload manifest is marked uploaded with its verification time.
+
+## Browser-cached website favicons — December 16, 2026
+
+Extension 0.1.9 reads Chromium's local favicon endpoint only after a matching Hub
+request for an eligible active hostname. Server fallback is disabled. Icons load
+independently of the timing heartbeat; bounded responses become exactly 32 × 32
+RGBA pixels before native transfer. The helper accepts at most 8,192-byte frames
+and validates base64/pixel size, hostname and lease identity without image decoders.
+Hub persists at most 512 hashed-hostname icons (2 MiB) outside its database, backups,
+exports and sync. Seven-day refresh happens on later visits; existing cache remains
+usable offline. Website totals and exact history update from the cache with initials
+as fallback. Capture honors exclusions, private tabs, focus, idle, consent, masking,
+lock, expiry and generation rotation. Masking/lock clear visible/memory icons;
+confirmed site-history deletion and active database restore clear disk icons.
+
+Validation:
+
+- Favicon/core browser Python tests: **25 passed**. Extension Node tests: **21 passed**,
+  including browser-generic icon filtering after checking Chromium's actual fallback.
+- Favicon/browser/screen-time/workspace Qt batch: **20 passed**.
+- Complete regression run: **810 passed, 2 failed** in 862.73 seconds. Both failures
+  were existing timeline-hover test coordinate assumptions: inherited application
+  styling changed the font metrics after the standalone canvas was measured. The
+  fixture now polishes/measures the shown canvas to ensure the intended 1,000-pixel
+  plot. The affected hover, adjacent road-matching, favicon and workspace batch then
+  passed **21 tests**. These batches overlap; no second complete-suite run is claimed.
+- Repository Ruff format/lint, documentation consistency, pre-desktop import
+  isolation, whitespace and accelerated seven-day bounded-growth checks passed.
+- `build_personal_hub.ps1` stopped at the two regression failures. Subsequent direct
+  helper build at the usual path encountered Windows' lock on the running helper.
+  Both executables were then built successfully into `dist/favicon-update`, keeping
+  the active recording session intact. No installer or signed release is claimed.
+  Desktop archive/analysis isolation and packaged `--help` passed. Embedded manifest
+  and worker bytes match extension 0.1.9. The helper archive contains favicon
+  validation, excludes Assistant/Qt and rejects an unauthorized origin in a smoke test.
+
+To activate this local candidate, close the existing Hub, launch the new
+`dist/favicon-update/PersonalHub.exe`, and use **Set up browser extension** to
+re-export into the existing extension folder and register the new adjacent helper.
+Reload the extension in the browser, accepting its favicon permission if prompted.
+Icons populate on later visits. Live Chrome/Edge/Brave permission upgrades and cache
+behavior remain manual acceptance. No Android change or APK delivery is involved.
+
+## Screen time timeline hover — December 16, 2026
+
+Pointer inspection now shows the exact local date/time (seconds and UTC offset) and
+the recorded app and website active at that instant. Painting and hover share the
+same UTC scale, including recorded-hours zoom and repeated daylight-saving hours.
+Matching uses actual half-open interval bounds, not the minimum visible bar width.
+Gaps show no recorded interval; partial views explicitly qualify loaded history.
+Hover reads only the existing bounded interval projection and preserves selection.
+Aliases/hosts are escaped before native rich-text tooltip display. Moving away,
+hiding, resizing or clearing the canvas dismisses the popup. Privacy/lock clearing
+also removes native tooltip text immediately, bypassing Qt's usual hide delay.
+
+Focused hover and workspace verification covers time mapping, parallel lanes, gaps,
+boundaries, zoom, DST offsets, escaping, partial results, refresh and immediate native
+tooltip clearing. Existing Screen time and window-construction regressions were
+also exercised. No collection, storage schema, permissions, network or APK change.
+
+Validation: hover/workspace batch **14 passed**; the broader Screen time/window batch
+**28 passed** before the final native-popup clearing adjustment; final hover rerun
+**7 passed** including immediate popup/text clearing. These counts overlap. Repository
+Ruff format/lint, documentation consistency and whitespace checks passed. No installer
+rebuild or new full-suite run is claimed for this hover-only follow-up.
+
+## Screen time review and day timeline — December 16, 2026
+
+Screen time now opens with Apps, Websites, Timeline and Devices peer views. One
+ranked item/category breakdown shows five rows initially; seven-day trends use native
+charts with text alternatives. Settings, manual rules, focused item editing, deletion
+and bounded exact history are reached through named actions instead of a long stack.
+Controls use quiet styling, keyboard focus and responsive layout; scoped heading/total
+styles participate in the existing text-scale pipeline.
+
+This PC summaries, history and day timelines filter indexed original ownership before
+aggregation/limiting. Existing unscoped consumers retain their aggregate semantics.
+Other sources remain in Devices, using the common selected dates. Deletion retains
+its existing broader storage scope, preview, explicit confirmation and boundary rules.
+Recording defaults/authority, separate app/site controls, privacy/lock suppression,
+aliases, exclusions and sharing remain intact.
+
+Timeline shows this PC's last selected local day in separate Apps/Websites lanes,
+with real gaps, local-midnight clipping, selectable exact detail, keyboard-accessible
+rows, recorded-hours zoom and bounded loading (200 initially, up to 10,000 per lane).
+UTC proportions preserve 23/25-hour days. Phone daily totals have no invented intervals.
+Hidden interval queries stop during review ticks; unchanged rows and selected timeline
+detail survive refresh. Privacy clears hidden charts, descriptions and cached rows.
+
+Validation scope: isolated fake-provider native Qt workflows, local-device ownership
+regressions, existing recording/category/browser/device/performance checks, text scaling
+and high contrast. Offscreen native inspection used only synthetic data; review and
+timeline fit a 1090 × 799 content area, with no horizontal scroll at a 720 × 520 window.
+Real screen-reader and packaged Windows interaction remain manual acceptance checks;
+no installer or Android APK rebuild is claimed for this desktop-only change.
+
+Validation results:
+
+- Complete `scripts/test_personal_hub.ps1 -Lane all`: **797 passed, 1 failed**.
+  The failure caught an early, unparented settings-group show during construction.
+  Removing that call fixed it; the complete window-construction module and new
+  Screen time workspace module then passed **13 tests**, including the failed case.
+- The final focused recording/browser/category/device/performance/appearance/
+  accessibility and ownership batch passed **44 tests**. These batches overlap the
+  complete run; the counts must not be added as distinct cases. After final layout
+  adjustments, the Screen time workspace's **7 tests** passed again.
+- Repository Ruff formatting/lint, documentation consistency, pre-desktop import
+  isolation and `git diff --check` passed. No assistant runtime or new dependency
+  was introduced.
+
 ## Direct device listening history — December 15, 2026
 
 Windows and Android now have independent, default-off native media-session collection.

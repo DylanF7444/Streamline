@@ -39,6 +39,7 @@ fun PlaybackControls(context: Context, available: Boolean, action: (suspend () -
     }
     HorizontalDivider()
     Text("Listening history", style=MaterialTheme.typography.titleLarge)
+    Text("Plays enter history after one minute of continuous observed playback, including that first minute. Quick skips are discarded.")
     Text("Observe titles, artists and playing intervals from supported apps, including background playback. No audio or notification contents are recorded. Videos and podcasts may also appear; playback does not prove audible listening.")
     Text(if (!granted) "Notification access required; collection is off" else status)
     if (!granted) {

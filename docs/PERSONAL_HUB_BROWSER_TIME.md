@@ -11,7 +11,7 @@ cloud service, AI, page scripts, browser-history access or network listener.
 
 ## Setup and daily use
 
-1. In Logging > Screen time, scroll to Browser sites and choose **Set up browser extension**.
+1. In Logging > Screen time > Settings > Browser connection, choose **Set up browser extension**.
    Choose a persistent local folder. Hub exports the four bundled extension files into
    its PersonalHubBrowserTime subfolder.
 2. Open chrome://extensions, edge://extensions or brave://extensions, enable Developer mode,
@@ -26,7 +26,7 @@ cloud service, AI, page scripts, browser-history access or network listener.
    select **Brave** in the extension popup's Browser menu. The choice stays on this device;
    changing it reconnects the helper without granting new permissions.
 5. Browser recording starts automatically with Hub on Windows unless disabled using
-   **Start browser recording when Hub opens** in Browser sites. The preference saves
+   **Start browser recording when Hub opens** in Settings. The preference saves
    immediately. The extension must still be enabled and have its browser permissions.
    If paused, choose **Start browser recording** in Hub. Hub session lock and database
    restore pause browser recording until a fresh Start or a later launch with startup
@@ -120,13 +120,52 @@ The native host is a separate Hub-owned executable with no Qt/Assistant dependen
 Chrome/Edge/Brave native manifests allow only explicitly registered extension origins; the helper
 checks the caller origin against that local registration and validates all received messages.
 Every message rechecks registration so disconnect also revokes already-open connections.
-Frames are limited to 2,048 bytes, input schemas reject unknown fields and arbitrary intervals,
+Frames are limited to 8,192 bytes, input schemas reject unknown fields and arbitrary intervals,
 and errors return a fixed status without reflecting payloads. It keeps at most three latest
 sample files under browser-time-live, never an unbounded event queue. These temporary samples
 are overwritten, removed at pause/lock/restore/shutdown, and ignored after lease expiry. After a crash, residual samples are cleared on the next Hub launch.
 The small lease file contains recording settings and a random generation, expires after
 12 seconds and is renewed only by Hub. This is a per-user trust boundary; software already
 running as the same Windows user can access that user's local usage data.
+
+### Website favicons — December 16, 2026
+
+Extension 0.1.9 adds the `favicon` permission to read Chromium's local icon cache.
+After an eligible foreground hostname is accepted, Hub can request its cached icon
+under the current recording lease. The extension reads only its own `/_favicon/`
+endpoint for that hostname's root, with server fallback disabled. It never fetches
+`favIconUrl`, contacts a website/icon service, or sends a page URL to Hub. Missing,
+empty or unavailable icons retain the generated initials. The extension
+uses a browser-local lookup of a fixed `.invalid` hostname to distinguish the
+browser's generic fallback icon from a real site icon. No DNS lookup is involved.
+The timing heartbeat continues independently while icons load, with a 1.5-second
+read deadline and a 32 KiB response bound. The browser converts icons to 32 × 32 RGBA pixels; the helper
+validates exactly 4,096 decoded bytes rather than decoding external image files.
+
+Hub keeps at most 512 icons (2 MiB of pixels) in `browser-time-icons` under its own
+data root, using hashed hostname filenames. Existing icons work offline and across
+restarts; icons older than seven days are refreshed only when that site is visited
+again. Capture requires fresh, matching leases/samples, browser focus, non-idle use
+and recording consent. Private/excluded pages, masking, lock and stale replies
+cannot add icons. Masking/lock clear visible icons and the UI memory cache; persisted
+icons remain private local cache data. Confirmed website-history deletion clears
+the whole favicon cache, as does restoring the active database. Full data-root
+deletion removes it. Favicons stay outside history records, database backups, JSON
+exports, shared sync, provider relay, logs and diagnostics. Network refresh pause
+does not prevent reading this local cache; no network operation is introduced.
+
+To enable this update, rebuild/update Hub and PersonalHubBrowserHost.exe, re-export
+the extension into its existing folder using **Set up browser extension**, and
+reload it on the browser's extensions page. Accept the added favicon permission if
+the browser requests it, then restart Hub. Existing extension IDs/registrations
+remain valid when their locations are unchanged. Icons populate as sites are revisited.
+Older extensions continue hostname tracking; newer extensions with older helpers
+receive no favicon requests and keep using initials.
+
+Offline tests: `tests/test_browser_favicons.py`,
+`tests/ui/test_browser_favicons_ui.py` and `tests/browser_time_extension.test.cjs`.
+Live Chrome/Edge/Brave cache behavior, permission upgrades and packaged helper
+interoperation require manual browser acceptance; fake APIs do not establish those.
 
 ## Verification and release acceptance
 

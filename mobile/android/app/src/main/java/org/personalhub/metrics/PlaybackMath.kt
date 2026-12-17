@@ -16,7 +16,7 @@ data class PlayingSpan(
 )
 
 class PlaybackTracker {
-    private data class Previous(val item: MediaObservation, val wall: Long, val tick: Long, val id: String, val first: Long)
+    private data class Previous(val item: MediaObservation, val wall: Long, val tick: Long, val id: String, val first: Long, val played: Long)
     private var previous = emptyMap<String, Previous>()
     fun reset() { previous = emptyMap() }
 
@@ -31,17 +31,21 @@ class PlaybackTracker {
             val old = previous[item.app]
             var id = UUID.randomUUID().toString()
             var first = wall
+            var played = 0L
             if (old != null) {
                 val same = old.item.copy(position = null) == item.copy(position = null)
                 val elapsed = tick - old.tick
                 val repeat = item.position != null && old.item.position != null && item.position + 2_000 < old.item.position
-                if (same && elapsed in 1..15_000 && kotlin.math.abs(wall-old.wall-elapsed) <= 2_000 && !repeat && wall-old.first in 1..600_000) {
-                    id = old.id
-                    first = old.first
-                    result.add(PlayingSpan(id, item.app, item.title, item.artist, item.album, first, wall))
+                if (same && elapsed in 1..15_000 && kotlin.math.abs(wall-old.wall-elapsed) <= 2_000 && !repeat) {
+                    played = old.played + elapsed
+                    if (wall-old.first in 1..600_000) {
+                        id = old.id
+                        first = old.first
+                        if (played >= 60_000) result.add(PlayingSpan(id, item.app, item.title, item.artist, item.album, first, wall))
+                    }
                 }
             }
-            next[item.app] = Previous(item, wall, tick, id, first)
+            next[item.app] = Previous(item, wall, tick, id, first, played)
         }
         previous = next
         return result

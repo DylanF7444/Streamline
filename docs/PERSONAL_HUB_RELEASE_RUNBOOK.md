@@ -1,5 +1,15 @@
 # Personal Hub release runbook
 
+For website favicons (extension 0.1.9), run browser favicon Python/Qt tests and the
+Node extension tests, then the full Hub lane. Rebuild Hub and its native helper.
+In Chrome, Edge and Brave, re-export/reload the extension, check any added favicon
+permission, revisit a public site and verify its icon appears in Websites and exact
+history. Verify offline reuse, no requests to websites/icon services, missing-icon
+initials, private/excluded pages, masking, lock, idle, tab changes during loads,
+history deletion and active database restore. Confirm old extension/helper pairs
+degrade to initials while recording continues. Fake APIs do not prove live cache
+behavior or packaged browser interoperation.
+
 For direct listening history, run playback, device-sync, replay and Qt listening tests,
 then the full Hub lane. Verify frozen PyWinRT projection tables and native media API access,
 not just imports. Build Android via `scripts/build_android_steps.ps1`; compile and, when a

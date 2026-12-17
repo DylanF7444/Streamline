@@ -1,4 +1,4 @@
-/* Metadata only. No content scripts, network requests, URLs in storage, or history API. */
+/* Hostnames and cached favicon pixels only. No remote fetches or history API. */
 let browser = "chrome";
 async function detectBrowser(preference) {
   if (["chrome", "edge", "brave"].includes(preference)) return preference;
@@ -10,6 +10,75 @@ async function detectBrowser(preference) {
 let port = null, timer = null, allowed = false, revision = 0, connectionRevision = 0;
 let lastResponse = 0, activeDomain = null, pending = [];
 let popupVisible = false;
+let faviconRequest = null;
+
+function clearFavicon() {
+  faviconRequest?.controller?.abort();
+  faviconRequest = null;
+}
+function requestFavicon(value, sentDomain) {
+  if (!allowed || !activeDomain || sentDomain !== activeDomain ||
+      value?.domain !== activeDomain || !/^[a-f0-9]{32}$/.test(value?.lease || "")) {
+    clearFavicon();
+    return;
+  }
+  if (faviconRequest?.domain === value.domain && faviconRequest.lease === value.lease) return;
+  clearFavicon();
+  faviconRequest = {domain: value.domain, lease: value.lease, attemptedAt: 0};
+}
+async function cachedFaviconPixels(domain, signal) {
+  let bitmap;
+  try {
+    // Only Chromium's local favicon cache is read. Never fetch tab.favIconUrl.
+    const url = new URL(chrome.runtime.getURL("/_favicon/"));
+    url.searchParams.set("pageUrl", `https://${domain}/`);
+    url.searchParams.set("size", "32");
+    url.searchParams.set("fallbackToHost", "1");
+    url.searchParams.set("allowGoogleServerFallback", "0");
+    const response = await fetch(url.href, {signal, credentials: "omit", redirect: "error"});
+    if (!response.ok) return null;
+    const reader = response.body.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > 32768) {await reader.cancel(); return null;}
+        chunks.push(value);
+      }
+    } finally {reader.releaseLock();}
+    bitmap = await createImageBitmap(new Blob(chunks, {type: "image/png"}));
+    if (bitmap.width > 64 || bitmap.height > 64 || !bitmap.width || !bitmap.height) return null;
+    const canvas = new OffscreenCanvas(32, 32);
+    const context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0, 32, 32);
+    return context.getImageData(0, 0, 32, 32).data;
+  } finally {bitmap?.close();}
+}
+async function captureFavicon(request, connection) {
+  if (request.busy || request.pixels || Date.now() - request.attemptedAt < 60000) return;
+  request.busy = true;
+  request.attemptedAt = Date.now();
+  request.controller = new AbortController();
+  const timeout = setTimeout(() => request.controller.abort(), 1500);
+  try {
+    const pixels = await cachedFaviconPixels(request.domain, request.controller.signal);
+    if (!pixels?.some((value, index) => index % 4 === 3 && value > 0)) return;
+    // The extension API ignores the WebUI's empty-default flag. Compare with its
+    // generic icon for a fixed reserved hostname; both lookups stay browser-local.
+    const fallback = await cachedFaviconPixels("favicon.invalid", request.controller.signal);
+    if (!fallback || pixels.every((value, index) => value === fallback[index])) return;
+    if (!request.controller.signal.aborted && faviconRequest === request && port === connection && allowed && activeDomain === request.domain) {
+      request.pixels = btoa(String.fromCharCode(...pixels));
+    }
+  } catch { /* Missing permission/cache/API keeps the local monogram. */ }
+  finally {
+    clearTimeout(timeout);
+    request.busy = false;
+  }
+}
 // Display data stays in worker memory, never extension storage.
 let usage = null;
 function validUsage(value) {
@@ -145,6 +214,7 @@ async function snapshot() {
   }
   if (stamp !== revision || !port) return;
   if (domain !== activeDomain) {
+    clearFavicon();
     usage = null;
     indicate(domain ? "waiting" : "ineligible");
   }
@@ -155,13 +225,20 @@ async function snapshot() {
     return;
   }
   pending.push(domain);
-  try { port.postMessage({version: 1, browser, domain}); }
+  try {
+    const request = faviconRequest?.domain === domain ? faviconRequest : null;
+    port.postMessage({version: 1, browser, domain,
+      ...(request?.pixels ? {favicon: request.pixels, favicon_lease: request.lease} : {})});
+    // Keep favicon work out of the timing heartbeat; pixels travel on a later sample.
+    if (request) void captureFavicon(request, port);
+  }
   catch { stop(); indicate("error"); }
 }
 function stop() {
   connectionRevision++;
   revision++;
   allowed = false;
+  clearFavicon();
   activeDomain = null;
   usage = null;
   pending = [];
@@ -211,6 +288,7 @@ async function connect() {
       lastResponse = Date.now();
       const sentDomain = pending.shift();
       allowed = message.recording === true;
+      requestFavicon(message.favicon_request, sentDomain);
       usage = allowed && activeDomain && sentDomain === activeDomain ? validUsage(message.usage) : null;
       if (usage?.current?.domain !== activeDomain && usage) usage = {...usage, current: null};
       if (!allowed) {

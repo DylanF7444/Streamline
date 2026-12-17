@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QDate, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -18,9 +18,10 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.sync.automation import SyncAutomation
-from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
+from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.database_access import try_database_access
 from personal_hub.ui.desktop.device_labels import device_origin_label
+from personal_hub.ui.desktop.screen_time_widgets import action, quiet_table
 
 
 def label(text):
@@ -126,9 +127,9 @@ class DeviceSyncCoordinator:
         )
         target = self.window.page_widgets["Settings"].widget()
         target.layout().addWidget(self.panel)
-        self.usage = SharedUsagePanel(self.hub)
+        self.usage = SharedUsagePanel(self.hub, self.window.screen_time_page)
         self.window.screen_time_page.shared_usage = self.usage
-        self.window.screen_time_page.layout_box.addWidget(self.usage)
+        self.window.screen_time_page.workspace.devices_layout.addWidget(self.usage)
         self.window.logging_workspace.privacy_changed.connect(self.privacy_changed)
         self.timer = QTimer(self.window)
         self.timer.setInterval(1000)
@@ -304,7 +305,7 @@ class DeviceSyncCoordinator:
 
 
 class SharedUsagePanel(QGroupBox):
-    def __init__(self, hub):
+    def __init__(self, hub, review_page):
         super().__init__("Usage by device")
         self.hub = hub
         layout = QVBoxLayout(self)
@@ -316,45 +317,39 @@ class SharedUsagePanel(QGroupBox):
             )
         )
         form = QFormLayout()
-        self.start = WheelSafeDateEdit(QDate.currentDate().addDays(-6))
-        self.end = WheelSafeDateEdit(QDate.currentDate())
+        self.start = review_page.start_date
+        self.end = review_page.end_date
         self.device = WheelSafeComboBox()
         self.device.setSizeAdjustPolicy(
             WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.device.setMinimumContentsLength(14)
         self.device.addItem("All devices", None)
-        for title, control in (
-            ("From", self.start),
-            ("Through", self.end),
-            ("Device", self.device),
-        ):
+        for title, control in (("Device", self.device),):
             control.setAccessibleName("Shared usage " + title)
             form.addRow(title, control)
         layout.addLayout(form)
-        refresh = QPushButton("Refresh usage by device")
-        refresh.clicked.connect(self.refresh)
-        layout.addWidget(refresh)
-        self.table = QTableWidget(0, 4)
-        self.table.setAccessibleName("Usage by original device")
-        self.table.setHorizontalHeaderLabels(["Device", "Kind", "App or website", "Minutes"])
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        refresh = action("Refresh usage by device", self.refresh)
+        layout.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
+        self.table = quiet_table(
+            "Usage by original device", ["Device", "Kind", "App or website", "Minutes"]
+        )
         self.table.setMinimumHeight(180)
         layout.addWidget(self.table)
         self.status = label("Choose dates and Refresh to review collected history by device.")
         layout.addWidget(self.status)
-        remove = QPushButton("Preview phone usage deletion")
-        remove.clicked.connect(self.delete_phone)
-        layout.addWidget(remove)
+        remove = action("Preview phone usage deletion", self.delete_phone)
+        review_page.workspace.data_layout.addWidget(remove, 0, Qt.AlignmentFlag.AlignLeft)
+        self.device.currentIndexChanged.connect(self.refresh)
 
     def private(self):
         return self.hub.metrics_locked or self.hub.settings.privacy_masking
 
     def clear_private(self):
         self.table.setRowCount(0)
-        self.device.clear()
-        self.device.addItem("All devices", None)
+        with QSignalBlocker(self.device):
+            self.device.clear()
+            self.device.addItem("All devices", None)
         self.status.setText("Usage is hidden.")
 
     def refresh(self):
@@ -409,7 +404,7 @@ class SharedUsagePanel(QGroupBox):
             and QMessageBox.question(
                 self,
                 "Delete phone screen time?",
-                f"Delete {count} received daily app totals? Shared deletion propagates when usage sync is enabled. Phone originals and backups remain.",
+                f"Delete {count} received daily app totals from {start} through {end}, for {self.device.currentText()}? Shared deletion propagates when usage sync is enabled. Phone originals and backups remain.",
             )
             == QMessageBox.StandardButton.Yes
             and not self.private()

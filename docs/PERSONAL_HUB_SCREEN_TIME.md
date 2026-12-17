@@ -1,5 +1,45 @@
 # Screen time
 
+December 16, 2026: review now opens in **Apps**, with peer **Websites**, **Timeline**
+and **Devices** views. Apps/Websites show this PC's ownership-filtered foreground
+time, a labeled seven-day trend and one item/category breakdown, initially five rows.
+**Show all** expands it. **History** opens bounded exact intervals separately.
+The shared date selector offers Today, Yesterday, Last 7 days and Custom range.
+Settings, rule editors and history no longer occupy the initial review scroll.
+
+**Timeline** displays the last selected local day in parallel Apps and Websites lanes.
+It uses this PC's recorded intervals, clips at local midnight and preserves real gaps
+and 23/25-hour days. Select an interval on the canvas or in the keyboard-accessible
+table for its exact name, timestamps and seconds. Short segments can be inspected in
+the table even when their names cannot fit on the canvas. **Zoom to recorded hours**
+expands the recorded portion without filling gaps; **Show whole day** restores the
+full local-day axis.
+Hover anywhere over the plotted time axis to see the exact local date/time down to
+the second and UTC offset, plus both the app and website recorded at that instant.
+Gaps report no recorded interval; partial views explicitly limit the hover result
+to loaded history. Zoom and daylight-saving repeated hours use the same UTC scale
+as the drawing. Hover does not change the selected interval or query storage.
+Tooltips clear when leaving/hiding the timeline or enabling privacy masking/lock.
+
+The initial bounded query
+loads 200 records per lane, with a visible partial caption and Load more up to 10,000
+per lane. Phone daily totals have no invented intervals and remain in Devices.
+Apps/sites overlap and must not be added together. Other PCs remain available in
+Devices and the existing intentional Combined metrics workflow.
+
+The compact recording disclosure exposes independent app/site Start/Pause controls,
+with persistent storage errors outside the disclosure. **Settings** contains independent
+startup preferences, recording/privacy fields, browser setup, manual rule entry and
+data management. Startup preferences still save immediately; other settings retain
+explicit saves. Activate a usage row or choose **Edit selected app/website** to open
+its focused rule editor; identity is read-only in this flow. Settings supports manual
+identity entry. Back/cancel returns to review without saving editor changes.
+App/site deletion still previews and confirms complete overlapping intervals across
+all stored PCs, independently of review/search scope. The Settings explanation makes
+that scope explicit. Phone deletion retains its separate source/date confirmation.
+Privacy masking clears hidden views, chart descriptions and cached row values.
+Background ticks continue collection without querying hidden interval views.
+
 November 30, 2026: explicit usage sharing can replicate PC intervals with their original
 device identities. Existing PC usage summaries then include those intervals; **Usage by device**
 separates PCs, websites and received phone app totals. Recording rules/permissions stay local.
@@ -44,7 +84,9 @@ restore; a new explicit Start action is required. An opted-in future app launch 
 
 ## Review and controls
 
-Choose From/Through dates or Today. Top apps, category totals and the seven-day trend cover
+Choose the date-range selector; From/Through fields appear for Custom range. App/site
+review now uses the original ownership metadata to restrict **This PC** accurately.
+Top apps, category totals and the seven-day trend cover
 all matching history. A literal app/display-name/category filter narrows review. The timeline
 and exact interval table start with 200 intervals, with Load more up to 10,000 and a visible
 partial-list explanation. Gaps remain blank. App rules provide local display aliases and
@@ -52,7 +94,7 @@ categories, applied to historical summaries without rewriting observations. Comm
 receive built-in local categories; unknown apps remain Uncategorized. No productivity
 score, focus score, streak or notification is generated.
 
-Select a row in **Top apps and categories** and choose **Change selected app category**,
+Select a row in the Apps breakdown and choose **Edit selected app**,
 or activate the row with Enter/double-click. Choose a category or type a custom name, then
 choose **Save app rule**. You can also change the display name. **Use automatic app category**
 restores the built-in category while keeping the display name. An explicitly saved
@@ -75,8 +117,11 @@ is always available. See `PERSONAL_HUB_WEEKLY_REVIEW.md` for chart semantics and
 
 Usage rows show a Windows application icon when the executable is available during app
 recording; otherwise they use a locally generated app monogram. Website rows use a local
-monogram derived from the hostname. Website icons are not downloaded, so rendering them
-does not contact the sites or a favicon service. Executable paths are used only in memory to
+monogram derived from the hostname until the browser supplies a cached favicon. Extension
+0.1.9 can read Chromium's local favicon cache and pass bounded pixels to Hub; website
+rows then reuse those icons offline. No site or favicon service is contacted. See
+[Website favicons](PERSONAL_HUB_BROWSER_TIME.md#website-favicons--december-16-2026)
+for cache limits, deletion, privacy and extension update instructions. Executable paths are used only in memory to
 resolve app icons and are not included in screen-time history or settings. Privacy masking
 and lock clear the icon cache along with the visible usage details.
 

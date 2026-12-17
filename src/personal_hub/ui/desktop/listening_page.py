@@ -64,7 +64,7 @@ class ListeningPage(QScrollArea):
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         self.label(
-            "Observe background playback from supported Windows and Android media sessions. Titles may include videos and podcasts. No audio, screenshots, notification content or provider API is captured.",
+            "Observe background playback from supported Windows and Android media sessions. Plays enter history after one minute of continuous observed playback, including that first minute. Titles may include videos and podcasts. No audio, screenshots, notification content or provider API is captured.",
             layout,
         )
         self.enabled = QCheckBox("Record playback on this PC (also when Hub is in the tray)")

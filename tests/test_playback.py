@@ -77,7 +77,62 @@ def test_adjacent_samples_pause_seek_gap_and_clock_discontinuity(hub):
     recorder.observe((rewind,), stamp + timedelta(seconds=65), 65)
     recorder.observe((rewind,), stamp + timedelta(seconds=100), 70)
     rows = hub.playback_repository.records()
-    assert len(rows) == 3 and sum((r.end - r.start).total_seconds() for r in rows) == 15
+    assert not rows
+
+
+def test_minimum_play_includes_first_minute_and_updates_same_interval(hub):
+    recorder = PlaybackRecorder(hub.playback_repository, hub.sync_service.device_id())
+    stamp = datetime(2026, 11, 1, 6, tzinfo=UTC)
+    sample = MediaSample("player.exe", "Track")
+    for second in range(60):
+        recorder.observe((sample,), stamp + timedelta(seconds=second), second)
+    assert not hub.playback_repository.records()
+    recorder.observe((sample,), stamp + timedelta(seconds=60), 60)
+    first = hub.playback_repository.records()[0]
+    assert first.start == stamp and first.end == stamp + timedelta(seconds=60)
+    recorder.observe((sample,), stamp + timedelta(seconds=65), 65)
+    updated = hub.playback_repository.records()[0]
+    assert updated.session_id == first.session_id and updated.end == stamp + timedelta(seconds=65)
+
+
+@pytest.mark.parametrize("boundary", ["skip", "pause", "rewind", "gap", "clock", "reset"])
+def test_pending_play_cannot_qualify_across_discontinuities(hub, boundary):
+    recorder = PlaybackRecorder(hub.playback_repository, hub.sync_service.device_id())
+    stamp = datetime(2026, 11, 1, 6, tzinfo=UTC)
+    sample = MediaSample("player.exe", "Track", position=100)
+    for second in range(0, 60, 5):
+        recorder.observe((sample,), stamp + timedelta(seconds=second), second)
+    tick, wall = 60, 60
+    if boundary == "skip":
+        sample = MediaSample("player.exe", "Next track", position=100)
+    elif boundary == "pause":
+        recorder.observe((), stamp + timedelta(seconds=60), 60)
+        tick = wall = 65
+    elif boundary == "rewind":
+        sample = MediaSample("player.exe", "Track", position=0)
+    elif boundary == "gap":
+        tick = wall = 80
+    elif boundary == "clock":
+        wall = 100
+    else:
+        recorder.reset()
+    for second in range(0, 60, 5):
+        recorder.observe((sample,), stamp + timedelta(seconds=wall + second), tick + second)
+    assert not hub.playback_repository.records()
+    recorder.observe((sample,), stamp + timedelta(seconds=wall + 60), tick + 60)
+    assert len(hub.playback_repository.records()) == 1
+
+
+def test_qualified_long_play_keeps_short_continuation_chunk(hub):
+    recorder = PlaybackRecorder(hub.playback_repository, hub.sync_service.device_id())
+    stamp = datetime(2026, 11, 1, 6, tzinfo=UTC)
+    for second in range(0, 616, 5):
+        recorder.observe(
+            (MediaSample("player.exe", "Long video"),), stamp + timedelta(seconds=second), second
+        )
+    assert sorted(
+        (row.end - row.start).total_seconds() for row in hub.playback_repository.records()
+    ) == [10, 600]
 
 
 async def test_no_access_before_opt_in_exclusions_and_privacy_reject_late_results(hub):

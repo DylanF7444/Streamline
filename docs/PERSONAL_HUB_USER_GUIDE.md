@@ -1,5 +1,14 @@
 # Personal Hub user guide
 
+Website rows in **Logging → Screen time → Websites** can show favicons from the
+browser's local cache. Update Hub and its browser helper, re-export the extension
+through **Set up browser extension** into its existing folder, and reload extension
+0.1.9 on the browser's extensions page. Accept its favicon permission if prompted,
+then restart Hub. Icons appear as sites are revisited and remain available offline;
+unavailable icons use initials. No website or icon service is contacted. See
+[Website favicons](PERSONAL_HUB_BROWSER_TIME.md#website-favicons--december-16-2026)
+for cache and privacy details.
+
 For background music and other media playback on Windows and Android, see
 [Listening history](PERSONAL_HUB_LISTENING_HISTORY.md). Open **Logging → Listening history**
 on desktop. On Android, grant media-session access and separately enable recording.
@@ -88,29 +97,42 @@ source metadata. Privacy masking hides timer content immediately; lock also paus
 
 ## Screen time
 
-For website breakdowns in Chrome, Edge or Brave, use **Browser sites > Set up browser extension**,
+Screen time opens with **Apps**, **Websites**, **Timeline** and **Devices** views.
+Apps and Websites show this PC's total, a seven-day trend and one breakdown. Switch
+**Group by** between items and categories; **Show all** expands the initial five rows.
+Use **History** for exact intervals. The date selector applies across all views.
+**Timeline** shows the last selected local day in separate Apps and Websites lanes;
+select a segment or table row for exact names, times and seconds. Hover over the
+timeline for the exact time and both the app and website
+recorded at that moment; this also works when zoomed. Partial history is labeled.
+Blank areas are unrecorded, and website time overlaps browser app time. Devices retains other PC and
+phone sources; phone daily totals are not rendered as invented day intervals.
+
+For website breakdowns in Chrome, Edge or Brave, use **Settings > Browser connection > Set up browser extension**,
 enable tracking in the extension popup. Hub starts browser recording on launch unless
 **Start browser recording when Hub opens** is disabled. Use **Start browser recording**
 to resume a paused session.
-The site section shares the date range and offers exclusions, categories, review and separate
+Website review shares the date range and offers exclusions, categories, review and separate
 history deletion. Site time overlaps browser app time. See `PERSONAL_HUB_BROWSER_TIME.md`
 for setup and the native helper development build command.
 
 
 App recording starts automatically with Hub on Windows unless previously disabled.
-Open **Logging > Screen time** and uncheck **Start recording when Hub opens** to disable
+Open **Logging > Screen time > Settings** and uncheck **Start recording when Hub opens** to disable
 future automatic starts. App and browser startup controls save immediately and independently.
 Use the page or tray menu to pause the current session or resume it; pausing keeps the next
 launch preference. Recording continues in the tray while Hub runs. Save recording settings
 to change the idle threshold, exclude executable names, or hide the Daily overview time cards. App display/category rules apply to historical review. Choose dates and an optional
 app/category filter to review full totals and seven-day values; Load more expands interval
 details. Gaps are unrecorded and short app visits can be missed. Windows titles, typed text,
-screenshots and website addresses are excluded from app recording. Use **Preview deletion for selected
-dates** to review and confirm removal of complete overlapping screen-time sessions.
+screenshots and website addresses are excluded from app recording. Use **Settings > Data
+management > Preview app history deletion** to review and confirm removal of complete
+overlapping sessions. App/site deletion includes stored shared-PC intervals regardless
+of the narrower review or search filter; the preview explains the affected dates/count.
 See `PERSONAL_HUB_SCREEN_TIME.md` for precision, privacy, backup and restore behavior.
 
 Common apps and websites receive suggested categories automatically. To change one, select
-its row and choose **Change selected app category** or **Change selected website category**.
+its row and choose **Edit selected app** or **Edit selected website**.
 Choose a category or type your own, optionally edit the display name, then choose **Save app
 rule** or **Save site rule**. Changes update all saved dates and future usage. Website overrides
 apply to the exact hostname across browsers. **Use automatic app category** / **Use automatic

@@ -15,7 +15,7 @@ def read_message(stream):
     if len(header) != 4:
         raise ValueError("Truncated message")
     size = struct.unpack("<I", header)[0]
-    if not 0 < size <= 2048:
+    if not 0 < size <= 8192:
         raise ValueError("Invalid message size")
     data = stream.read(size)
     if len(data) != size:

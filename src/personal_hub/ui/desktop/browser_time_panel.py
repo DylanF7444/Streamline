@@ -6,7 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -14,14 +14,11 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QGroupBox,
-    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
 )
 from sqlalchemy.exc import SQLAlchemyError
@@ -33,6 +30,12 @@ from personal_hub.screen_time.categories import usage_label
 from personal_hub.screen_time.contracts import AppRule
 from personal_hub.screen_time.repository import bounds
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeSpinBox
+from personal_hub.ui.desktop.screen_time_widgets import (
+    action,
+    clear_table,
+    quiet_table,
+    text_label,
+)
 from personal_hub.ui.desktop.usage_categories import (
     category_picker,
     restore_usage_selection,
@@ -48,75 +51,30 @@ def duration(seconds):
 class BrowserTimePanel(QGroupBox):
     def __init__(self, page):
         super().__init__("Browser sites", page)
+        self.hide()
         self.page = page
         self.private = False
         self.locked = False
-        self.box = QVBoxLayout(self)
-        self.status = QLabel("Browser recording paused")
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setWordWrap(True)
-        self.box.addWidget(self.status)
-        help_text = QLabel(
-            "Optional Chrome / Edge / Brave extension records the focused site's hostname while Hub "
-            "runs. Private tabs, local addresses, page titles, full addresses and content are "
-            "excluded. Site time is part of browser app time; do not add them together. "
-            "The date range above applies to sites too."
-        )
-        help_text.setWordWrap(True)
-        self.box.addWidget(help_text)
-        self.setup_button = QPushButton("Set up browser extension")
-        self.setup_button.clicked.connect(self.setup_extension)
-        self.box.addWidget(self.setup_button)
-        self.remove_button = QPushButton("Disconnect browser helper")
-        self.remove_button.clicked.connect(self.disconnect)
-        self.box.addWidget(self.remove_button)
-        self.toggle = QPushButton("Start browser recording")
-        self.toggle.clicked.connect(self.toggle_recording)
-        self.box.addWidget(self.toggle)
+        self.status = text_label("Browser recording paused")
+        self.setup_button = action("Set up browser extension", self.setup_extension)
+        self.remove_button = action("Disconnect browser helper", self.disconnect)
+        self.toggle = action("Start browser recording", self.toggle_recording)
         self.startup = QCheckBox("Start browser recording when Hub opens")
         self.startup.setToolTip(
-            "Saves immediately for the next launch. The browser extension must also be enabled."
+            "Saves immediately for the next launch. The extension must also be enabled."
         )
-        self.box.addWidget(self.startup)
-        form = QFormLayout()
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.idle = WheelSafeSpinBox()
         self.idle.setRange(30, 1800)
         self.idle.setSuffix(" seconds")
         self.exclusions = QLineEdit()
         self.exclusions.setMaxLength(65024)
         self.exclusions.setPlaceholderText("bank.example.com, private.example.org")
-        self.filter = QLineEdit()
-        self.filter.setMaxLength(253)
-        self.filter.textChanged.connect(self.refresh)
-        form.addRow("Pause sites after no input", self.idle)
-        form.addRow("Exclude hosts and subdomains", self.exclusions)
-        form.addRow("Filter site, alias or category", self.filter)
-        self.box.addLayout(form)
         self.save = QPushButton("Save browser settings")
         self.save.clicked.connect(self.save_settings)
-        self.box.addWidget(self.save)
-        self.total = QLabel()
-        self.total.setTextFormat(Qt.TextFormat.PlainText)
-        self.total.setWordWrap(True)
-        self.box.addWidget(self.total)
-        self.sites = self.table("Site totals", ["Site", "Category", "Foreground time"])
-        self.sites.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.sites.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.sites.cellActivated.connect(lambda *_: self.edit_selected_rule())
-        self.edit_category = QPushButton("Change selected website category")
-        self.edit_category.clicked.connect(self.edit_selected_rule)
-        self.box.addWidget(self.edit_category)
-        self.categories = self.table("Site category totals", ["Category", "Foreground time"])
-        self.sessions = self.table("Site intervals", ["Started", "Ended", "Browser", "Host"])
-        self.detail = QLabel()
-        self.detail.setWordWrap(True)
-        self.box.addWidget(self.detail)
+        self.sessions = quiet_table("Site intervals", ["Started", "Ended", "Browser", "Host"])
+        self.detail = text_label()
         self.limit = 200
-        self.more = QPushButton("Load more site intervals")
-        self.more.clicked.connect(self.load_more)
-        self.box.addWidget(self.more)
-        self.week = self.table("Site seven-day trend", ["Date", "Foreground time"])
+        self.more = action("Load more site intervals", self.load_more)
         self.rules_group = QGroupBox("Website display and category")
         rules = QFormLayout(self.rules_group)
         rules.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -130,32 +88,13 @@ class BrowserTimePanel(QGroupBox):
         self.rule_save = QPushButton("Save site rule")
         self.rule_save.clicked.connect(self.save_rule)
         rules.addRow(self.rule_save)
-        self.rule_reset = QPushButton("Use automatic website category")
-        self.rule_reset.clicked.connect(self.reset_rule_category)
+        self.rule_reset = action("Use automatic website category", self.reset_rule_category)
         rules.addRow(self.rule_reset)
-        self.rule_feedback = QLabel(
-            "Choose a category or type your own. Changes apply to this exact hostname, "
-            "across browsers and all saved dates."
+        self.rule_feedback = text_label(
+            "Changes apply to this exact hostname, across browsers and all saved dates."
         )
-        self.rule_feedback.setTextFormat(Qt.TextFormat.PlainText)
-        self.rule_feedback.setWordWrap(True)
         rules.addRow(self.rule_feedback)
-        self.box.insertWidget(self.box.indexOf(self.edit_category) + 1, self.rules_group)
-        self.delete = QPushButton("Preview site history deletion")
-        self.delete.clicked.connect(self.delete_history)
-        self.box.addWidget(self.delete)
-
-    def table(self, title, headers):
-        table = QTableWidget(0, len(headers))
-        table.setAccessibleName(title)
-        table.setIconSize(QSize(24, 24))
-        table.setHorizontalHeaderLabels(headers)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        table.setMinimumHeight(130)
-        self.box.addWidget(QLabel(title))
-        self.box.addWidget(table)
-        return table
+        self.delete = action("Preview site history deletion", self.delete_history)
 
     def bind(self, controller):
         self.controller = controller
@@ -165,6 +104,7 @@ class BrowserTimePanel(QGroupBox):
         )
         self.runtime.set_private(self.private or self.locked)
         controller.browser_time_runtime = self.runtime
+        self.page.icon_cache.site_store = self.runtime.icons
         self.startup.toggled.connect(self.save_startup_preference)
         if (
             self.settings.start_on_open
@@ -196,10 +136,12 @@ class BrowserTimePanel(QGroupBox):
                 "browser_time.settings", stored.model_dump(mode="json")
             )
             self.settings = self.runtime.settings = stored
+            self.settings_feedback.setText("Browser startup preference saved for the next launch.")
         except (ValueError, SQLAlchemyError):
             with QSignalBlocker(self.startup):
                 self.startup.setChecked(self.settings.start_on_open)
             self.status.setText("Could not save browser startup preference. Try again.")
+            self.settings_feedback.setText(self.status.text())
 
     def toggle_recording(self):
         if self.private or self.locked:
@@ -229,8 +171,10 @@ class BrowserTimePanel(QGroupBox):
                 ),
             )
             self.persist(settings)
+            self.settings_feedback.setText("Browser recording settings saved.")
         except (ValueError, SQLAlchemyError):
             self.status.setText("Could not save browser settings. Use hostnames without paths.")
+            self.settings_feedback.setText(self.status.text())
 
     def persist(self, settings):
         self.controller.settings_repository.set(
@@ -264,7 +208,7 @@ class BrowserTimePanel(QGroupBox):
             "Choose a category or type your own. Changes apply to this exact hostname, "
             "across browsers and all saved dates."
         )
-        self.page.ensureWidgetVisible(self.rules_group)
+        self.page.workspace.open_editor(self)
         self.category.setFocus()
 
     def update_rule_category(self, category):
@@ -295,6 +239,11 @@ class BrowserTimePanel(QGroupBox):
         self.limit = min(10000, self.limit + 200)
         self.refresh()
 
+    def query_changed(self):
+        self.limit = 200
+        self.review.expanded = False
+        self.refresh()
+
     def refresh(self, *_, background=False):
         if not hasattr(self, "runtime") or self.controller.is_closed:
             return
@@ -310,7 +259,7 @@ class BrowserTimePanel(QGroupBox):
                 else "Browser recording paused"
             )
         )
-        if self.private:
+        if self.private or self.locked:
             return
         try:
             stored = BrowserTimeSettings.model_validate(
@@ -323,6 +272,10 @@ class BrowserTimePanel(QGroupBox):
             # Collection and lease maintenance continue on every sample. History
             # queries and table rebuilding belong only to the visible review.
             if background and not self.page.isVisible():
+                return
+            if background and not (
+                self.page.workspace.wants(1) or self.page.workspace.wants(1, history=True)
+            ):
                 return
             start, end = (
                 self.page.start_date.date().toPython(),
@@ -343,15 +296,22 @@ class BrowserTimePanel(QGroupBox):
             def matches(domain):
                 return query in f"{domain} {' '.join(label(domain))}".casefold()
 
-            summary = {d: v for d, v in repo.summary(start, end, zone_name).items() if matches(d)}
+            from personal_hub.ui.desktop.screen_time_widgets import short_duration
+
+            device = self.controller.sync_service.device_id()
+            summary = {
+                d: v
+                for d, v in repo.summary(start, end, zone_name, local_device_id=device).items()
+                if matches(d)
+            }
             self.total.setText(
-                f"This PC · Browser sites · {duration(sum(summary.values()))} · included in browser app time"
+                short_duration(sum(summary.values())) if summary else "No recorded usage"
             )
             top_sites = sorted(summary.items(), key=lambda item: -item[1])
             selected_site = selected_identity(self.sites)
             self.fill(
                 self.sites,
-                [(*label(domain), duration(seconds)) for domain, seconds in top_sites],
+                [(*label(domain), short_duration(seconds)) for domain, seconds in top_sites],
                 icons=[self.page.icon_cache.website_icon(domain) for domain, _ in top_sites],
             )
             set_usage_identities(self.sites, [domain for domain, _ in top_sites])
@@ -360,9 +320,19 @@ class BrowserTimePanel(QGroupBox):
             for d, v in summary.items():
                 category = label(d)[1]
                 totals[category] = totals.get(category, 0) + v
-            self.fill(self.categories, [(c, duration(v)) for c, v in sorted(totals.items())])
+            self.fill(
+                self.categories,
+                [
+                    (c, short_duration(v))
+                    for c, v in sorted(totals.items(), key=lambda item: -item[1])
+                ],
+            )
             lower, upper = bounds(start, end, zone_name)
-            records = repo.records(start, end, zone_name, limit=self.limit)
+            records = (
+                repo.records(start, end, zone_name, limit=self.limit, local_device_id=device)
+                if self.page.workspace.wants(1, history=True)
+                else ()
+            )
             matching_records = [record for record in records if matches(record.domain)]
             self.fill(
                 self.sessions,
@@ -387,22 +357,22 @@ class BrowserTimePanel(QGroupBox):
             days = [
                 end - timedelta(days=i) for i in reversed(range(min(7, (end - start.min).days + 1)))
             ]
-            self.fill(
-                self.week,
+            self.week.set_data(
                 [
                     (
-                        d.isoformat(),
-                        duration(
-                            sum(
-                                v
-                                for host, v in repo.summary(d, d, zone_name).items()
-                                if matches(host)
-                            )
+                        d,
+                        sum(
+                            v
+                            for host, v in repo.summary(
+                                d, d, zone_name, local_device_id=device
+                            ).items()
+                            if matches(host)
                         ),
                     )
                     for d in days
-                ],
+                ]
             )
+            self.review.update_rows()
         except (OSError, ValueError, SQLAlchemyError):
             self.runtime.pause()
             self.runtime.recorder.state = "error"
@@ -412,17 +382,14 @@ class BrowserTimePanel(QGroupBox):
 
     @staticmethod
     def fill(table, rows, *, icons=None, icon_column=0):
-        table.setRowCount(len(rows))
-        for i, row in enumerate(rows):
-            for j, value in enumerate(row):
-                item = QTableWidgetItem(str(value))
-                if icons is not None and j == icon_column and icons[i] is not None:
-                    item.setIcon(icons[i])
-                table.setItem(i, j, item)
+        from personal_hub.ui.desktop.screen_time_page import ScreenTimePage
+
+        ScreenTimePage.fill(table, rows, icons=icons, icon_column=icon_column)
 
     def clear(self):
-        for table in (self.sites, self.categories, self.sessions, self.week):
-            table.setRowCount(0)
+        for table in (self.sites, self.categories, self.sessions):
+            clear_table(table)
+        self.week.clear()
         self.total.clear()
         self.detail.clear()
 
@@ -437,6 +404,8 @@ class BrowserTimePanel(QGroupBox):
             editor.clear()
         self.category.setCurrentText("")
         self.rule_feedback.clear()
+        self.settings_feedback.clear()
+        self.connection_feedback.clear()
         for control in (
             self.startup,
             self.toggle,
@@ -480,8 +449,12 @@ class BrowserTimePanel(QGroupBox):
             )
             if answer == QMessageBox.StandardButton.Yes and not self.private:
                 repo.delete_range(start, end, zone)
-        except (ValueError, SQLAlchemyError):
-            self.status.setText("Could not delete browser history. Check the dates and retry.")
+                self.runtime.icons.clear()
+                self.page.icon_cache.clear()
+        except (OSError, ValueError, SQLAlchemyError):
+            self.status.setText(
+                "Could not delete browser history or icons. Check storage and retry."
+            )
         finally:
             if (
                 running
@@ -503,6 +476,7 @@ class BrowserTimePanel(QGroupBox):
             )
         except OSError:
             self.status.setText("Could not unregister helper. Browser recording is paused.")
+        self.connection_feedback.setText(self.status.text())
 
     def setup_extension(self):
         if self.private:
@@ -568,3 +542,4 @@ class BrowserTimePanel(QGroupBox):
             self.status.setText(
                 "Setup failed. Check the extension ID and helper executable, then retry."
             )
+        self.connection_feedback.setText(self.status.text())

@@ -1,4 +1,4 @@
-"""Locally generated icons for app and website usage rows."""
+"""Local application icons, cached website favicons and generated fallbacks."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import ntpath
 from collections import OrderedDict
 
 from PySide6.QtCore import QFileInfo, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QFileIconProvider
 
 _COLORS = ("#427a72", "#526b9a", "#9a6849", "#80649a", "#4c7c92", "#92734a")
@@ -44,6 +44,8 @@ class UsageIconCache:
         self._file_provider = QFileIconProvider()
         self._apps: OrderedDict[str, tuple[QIcon, bool]] = OrderedDict()
         self._sites: OrderedDict[str, QIcon] = OrderedDict()
+        self.site_store = None
+        self._site_stamps: dict[str, int | None] = {}
 
     @staticmethod
     def _remember(cache: OrderedDict, key: str, value, limit: int) -> None:
@@ -78,19 +80,32 @@ class UsageIconCache:
 
     def website_icon(self, hostname: str) -> QIcon:
         key = hostname.casefold().rstrip(".")
+        stamp = self.site_store.signature(key) if self.site_store else None
         cached = self._sites.get(key)
-        if cached is not None:
+        if cached is not None and self._site_stamps.get(key) == stamp:
             self._sites.move_to_end(key)
             return cached
+        pixels = self.site_store.read(key) if self.site_store and stamp is not None else None
+        if pixels is not None:
+            image = QImage(pixels, 32, 32, 128, QImage.Format.Format_RGBA8888).copy()
+            icon = QIcon(QPixmap.fromImage(image))
+        else:
+            icon = self._website_monogram(key)
+        self._remember(self._sites, key, icon, 512)
+        self._site_stamps = {host: self._site_stamps.get(host) for host in self._sites}
+        self._site_stamps[key] = stamp
+        return icon
+
+    @staticmethod
+    def _website_monogram(key: str) -> QIcon:
         labels = key.split(".")
         if labels and labels[0] == "www" and len(labels) > 1:
             labels = labels[1:]
         label = labels[0] if labels else "site"
         letters = "".join(character for character in label if character.isalnum()) or "web"
-        icon = _monogram(letters, circle=True)
-        self._remember(self._sites, key, icon, 512)
-        return icon
+        return _monogram(letters, circle=True)
 
     def clear(self) -> None:
         self._apps.clear()
         self._sites.clear()
+        self._site_stamps.clear()

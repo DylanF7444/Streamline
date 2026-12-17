@@ -13,7 +13,7 @@ Use the app identifiers displayed in history to exclude particular players. Save
 and retention with **Save playback settings**. The default is off, with 30-day retention;
 retention can be set from 1 to 365 days.
 
-On Android, install Companion **0.9.0 (19)**. Under **Listening history**, select
+On Android, install Companion **0.9.1 (20)**. Under **Listening history**, select
 **Allow media-session access**, explicitly allow Personal Hub Companion in Android's
 Notification access settings, return to Hub and select **Enable playback recording**.
 Android names this permission notification access and grants broad access. The implementation
@@ -37,9 +37,14 @@ reported; Android labels it unknown. No artwork, media URLs, file paths or notif
 are retained. Titles can include videos and podcasts. PLAYING is an app-reported state;
 it does not establish volume, audible output, attention or a completed song.
 
-Both collectors sample about every five seconds. Time counts only between adjacent matching
-PLAYING samples at most 15 seconds apart. Pauses, missing controllers, restarts, permission
-changes, rewinds, sleep and clock jumps reset sampling. Sessions sharing an ambiguous app
+Both collectors sample about every five seconds. New plays stay only in memory until
+60 seconds of observed playback have accumulated, then history includes the first minute
+and subsequent observations. Quick skips are discarded. This applies to new collection on
+both platforms; existing history is retained.
+Qualification carries across ten-minute storage chunks of the same uninterrupted play.
+Time counts only between adjacent matching PLAYING samples at most 15 seconds apart.
+Pauses, missing controllers, restarts, permission changes, rewinds, sleep and clock jumps
+reset sampling. Sessions sharing an ambiguous app
 identifier are omitted. Intervals are split at ten minutes to bound each record. Short plays,
 track transitions between samples and the final unsampled tail are not reconstructed.
 Concurrent players and devices can overlap; totals are observed playing seconds, not unique

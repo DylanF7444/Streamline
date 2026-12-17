@@ -3831,6 +3831,9 @@ class HubController:
             self.screen_time_runtime.pause()
         restored = restore_database(self.database, source, destination=destination)
         if _same_path(restored, self.database.path):
+            from personal_hub.browser_time.favicons import FaviconStore
+
+            FaviconStore(self.settings.data_dir).clear()
             from personal_hub.tasks.focus import FocusRepository
 
             FocusRepository(self.database).recover()

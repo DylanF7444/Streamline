@@ -16,3 +16,14 @@ def usage_ownership(collection, *, active_only=False):
     if active_only:
         query = query.where(HubHistorySyncRow.deleted.is_(False))
     return query.cte("usage_ownership").prefix_with("MATERIALIZED")
+
+
+def local_usage_query(statement, model, collection, device_id):
+    """Restrict a review to this PC, retaining legacy records without metadata."""
+    if device_id is None:
+        return statement
+    ownership = usage_ownership(collection)
+    return statement.outerjoin(ownership, ownership.c.session_id == model.session_id).where(
+        func.coalesce(ownership.c.origin, device_id) == device_id,
+        func.coalesce(ownership.c.deleted, False).is_(False),
+    )

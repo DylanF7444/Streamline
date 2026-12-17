@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from personal_hub.playback.contracts import PlaybackInterval, PlaybackSettings, label
 
+MINIMUM_PLAY_SECONDS = 60
+
 
 @dataclass(frozen=True)
 class MediaSample:
@@ -88,8 +90,9 @@ class PlaybackRecorder:
             old = self.previous.get(sample.app)
             identity = (sample.app, sample.title, sample.artist, sample.album, sample.media_kind)
             identifier, start = str(uuid4()), now
+            played = 0
             if old:
-                previous, last, tick, saved_id, first = old
+                previous, last, tick, saved_id, first, played_before = old
                 elapsed = monotonic - tick
                 wall = (now - last).total_seconds()
                 repeat = (
@@ -109,8 +112,15 @@ class PlaybackRecorder:
                     and 0 < elapsed <= 15
                     and abs(wall - elapsed) <= 2
                     and not repeat
-                    and (now - first).total_seconds() <= 600
                 ):
+                    played = played_before + elapsed
+                    if (now - first).total_seconds() > 600:
+                        # Keep qualification across bounded chunks of the same play.
+                        current[sample.app] = (sample, now, monotonic, identifier, start, played)
+                        continue
+                    if played < MINIMUM_PLAY_SECONDS:
+                        current[sample.app] = (sample, now, monotonic, saved_id, first, played)
+                        continue
                     record = PlaybackInterval(
                         session_id=saved_id,
                         device_id=self.device_id,
@@ -125,7 +135,9 @@ class PlaybackRecorder:
                     )
                     if self.repository.save(record):
                         identifier, start = saved_id, first
-            current[sample.app] = (sample, now, monotonic, identifier, start)
+                    else:
+                        played = 0
+            current[sample.app] = (sample, now, monotonic, identifier, start, played)
         self.previous = current
 
 

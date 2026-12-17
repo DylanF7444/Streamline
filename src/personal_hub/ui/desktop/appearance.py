@@ -292,6 +292,8 @@ QMainWindow, QWidget {{
 }}
 
 #appearanceTitle {{ font-size: 13pt; font-weight: 600; }}
+#screenTimeTitle {{ font-size: 18pt; font-weight: 600; }}
+#screenTimeTotal {{ font-size: 24pt; font-weight: 600; }}
 #dashboardCardTitle {{ font-size: 11pt; font-weight: 600; }}
 #persistentClockDisplay {{
     background: {surface};

@@ -7,6 +7,7 @@ from sqlalchemy import delete, func, select
 
 from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.storage.database import HubDatabase, HubScreenTimeRow
+from personal_hub.storage.usage_ownership import local_usage_query
 
 
 def bounds(start: date, end: date, timezone: str):
@@ -40,10 +41,14 @@ class ScreenTimeRepository:
             row.payload_json = record.model_dump_json()
         return True
 
-    def records(self, start=None, end=None, timezone="UTC", *, limit=200, offset=0):
+    def records(
+        self, start=None, end=None, timezone="UTC", *, limit=200, offset=0, local_device_id=None
+    ):
         if not 1 <= limit <= 10000 or offset < 0:
             raise ValueError("Invalid query bounds")
-        statement = select(HubScreenTimeRow)
+        statement = local_usage_query(
+            select(HubScreenTimeRow), HubScreenTimeRow, "app_usage", local_device_id
+        )
         if start is not None and end is not None:
             lower, upper = bounds(start, end, timezone)
             statement = statement.where(
@@ -58,7 +63,7 @@ class ScreenTimeRepository:
             ).all()
             return tuple(ScreenTimeSession.model_validate_json(row.payload_json) for row in rows)
 
-    def summary(self, start: date, end: date, timezone: str):
+    def summary(self, start: date, end: date, timezone: str, *, local_device_id=None):
         lower, upper = bounds(start, end, timezone)
         # SQLite julianday arithmetic clips sessions before summing, including midnight/DST.
         seconds = (
@@ -67,7 +72,12 @@ class ScreenTimeRepository:
         ) * 86400
         with self.database.session() as session:
             rows = session.execute(
-                select(HubScreenTimeRow.app, func.sum(seconds))
+                local_usage_query(
+                    select(HubScreenTimeRow.app, func.sum(seconds)),
+                    HubScreenTimeRow,
+                    "app_usage",
+                    local_device_id,
+                )
                 .where(
                     HubScreenTimeRow.end > lower.replace(tzinfo=None),
                     HubScreenTimeRow.start < upper.replace(tzinfo=None),

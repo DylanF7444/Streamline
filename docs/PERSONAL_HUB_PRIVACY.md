@@ -1,5 +1,14 @@
 # Personal Hub privacy and data boundary
 
+December 16, 2026: website rows can show favicons from Chromium's local cache through
+extension 0.1.9's `favicon` permission. No website or third-party icon request is made.
+Only 32 × 32 RGBA pixels and their already-eligible hostname cross the local helper;
+page/icon URLs stay out of Hub. Up to 512 icons live in a separate, private local cache,
+outside backups, exports, sync and diagnostics. Masking/lock suppress capture and clear
+the UI cache. Confirmed website-history deletion and active database restore clear
+persisted favicons; full data-root deletion removes them too. See
+[Website favicons](PERSONAL_HUB_BROWSER_TIME.md#website-favicons--december-16-2026).
+
 ## Direct media-session observation — December 15, 2026
 
 [Listening history](PERSONAL_HUB_LISTENING_HISTORY.md) describes the default-off Windows

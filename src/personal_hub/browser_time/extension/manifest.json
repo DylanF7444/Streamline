@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Personal Hub Browser Time",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Opt-in local active-site screen time for Personal Hub. No cloud service.",
-  "permissions": ["storage", "alarms"],
+  "permissions": ["storage", "alarms", "favicon"],
   "optional_permissions": ["tabs", "nativeMessaging"],
   "background": {"service_worker": "background.js"},
   "action": {"default_popup": "popup.html", "default_title": "Personal Hub Browser Time"},

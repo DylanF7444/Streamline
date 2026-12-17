@@ -1,4 +1,4 @@
-"""Strict hostname-only browser usage contracts."""
+"""Strict hostname usage contracts with optional fixed-size cached favicon pixels."""
 
 import ipaddress
 import re
@@ -54,6 +54,20 @@ class BrowserSample(BaseModel):
     version: Literal[1] = 1
     browser: BrowserName
     domain: str | None = Field(default=None, max_length=253)
+    favicon: str | None = Field(default=None, min_length=5464, max_length=5464, strict=True)
+    favicon_lease: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$", strict=True)
+
+    @model_validator(mode="after")
+    def favicon_pixels(self):
+        if self.favicon is not None:
+            from personal_hub.browser_time.favicons import decode_favicon
+
+            decode_favicon(self.favicon)
+            if self.domain is None or self.favicon_lease is None:
+                raise ValueError("Favicon requires a hostname and lease")
+        elif self.favicon_lease is not None:
+            raise ValueError("Favicon lease requires pixels")
+        return self
 
     @field_validator("domain")
     @classmethod
