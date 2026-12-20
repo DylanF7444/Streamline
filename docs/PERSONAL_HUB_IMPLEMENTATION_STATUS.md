@@ -1,5 +1,59 @@
 # Personal Hub implementation status
 
+## Device management — December 19, 2026
+
+**Settings → Manage devices** lists this PC, saved peer snapshots and received metric
+sources. Local bounded names persist without changing original IDs or propagating to
+other PCs, and appear in snapshot, metric/travel and screen-time device selectors.
+Peer snapshot imports can be disabled/removed and re-enabled without deleting their
+files or existing history. Relayed copies and provider-relay settings remain separate.
+Metric sources can be selected for summaries or removed through the existing preview,
+revocation and replay-protected measurement/location/phone-usage deletion path. This PC
+cannot be removed. Masking/lock clears names, selections and details and closes removal
+confirmation. Device changes defer while automatic/manual folder sync runs.
+
+Focused validation: the device-management, device-sync, metrics and multi-device
+screen-time UI/core batch passed **13 tests**; the final two management UI cases passed
+after layout and overlapping peer/source-ID coverage. Existing device-sync core/UI
+coverage passed **28 tests**. Native management rendering was inspected with Segoe UI
+loaded in the offscreen environment; an inherited QWidget method name collision found
+during rendering was corrected and covered with a render check. Ruff format/lint,
+documentation consistency, desktop imports and whitespace checks passed. Android is
+unchanged; no installer or physical-device acceptance is claimed.
+
+Full regression: `python -m pytest -q` passed **849 tests** in **811.35 seconds**
+with one existing Qt date-time deprecation warning. The focused rerun covers final
+management rendering, privacy interruption, and overlapping peer/source identities.
+
+
+## Multi-device app and website review — December 17, 2026
+
+Screen time now defaults to All devices across Apps, Websites, exact History and
+Timeline, with one shared original-device selector. Item/category totals, literal
+search and seven-day trends follow the selected scope. An expandable Usage by device
+table compares complete source contributions and reporting timezones. Choices remain
+stable on empty dates; history tables identify original devices and page fairly with
+the existing per-kind cap. Concurrent device use remains additive, while app and
+website time remain separate.
+
+Received phone app totals retain their source dates/timezones, with daily-only labels
+and no fabricated exact intervals. Deleted/suppressed history is excluded, and legacy
+PC records retain local ownership. Masking/lock clears source labels, contributions,
+hidden history and selection keys. Settings and the existing Devices view retain their
+own controls. There is no new collection, network, sharing, schema or Android change.
+
+Validation: `powershell -ExecutionPolicy Bypass -File scripts/test_personal_hub.ps1 -Lane all`
+passed **845 tests** in 1,137.45 seconds, with one existing Qt date-time deprecation
+warning. Eight new core cases passed. The final 16-case native Qt device/workspace/
+timeline group is covered by the passing batch and focused layout rerun. These cover
+scope switching, totals/trends, exact-history ownership, phone precision, privacy/lock,
+empty dates and 175% narrow layouts. Synthetic native renders were inspected with
+Segoe UI loaded explicitly in the offscreen environment. Repository Ruff format/lint,
+documentation consistency, pre-desktop import isolation and whitespace checks passed.
+The full regression run preceded the last layout refinements; the final focused
+batch and layout rerun cover those refinements. No installer or physical-device
+acceptance is claimed.
+
 ## Multi-device Screen time timeline — December 17, 2026
 
 Timeline now reviews available PC interval history across original devices. Separate

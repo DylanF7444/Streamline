@@ -1,5 +1,21 @@
 # Screen time
 
+December 17, 2026: **Devices** above the views now selects **All devices**, **This PC**
+or an original source across Apps, Websites, exact History and Timeline. Apps/Websites
+totals, categories, search and seven-day trends share that scope. **Usage by device**
+expands source contributions with shortened IDs and reporting timezones. Choices remain
+available on empty dates. All-device totals add each device's time, including concurrent
+use; website time remains separate from app time. Only history already available on
+this PC is reviewed; selecting a device does not initiate collection or synchronization.
+
+Apps includes received phone daily app totals using the source's recorded dates and
+timezones, without converting them into partial reporting days. Source timezone rows
+identify daily-only totals. Websites has no phone history unless timed website records
+actually exist. Exact History lists original PC devices and uses fair per-device paging
+across the selected dates with the same 10,000-per-kind cap as Timeline. Phone totals
+have no exact intervals. Privacy masking/lock clears source choices, contribution rows,
+scope labels and hidden history. No Android, storage schema or transfer change is added.
+
 December 17, 2026: Timeline now defaults to **All devices**, using the timestamped
 PC history already available in this Hub. Choose **Separate devices** for independent
 Apps/Websites lanes per PC, or **Overlap devices** for shared lanes with stable device
@@ -23,7 +39,7 @@ unchanged. All source choices, labels, legend, selected keys and hover data clea
 under privacy masking/lock.
 
 December 16, 2026: review now opens in **Apps**, with peer **Websites**, **Timeline**
-and **Devices** views. Apps/Websites show this PC's ownership-filtered foreground
+and **Devices** views. Apps/Websites originally showed this PC's ownership-filtered foreground
 time, a labeled seven-day trend and one item/category breakdown, initially five rows.
 **Show all** expands it. **History** opens bounded exact intervals separately.
 The shared date selector offers Today, Yesterday, Last 7 days and Custom range.
@@ -107,7 +123,8 @@ restore; a new explicit Start action is required. An opted-in future app launch 
 ## Review and controls
 
 Choose the date-range selector; From/Through fields appear for Custom range. App/site
-review now uses the original ownership metadata to restrict **This PC** accurately.
+review uses the original ownership metadata to restrict **This PC** or another device accurately;
+**All devices** adds the available sources, with per-device contributions.
 Top apps, category totals and the seven-day trend cover
 all matching history. A literal app/display-name/category filter narrows review. The timeline
 and exact interval table start with 200 intervals, with Load more up to 10,000 and a visible

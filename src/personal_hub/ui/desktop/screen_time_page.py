@@ -114,7 +114,9 @@ class ScreenTimePage(QScrollArea):
             control.setCalendarPopup(True)
             control.setMaximumDate(QDate(9999, 12, 30))
         self.timeline = UsageTimeline()
-        self.sessions = quiet_table("App intervals", ["Started", "Ended", "App", "Duration"])
+        self.sessions = quiet_table(
+            "App intervals", ["Started", "Ended", "App", "Device", "Duration"]
+        )
         self.limit = 200
         self.detail_caption = text_label()
         self.more = action("Load more intervals", self.load_more)
@@ -304,6 +306,9 @@ class ScreenTimePage(QScrollArea):
         if app is None:
             self.status.setText("Select an app in Top apps and categories first.")
             return
+        if len(app) > self.rule_app.maxLength():
+            self.status.setText("This phone package name is too long for a local app rule.")
+            return
         rule = self.settings.rules.get(app.casefold(), AppRule())
         self.rule_app.setText(app)
         self.rule_name.setText(rule.name)
@@ -405,6 +410,8 @@ class ScreenTimePage(QScrollArea):
     def _refresh(self, *, background=False):
         if not self.controller or self.controller.is_closed:
             return
+        if not self.private and not self.locked and (not background or self.isVisible()):
+            self.workspace.refresh_sources()
         self.browser.refresh(background=background)
         self.indicator.update()
         running = self.recorder.running
@@ -433,7 +440,7 @@ class ScreenTimePage(QScrollArea):
                 self.refresh_daily_usage()
             return
         if self.workspace.wants(2):
-            self.workspace.refresh_timeline()
+            self.workspace.refresh_timeline(sources_ready=True)
             return
         if self.workspace.wants(3):
             if not background and hasattr(self, "shared_usage"):
@@ -445,6 +452,7 @@ class ScreenTimePage(QScrollArea):
             return
         start, end = self.start_date.date().toPython(), self.end_date.date().toPython()
         if end < start:
+            self.review.clear()
             self.total.setText("Choose an end date on or after the start date.")
             for table in (self.apps, self.categories, self.sessions):
                 clear_table(table)
@@ -455,9 +463,6 @@ class ScreenTimePage(QScrollArea):
             return
         zone_name = self.controller.settings.default_timezone
         zone = ZoneInfo(zone_name)
-        repo = self.controller.screen_time_repository
-        device = self.controller.sync_service.device_id()
-        summary = repo.summary(start, end, zone_name, local_device_id=device)
 
         def label(app):
             return usage_label(app, self.settings.rules)
@@ -467,7 +472,7 @@ class ScreenTimePage(QScrollArea):
         def matches(app):
             return query in f"{app} {' '.join(label(app))}".casefold()
 
-        summary = {app: seconds for app, seconds in summary.items() if matches(app)}
+        summary = self.workspace.summary(start, end, matches=matches, update=True)
 
         self.total.setText(
             short_duration(sum(summary.values())) if summary else "No recorded usage"
@@ -483,11 +488,11 @@ class ScreenTimePage(QScrollArea):
         restore_usage_selection(self.apps, selected_app)
         lower, upper = bounds(start, end, zone_name)
         records = (
-            repo.records(start, end, zone_name, limit=self.limit, local_device_id=device)
+            self.workspace.history_records(start, end, limit=self.limit)
             if self.workspace.wants(0, history=True)
             else ()
         )
-        selected = [record for record in records if matches(record.app)]
+        selected = [record for record in records if matches(record.identity)]
         category_totals = {}
         for app, seconds in summary.items():
             category = label(app)[1]
@@ -499,12 +504,6 @@ class ScreenTimePage(QScrollArea):
                 for category, seconds in sorted(category_totals.items(), key=lambda item: -item[1])
             ],
         )
-        self.detail_caption.setText(
-            f"Showing matching intervals from the first {self.limit} records. "
-            "Timeline uses these intervals; totals and trends cover all matching history."
-            if len(records) == self.limit
-            else "All matching intervals shown. Gaps are unrecorded."
-        )
         matching_sessions = selected
         self.fill(
             self.sessions,
@@ -512,17 +511,19 @@ class ScreenTimePage(QScrollArea):
                 (
                     max(r.start, lower).astimezone(zone).isoformat(timespec="seconds"),
                     min(r.end, upper).astimezone(zone).isoformat(timespec="seconds"),
-                    label(r.app)[0],
+                    label(r.identity)[0],
+                    self.workspace.device_labels.get(r.device_id, r.device_id),
                     duration(round((min(r.end, upper) - max(r.start, lower)).total_seconds())),
                 )
                 for r in matching_sessions
             ],
-            icons=[self.icon_cache.application_icon(record.app) for record in matching_sessions],
+            icons=[
+                self.icon_cache.application_icon(record.identity) for record in matching_sessions
+            ],
             icon_column=2,
         )
-        self.more.setVisible(len(records) == self.limit and self.limit < 10000)
         self.sessions.setAccessibleDescription(
-            f"First {self.limit} intervals; totals cover all matching history."
+            f"First {self.limit} intervals per device, capped at 10,000; totals cover all matching history."
         )
         span = (upper - lower).total_seconds()
         self.timeline.segments = [
@@ -543,9 +544,7 @@ class ScreenTimePage(QScrollArea):
                     day,
                     sum(
                         value
-                        for app, value in repo.summary(
-                            day, day, zone_name, local_device_id=device
-                        ).items()
+                        for app, value in self.workspace.summary(day, day).items()
                         if matches(app)
                     ),
                 )
@@ -586,6 +585,7 @@ class ScreenTimePage(QScrollArea):
             clear_table(table)
         self.week.clear()
         self.workspace.clear_timeline()
+        self.review.clear()
         self.total.clear()
         self.detail_caption.clear()
         self.timeline.segments = []
@@ -619,6 +619,7 @@ class ScreenTimePage(QScrollArea):
             control.setEnabled(not private and not locked)
         self.toggle.setEnabled(not locked)
         self.workspace.settings.setEnabled(not private and not locked)
+        self.workspace.device_source.setEnabled(not private and not locked)
         self.workspace.error.clear()
         if hasattr(self, "daily_label"):
             self.window.logging_workspace.daily.clear_usage()

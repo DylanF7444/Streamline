@@ -49,8 +49,8 @@ calendars created before origin tracking, and items without a known origin, show
 **Origin device not recorded**.
 
 Metric selectors, summaries, Daily overview cards and Weekly review values identify the source
-name and a shortened source ID. Travel history shows the selected source/device too. Windows app
-and browser screen-time totals say **This PC**; **Usage by device** shows the originating PC or
+name and a shortened source ID. Travel history shows the selected source/device too. App
+and website screen-time totals show the selected device scope; **Usage by device** shows the originating PC or
 registered phone source with a shortened ID. New Activity entries also show the PC where they were
 logged; task completions retain the task's source. Reflections show their originating PC. Shared
 places and visit history show which PC created the place or logged the visit. Inbox, message,
@@ -98,11 +98,16 @@ source metadata. Privacy masking hides timer content immediately; lock also paus
 ## Screen time
 
 Screen time opens with **Apps**, **Websites**, **Timeline** and **Devices** views.
-Apps and Websites show this PC's total, a seven-day trend and one breakdown. Switch
+Choose **Devices** above the views for **All devices**, **This PC** or one original source.
+The selection applies to Apps, Websites, History and Timeline. Apps and Websites show
+that scope's total, a seven-day trend and one breakdown. **Usage by device** expands a
+comparison of source totals and reporting timezones. All-device totals include simultaneous
+use on different devices. Apps also includes received phone daily totals using their
+original dates/timezones; phone website history is unavailable. Switch
 **Group by** between items and categories; **Show all** expands the initial five rows.
 Use **History** for exact intervals. The date selector applies across all views.
 **Timeline** shows the last selected local day across available device history. Use
-**Devices** within Timeline to choose All devices or one source. **View → Separate
+the same **Devices** selector to choose All devices or one source. **View → Separate
 devices** gives each PC its own app/site lanes; **Overlap devices** places device
 activity on shared lanes with device colors. Concurrent usage stays visible on each
 device. The legend, hover and exact table identify its source. Timeline shows the
@@ -804,3 +809,13 @@ Hub's timezone and update after saves, approximately every five seconds. Pin the
 to keep its badge visible. Update Hub and its helper, export the extension again, reload it
 and restart Hub to enable the new display. Privacy masking hides these details on the next
 heartbeat while recording continues; WAIT, OFF and ! still explain recording interruptions.
+
+
+### Manage device names, imports and removal
+
+In **Settings → Manage devices**, select a PC or received source, edit its local name,
+and **Save device settings**. Peer snapshot imports can be stopped or resumed; removing
+a peer keeps its existing history. For metric sources, choose a summary metric or preview
+**Remove source and history**, which revokes receipt access and deletes received source
+history after confirmation. Phone originals and backups remain. See
+[device management](PERSONAL_HUB_DEVICE_SYNC.md#manage-devices-on-this-pc) for details.

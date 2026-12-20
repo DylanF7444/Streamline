@@ -71,7 +71,9 @@ class BrowserTimePanel(QGroupBox):
         self.exclusions.setPlaceholderText("bank.example.com, private.example.org")
         self.save = QPushButton("Save browser settings")
         self.save.clicked.connect(self.save_settings)
-        self.sessions = quiet_table("Site intervals", ["Started", "Ended", "Browser", "Host"])
+        self.sessions = quiet_table(
+            "Site intervals", ["Started", "Ended", "Browser", "Host", "Device"]
+        )
         self.detail = text_label()
         self.limit = 200
         self.more = action("Load more site intervals", self.load_more)
@@ -287,7 +289,6 @@ class BrowserTimePanel(QGroupBox):
                 return
             zone_name = self.controller.settings.default_timezone
             zone = ZoneInfo(zone_name)
-            repo = self.controller.browser_time_repository
             query = self.filter.text().casefold()
 
             def label(domain):
@@ -298,12 +299,9 @@ class BrowserTimePanel(QGroupBox):
 
             from personal_hub.ui.desktop.screen_time_widgets import short_duration
 
-            device = self.controller.sync_service.device_id()
-            summary = {
-                d: v
-                for d, v in repo.summary(start, end, zone_name, local_device_id=device).items()
-                if matches(d)
-            }
+            summary = self.page.workspace.summary(
+                start, end, website=True, matches=matches, update=True
+            )
             self.total.setText(
                 short_duration(sum(summary.values())) if summary else "No recorded usage"
             )
@@ -329,11 +327,11 @@ class BrowserTimePanel(QGroupBox):
             )
             lower, upper = bounds(start, end, zone_name)
             records = (
-                repo.records(start, end, zone_name, limit=self.limit, local_device_id=device)
+                self.page.workspace.history_records(start, end, website=True, limit=self.limit)
                 if self.page.workspace.wants(1, history=True)
                 else ()
             )
-            matching_records = [record for record in records if matches(record.domain)]
+            matching_records = [record for record in records if matches(record.identity)]
             self.fill(
                 self.sessions,
                 [
@@ -341,19 +339,17 @@ class BrowserTimePanel(QGroupBox):
                         max(r.start, lower).astimezone(zone).isoformat(timespec="seconds"),
                         min(r.end, upper).astimezone(zone).isoformat(timespec="seconds"),
                         r.browser,
-                        r.domain,
+                        r.identity,
+                        self.page.workspace.device_labels.get(r.device_id, r.device_id),
                     )
                     for r in matching_records
                 ],
                 icons=[
-                    self.page.icon_cache.website_icon(record.domain) for record in matching_records
+                    self.page.icon_cache.website_icon(record.identity)
+                    for record in matching_records
                 ],
                 icon_column=3,
             )
-            self.detail.setText(
-                f"Intervals use the first {self.limit} records; totals cover all matching history. Gaps are unrecorded."
-            )
-            self.more.setVisible(len(records) == self.limit and self.limit < 10000)
             days = [
                 end - timedelta(days=i) for i in reversed(range(min(7, (end - start.min).days + 1)))
             ]
@@ -363,9 +359,7 @@ class BrowserTimePanel(QGroupBox):
                         d,
                         sum(
                             v
-                            for host, v in repo.summary(
-                                d, d, zone_name, local_device_id=device
-                            ).items()
+                            for host, v in self.page.workspace.summary(d, d, website=True).items()
                             if matches(host)
                         ),
                     )
@@ -387,6 +381,7 @@ class BrowserTimePanel(QGroupBox):
         ScreenTimePage.fill(table, rows, icons=icons, icon_column=icon_column)
 
     def clear(self):
+        self.review.clear()
         for table in (self.sites, self.categories, self.sessions):
             clear_table(table)
         self.week.clear()

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from personal_hub.devices import device_name
 from personal_hub.sync.automation import SyncAutomation
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.database_access import try_database_access
@@ -126,6 +127,10 @@ class DeviceSyncCoordinator:
             )
         )
         target = self.window.page_widgets["Settings"].widget()
+        from personal_hub.ui.desktop.device_manager import DeviceManager
+
+        self.devices = DeviceManager(self)
+        target.layout().addWidget(self.devices)
         target.layout().addWidget(self.panel)
         self.usage = SharedUsagePanel(self.hub, self.window.screen_time_page)
         self.window.screen_time_page.shared_usage = self.usage
@@ -252,6 +257,7 @@ class DeviceSyncCoordinator:
                     else:
                         age = f"{minutes // 1_440}d {minutes % 1_440 // 60}h ago"
                 name = "This PC" if device == status.device_id else "Device"
+                name = device_name(self.hub.settings_repository, device, name)
                 values = (
                     f"{name}\nID {device[:12]}",
                     self._format_time(stamp).replace(" ", "\n", 1)
@@ -273,6 +279,7 @@ class DeviceSyncCoordinator:
 
     def privacy_changed(self, *_):
         if self.private() or (_ and _[0] is True):
+            self.devices.clear_private()
             self.usage.clear_private()
             self.snapshot_table.setRowCount(0)
             self.connection_status.setText("Cross-device connection status is hidden.")
@@ -287,11 +294,14 @@ class DeviceSyncCoordinator:
                 self._tick()
 
     def _tick(self):
+        if not self.private() and not self.devices.isEnabled():
+            self.devices.refresh()
         self._refresh_connection_status()
         if self.automation.completed and not self.private() and not self.hub.network_refresh_paused:
             self.automation.completed = False
             if not self.private():
                 self.coordinator.render_all()
+                self.devices.refresh()
                 self.usage.refresh()
                 if self.manual_sync_pending:
                     self.manual_sync_pending = False
@@ -363,14 +373,19 @@ class SharedUsagePanel(QGroupBox):
         values = self.hub.history_sync.usage_summary(start, end, self.hub.settings.default_timezone)
         selected = self.device.currentData()
         names = {
-            s.source_id: f"{s.name} · ID {s.source_id[:12]}"
+            s.source_id: f"{device_name(self.hub.settings_repository, s.source_id, s.name)} · ID {s.source_id[:12]}"
             for s in self.hub.metrics_repository.sources()
         }
         local = self.hub.sync_service.device_id()
         for source, _, _ in values:
             names.setdefault(
                 source,
-                ("This PC" if source == local else "Other device/source") + f" · ID {source[:12]}",
+                device_name(
+                    self.hub.settings_repository,
+                    source,
+                    "This PC" if source == local else "Other device/source",
+                )
+                + f" · ID {source[:12]}",
             )
         with QSignalBlocker(self.device):
             self.device.clear()

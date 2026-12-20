@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from personal_hub.devices import device_name
 from personal_hub.screen_time.categories import usage_label
+from personal_hub.screen_time.review import device_usage_summary, usage_devices
 from personal_hub.screen_time.timeline import device_timeline
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.screen_time_widgets import (
@@ -36,6 +38,7 @@ class ScreenTimeWorkspace:
         self.history_kind = 0
         self.timeline_limit = 200
         self.timeline_keys = ()
+        self.device_labels = {}
         self.return_focus = None
         content = QWidget()
         self.content = content
@@ -90,6 +93,20 @@ class ScreenTimeWorkspace:
         for editor in (page.start_date, page.end_date):
             editor.dateChanged.connect(self.dates_changed)
 
+        self.source_controls = QWidget()
+        source_line = QFormLayout(self.source_controls)
+        source_line.setContentsMargins(0, 0, 0, 0)
+        source_line.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.device_source = WheelSafeComboBox()
+        self.device_source.setAccessibleName("Screen time devices")
+        self.device_source.setMinimumContentsLength(12)
+        self.device_source.setSizeAdjustPolicy(
+            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.device_source.addItem("All devices", None)
+        source_line.addRow("Devices", self.device_source)
+        layout.addWidget(self.source_controls)
+
         self.stack = CurrentPageStack()
         layout.addWidget(self.stack)
         layout.addStretch(1)
@@ -139,17 +156,10 @@ class ScreenTimeWorkspace:
         timeline_layout.setContentsMargins(0, 0, 0, 0)
         timeline_controls = QFormLayout()
         timeline_controls.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.timeline_source = WheelSafeComboBox()
-        self.timeline_source.setAccessibleName("Timeline devices")
-        self.timeline_source.setMinimumContentsLength(12)
-        self.timeline_source.setSizeAdjustPolicy(
-            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.timeline_source.addItem("All devices", None)
+        self.timeline_source = self.device_source
         self.timeline_mode = WheelSafeComboBox()
         self.timeline_mode.setAccessibleName("Timeline device layout")
         self.timeline_mode.addItems(["Separate devices", "Overlap devices"])
-        timeline_controls.addRow("Devices", self.timeline_source)
         timeline_controls.addRow("View", self.timeline_mode)
         timeline_layout.addLayout(timeline_controls)
         self.timeline_caption = text_label()
@@ -177,7 +187,7 @@ class ScreenTimeWorkspace:
         timeline_layout.addWidget(self.timeline_more, 0, Qt.AlignmentFlag.AlignLeft)
         self.day_timeline.interval_selected.connect(self.select_interval)
         self.day_timeline.colors_changed.connect(self.update_timeline_legend)
-        self.timeline_source.currentIndexChanged.connect(self.change_timeline_source)
+        self.device_source.currentIndexChanged.connect(self.change_device_source)
         self.timeline_mode.currentIndexChanged.connect(
             lambda index: self.day_timeline.set_overlap_devices(index == 1)
         )
@@ -258,18 +268,15 @@ class ScreenTimeWorkspace:
         self.stack.addWidget(settings_page)
 
         self.history = CurrentPageStack()
+        self.history_titles = []
         for owner in (page, page.browser):
             history_page = QWidget()
             box = QVBoxLayout(history_page)
             box.setContentsMargins(0, 0, 0, 0)
             box.addWidget(action("Back to review", self.back), 0, Qt.AlignmentFlag.AlignLeft)
-            box.addWidget(
-                text_label(
-                    "Exact website intervals · This PC"
-                    if owner is page.browser
-                    else "Exact app intervals · This PC"
-                )
-            )
+            title = text_label()
+            self.history_titles.append(title)
+            box.addWidget(title)
             if owner is page:
                 box.addWidget(page.timeline)
             box.addWidget(owner.sessions)
@@ -328,12 +335,14 @@ class ScreenTimeWorkspace:
 
     def change_view(self, index):
         self.reviews.setCurrentIndex(index)
+        self.source_controls.setVisible(index < 3)
         self.timeline_limit = 200
         self.page.refresh()
 
     def open_settings(self):
         self.return_focus = self.settings
         self.mode = "settings"
+        self.source_controls.hide()
         self.update_dates()
         self.stack.setCurrentIndex(1)
         self.stack.currentWidget().findChild(type(self.settings)).setFocus()
@@ -341,6 +350,7 @@ class ScreenTimeWorkspace:
     def open_history(self, owner):
         self.history_kind = int(owner is self.page.browser)
         self.mode = "history"
+        self.source_controls.show()
         self.history.setCurrentIndex(self.history_kind)
         self.stack.setCurrentIndex(2)
         self.page.refresh()
@@ -357,6 +367,7 @@ class ScreenTimeWorkspace:
             (owner.alias if site else owner.rule_name).clear()
             (owner.category if site else owner.rule_category).setCurrentText("")
         self.mode = "editor"
+        self.source_controls.hide()
         self.editors.setCurrentIndex(int(site))
         owner.rules_group.show()
         self.stack.setCurrentIndex(3)
@@ -364,6 +375,7 @@ class ScreenTimeWorkspace:
 
     def back(self):
         self.mode = "review"
+        self.source_controls.setVisible(self.tabs.currentIndex() < 3)
         self.stack.setCurrentIndex(0)
         self.page.refresh()
         self.tabs.setFocus()
@@ -418,9 +430,128 @@ class ScreenTimeWorkspace:
         )
         self.day_timeline.update()
 
-    def change_timeline_source(self):
+    def change_device_source(self):
         self.timeline_limit = 200
-        self.page.refresh()
+        # Clear cached tables from the previous scope, including hidden history.
+        for owner in (self.page, self.page.browser):
+            owner.review.clear()
+            clear_table(owner.sessions)
+        self.clear_timeline(clear_sources=False)
+        self.page.query_changed()
+
+    def refresh_sources(self):
+        page = self.page
+        if page.private or page.locked or not page.controller:
+            return
+        source = self.device_source.currentData()
+        local = page.controller.sync_service.device_id()
+        known = {
+            value.source_id: value.name for value in page.controller.metrics_repository.sources()
+        }
+        available = set(usage_devices(page.controller))
+        if source is not None:
+            available.add(source)
+        self.device_labels = {}
+        for identity in sorted(available, key=lambda value: (value != local, value)):
+            label = (
+                "This PC"
+                if identity == local
+                else f"{known.get(identity, 'Device')} · ID {identity[:12]}"
+            )
+            label = device_name(page.controller.settings_repository, identity, label)
+            if label in self.device_labels.values():
+                label += f" ({identity})"
+            self.device_labels[identity] = label
+        choices = [
+            ("All devices", None),
+            *[(label, identity) for identity, label in self.device_labels.items()],
+        ]
+        if choices != [
+            (self.device_source.itemText(i), self.device_source.itemData(i))
+            for i in range(self.device_source.count())
+        ]:
+            with QSignalBlocker(self.device_source):
+                self.device_source.clear()
+                for label, identity in choices:
+                    self.device_source.addItem(label, identity)
+                self.device_source.setCurrentIndex(max(0, self.device_source.findData(source)))
+        for index, title in enumerate(self.history_titles):
+            title.setText(f"Exact {'website' if index else 'app'} intervals · {self.scope_label()}")
+
+    def scope_label(self):
+        source = self.device_source.currentData()
+        return "All devices" if source is None else self.device_labels.get(source, "Device")
+
+    def summary(self, start, end, *, website=False, matches=lambda _: True, update=False):
+        page = self.page
+        totals = device_usage_summary(
+            page.controller,
+            start,
+            end,
+            page.controller.settings.default_timezone,
+            website=website,
+            device_id=self.device_source.currentData(),
+        )
+        summary = {}
+        contributions = {}
+        for total in totals:
+            if not matches(total.identity):
+                continue
+            summary[total.identity] = summary.get(total.identity, 0) + total.seconds
+            key = total.device_id, total.timezone, total.daily_only
+            contributions[key] = contributions.get(key, 0) + total.seconds
+        if update:
+            review = self.site_review if website else self.app_review
+            review.scope.setText(
+                f"{self.scope_label()} · "
+                + (
+                    "Website time overlaps browser app time. "
+                    if website
+                    else "Recorded app time, added across devices including simultaneous use. "
+                )
+                + (
+                    "Phone app totals use source dates/timezones; time of day unavailable."
+                    if any(total.daily_only for total in totals)
+                    else "Phone sources do not supply website history."
+                    if website and not totals and self.device_source.currentData() is not None
+                    else ""
+                )
+            )
+            page.fill(
+                review.devices,
+                [
+                    (
+                        self.device_labels.get(source, source),
+                        short_duration(seconds),
+                        f"{zone} · daily totals only" if daily else f"{zone} · timed intervals",
+                    )
+                    for (source, zone, daily), seconds in sorted(contributions.items())
+                ],
+            )
+        return summary
+
+    def history_records(self, start, end, *, website=False, limit=200):
+        projection = device_timeline(
+            self.page.controller,
+            end,
+            self.page.controller.settings.default_timezone,
+            start_day=start,
+            kind="Websites" if website else "Apps",
+            limit=limit,
+            device_id=self.device_source.currentData(),
+        )
+        owner = self.page.browser if website else self.page
+        (owner.detail if website else owner.detail_caption).setText(
+            (
+                f"Partial: first {limit} intervals per device, capped at 10,000. "
+                if projection.partial
+                else "All timed intervals loaded. "
+            )
+            + "Totals and trends cover all matching history. Gaps are unrecorded."
+            + (" Phone daily totals have no exact intervals." if not website else "")
+        )
+        owner.more.setVisible(projection.can_load_more and limit < 10000)
+        return projection.intervals
 
     def update_timeline_legend(self):
         self.timeline_legend.setText(
@@ -430,7 +561,7 @@ class ScreenTimeWorkspace:
             )
         )
 
-    def refresh_timeline(self):
+    def refresh_timeline(self, *, sources_ready=False):
         page = self.page
         if page.private or page.locked or not page.controller:
             self.clear_timeline()
@@ -446,34 +577,10 @@ class ScreenTimeWorkspace:
         projection = device_timeline(
             page.controller, day, zone_name, limit=self.timeline_limit, device_id=source
         )
-        local = page.controller.sync_service.device_id()
-        known = {
-            value.source_id: value.name for value in page.controller.metrics_repository.sources()
-        }
+        if not sources_ready:
+            self.refresh_sources()
         daily_sources = {value[0] for value in projection.daily_totals}
-        available = set(projection.devices) | daily_sources
-        if source is not None:
-            available.add(source)  # Keep a selected device on dates with no records.
-        labels = {}
-        for identity in sorted(available, key=lambda value: (value != local, value)):
-            if identity == local:
-                label = "This PC"
-            else:
-                label = f"{known.get(identity, 'Device' if identity in daily_sources else 'Other PC')} · ID {identity[:12]}"
-            if label in labels.values():
-                label += f" ({identity})"
-            labels[identity] = label
-        with QSignalBlocker(self.timeline_source):
-            self.timeline_source.clear()
-            self.timeline_source.addItem("All devices", None)
-            for identity, label in labels.items():
-                suffix = (
-                    " (daily totals)"
-                    if identity in daily_sources and identity not in projection.devices
-                    else ""
-                )
-                self.timeline_source.addItem(label + suffix, identity)
-            self.timeline_source.setCurrentIndex(max(0, self.timeline_source.findData(source)))
+        labels = self.device_labels
         selected = (
             self.timeline_keys[self.day_timeline.selected]
             if 0 <= self.day_timeline.selected < len(self.timeline_keys)
@@ -578,9 +685,12 @@ class ScreenTimeWorkspace:
         self.timeline_legend.clear()
         self.timeline_daily.clear()
         if clear_sources:
+            self.device_labels = {}
             with QSignalBlocker(self.timeline_source):
                 self.timeline_source.clear()
                 self.timeline_source.addItem("All devices", None)
+            for title in self.history_titles:
+                title.clear()
         clear_table(self.timeline_table)
         self.timeline_caption.clear()
         self.timeline_detail.clear()

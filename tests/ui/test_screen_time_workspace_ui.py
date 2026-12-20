@@ -51,9 +51,14 @@ def test_review_only_one_breakdown_five_rows_grouping_and_settings(ui, qtbot):  
     assert not page.settings_group.isVisible() and not page.rules_group.isVisible()
     assert page.apps.isRowHidden(5)
     initial_scroll = page.verticalScrollBar().maximum()
-    # Custom dates add a short form, but hidden settings must not reserve their
-    # entire height on the review (formerly hundreds of blank scroll pixels).
-    assert initial_scroll <= workspace.custom_dates.height() + 40
+    # Custom dates and the shared device selector add short forms, but hidden
+    # settings must not reserve hundreds of blank scroll pixels on the review.
+    assert initial_scroll <= (
+        workspace.custom_dates.height()
+        + workspace.source_controls.height()
+        + workspace.content.layout().spacing()
+        + 40
+    )
     page.review.show_all.click()
     assert not page.apps.isRowHidden(5)
     page.review.group.setCurrentIndex(1)

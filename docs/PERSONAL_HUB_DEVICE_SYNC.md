@@ -88,6 +88,32 @@ Alternatively keep the existing single **Provider collector** and **Snapshot con
 for bounded provider display snapshots. Credentials, provider grants, collection settings,
 local aliases/exclusions, receiver permissions and running/unfinished timers never replicate.
 
+## Manage devices on this PC
+
+Open **Settings → Manage devices** to select this PC, a device seen in the last
+folder exchange, or a received phone/metric source. **Refresh devices** reloads
+local metadata without probing the shared folder. Full IDs distinguish similarly
+named devices; a phone's publishing shard and measurement source can have different IDs.
+
+- Edit **Name** and choose **Save device settings**. Names are local aliases, persist
+  across restarts, and appear in the snapshot table, metric/travel selectors and
+  screen-time device review. They do not change record identities or names on other PCs.
+- For a shared-folder peer, choose whether to import its snapshot, then save.
+  **Remove device** confirms stopping direct imports on this PC. Existing history,
+  the peer's file, other PCs and backups remain. Copies forwarded by another peer can
+  still arrive. The device stays selectable so imports can be re-enabled later.
+- For a metric source, choose a summary metric and **Use device for this metric's
+  summaries**. This does not authorize collection or new phone receipt access.
+- **Remove source and history** previews counts before confirmation, defaults to No,
+  revokes existing local receipt authority, and uses the existing replay-protected
+  deletion of that source's measurements, locations and phone app totals. Shared
+  deletion follows enabled history categories. Phone originals and backups remain.
+
+This PC cannot be removed here. Names, selections and details clear on privacy masking
+or lock, and an open removal confirmation closes. Device changes wait while a folder
+sync is active. Sharing categories and automatic sync remain in **Settings → Device sync**;
+collection controls remain on their respective device and logging pages.
+
 ## Shared-folder status and compatibility
 
 **Metrics → Shared folder** shows the last exchange, errors and enabled phone-history categories,

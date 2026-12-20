@@ -41,20 +41,22 @@ class DeviceTimeline:
     daily_totals: tuple[tuple[str, str, float, int], ...]
 
 
-def device_timeline(hub, day, timezone, *, limit=200, device_id=None):
+def device_timeline(hub, day, timezone, *, limit=200, device_id=None, start_day=None, kind=None):
     """No inferred positions for daily-only sources and no cross-device deduplication."""
     if not 1 <= limit <= MAX_TIMELINE_RECORDS:
         raise ValueError("Invalid timeline page bounds")
-    lower, upper = bounds(day, day, timezone)
+    lower, upper = bounds(start_day or day, day, timezone)
     local = hub.sync_service.device_id()
     devices = {local}
     intervals = []
     partial = False
     can_load_more = False
-    for collection, kind, model, contract in (
+    for collection, record_kind, model, contract in (
         ("app_usage", "Apps", HubScreenTimeRow, ScreenTimeSession),
         ("site_usage", "Websites", HubBrowserTimeRow, BrowserTimeSession),
     ):
+        if kind is not None and kind != record_kind:
+            continue
         ownership = usage_ownership(collection)
         origin = func.coalesce(ownership.c.origin, local)
         base = (
@@ -97,9 +99,9 @@ def device_timeline(hub, day, timezone, *, limit=200, device_id=None):
             intervals.append(
                 DeviceTimelineInterval(
                     source,
-                    kind,
-                    record.domain if kind == "Websites" else record.app,
-                    record.browser if kind == "Websites" else None,
+                    record_kind,
+                    record.domain if record_kind == "Websites" else record.app,
+                    record.browser if record_kind == "Websites" else None,
                     max(record.start, lower),
                     min(record.end, upper),
                     str(record.session_id),
@@ -107,7 +109,9 @@ def device_timeline(hub, day, timezone, *, limit=200, device_id=None):
             )
     daily_totals = tuple(
         (source, zone, millis / 1000, count)
-        for source, zone, millis, count in hub.phone_usage_repository.daily_totals(day)
+        for source, zone, millis, count in (
+            hub.phone_usage_repository.daily_totals(day) if kind is None else ()
+        )
     )
     intervals.sort(
         key=lambda record: (record.start, record.device_id, record.kind, record.session_id)

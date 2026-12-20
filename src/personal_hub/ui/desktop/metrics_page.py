@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
+from personal_hub.devices import device_name
 from personal_hub.metrics.contracts import MetricDefinition
 from personal_hub.metrics.files import (
     MAX_FILE,
@@ -578,7 +579,10 @@ class MetricsPage(QWidget):
             self.source,
             [("Primary source", None)]
             + [
-                (f"{source.name} · ID {source.source_id[:12]}", source.source_id)
+                (
+                    f"{device_name(self.controller.settings_repository, source.source_id, source.name)} · ID {source.source_id[:12]}",
+                    source.source_id,
+                )
                 for source in sources
                 if metric in source.metric_ids
             ],
@@ -601,7 +605,7 @@ class MetricsPage(QWidget):
         source_by_id = {source.source_id: source for source in sources}
         selected_source = source_by_id.get(summary.source_id)
         source_label = (
-            f"{selected_source.name} · ID {selected_source.source_id[:12]}"
+            f"{device_name(self.controller.settings_repository, selected_source.source_id, selected_source.name)} · ID {selected_source.source_id[:12]}"
             if selected_source is not None
             else f"ID {summary.source_id[:12]}"
             if summary.source_id

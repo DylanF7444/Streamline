@@ -10,6 +10,20 @@
 
 ## Executive Decision
 
+December 19, 2026: Settings → Manage devices adds local persistent names, peer snapshot
+import controls and removal/reconnection, source summary configuration, and confirmed
+source/history deletion through existing revocation and replay protection. Lock and masking
+clear management details. Names and import choices never synchronize; existing history and
+relayed copies are retained when a peer is removed. Android is unchanged. See
+`PERSONAL_HUB_DEVICE_SYNC.md`.
+
+December 17, 2026: Screen time Apps, Websites, exact History and Timeline now share
+an All devices / original-source selector. Complete item/category totals and trends
+follow that scope, with expandable per-device contributions. Phone app totals retain
+their source dates/timezones and remain unpositioned in History/Timeline. History
+keeps fair bounded paging and original device labels. Collection, schema, synchronization
+and Android are unchanged. See `PERSONAL_HUB_SCREEN_TIME.md`.
+
 December 17, 2026: Screen time Timeline aligns stored/shared PC intervals across
 devices, with All devices or source filtering and Separate devices / Overlap devices
 views. Original ownership, simultaneous use, timezone/DST clipping, fair bounded

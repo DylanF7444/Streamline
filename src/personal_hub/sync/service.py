@@ -284,6 +284,7 @@ class FileSyncEngine:
             raise SyncConfigurationError("Personal Hub sync device identity is invalid.")
         self.device_id = device_id
         self.allowed = lambda: True
+        self.excluded_devices = frozenset()
 
     @staticmethod
     def _normalize_endpoint(endpoint: Path | str) -> Path:
@@ -342,6 +343,8 @@ class FileSyncEngine:
             match = _DEVICE_FILE_RE.fullmatch(path.name)
             if match is None:
                 continue
+            if match.group(1) in self.excluded_devices and match.group(1) != self.device_id:
+                continue
             if path.is_symlink() or not path.is_file():
                 raise SyncBundleError("Sync folder contains an invalid device shard.")
             try:
@@ -397,6 +400,7 @@ class FileSyncEngine:
         apply: Callable[[SyncSnapshot], None] | None = None,
         now: datetime | None = None,
         excluded_collections: frozenset[str] = frozenset(),
+        excluded_devices: frozenset[str] = frozenset(),
         allowed=lambda: True,
     ) -> SyncResult:
         """Merge all visible shards, apply the result, then publish this device."""
@@ -406,6 +410,7 @@ class FileSyncEngine:
         validate_sync_passphrase(passphrase)
         timestamp = _utc(now or datetime.now(UTC))
         self.allowed = allowed
+        self.excluded_devices = excluded_devices
         if not allowed():
             raise SyncError("Synchronization is paused.")
         previous, other = self._read_shards(passphrase)
@@ -818,12 +823,15 @@ class SyncService:
             if selected.intersection({"measurements", "locations", "phone_usage"}):
                 selected.update({"metric_definitions", "metric_sources"})
             excluded = excluded | (HISTORY_COLLECTIONS - selected)
+            from personal_hub.devices import removed_peers
+
             result = engine.synchronize(
                 local_snapshot,
                 passphrase,
                 apply=apply,
                 now=now,
                 excluded_collections=excluded,
+                excluded_devices=removed_peers(self.settings_repository),
                 allowed=allowed,
             )
         except (SyncError, SyncBundleError, SyncPassphraseError) as error:

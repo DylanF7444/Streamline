@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from personal_hub.devices import device_name
 from personal_hub.location_history.files import MAX_FILE, decrypt_batch
 from personal_hub.location_history.road_matching import RoadMatchError, match_features, road_bounds
 from personal_hub.location_history.road_network import download_roads
@@ -259,7 +260,8 @@ class TravelPanel(QScrollArea):
             self.source,
             [
                 (
-                    f"{s.name} · ID {s.source_id[:12]}" + (" (revoked)" if s.revoked else ""),
+                    f"{device_name(self.controller.settings_repository, s.source_id, s.name)} · ID {s.source_id[:12]}"
+                    + (" (revoked)" if s.revoked else ""),
                     s.source_id,
                 )
                 for s in self.controller.metrics_repository.sources()
@@ -294,7 +296,7 @@ class TravelPanel(QScrollArea):
         count = repository.count(source, start, end) if source else 0
         selected_source = self.controller.metrics_repository.source(source) if source else None
         source_label = (
-            f"{selected_source.name} · ID {selected_source.source_id[:12]}"
+            f"{device_name(self.controller.settings_repository, selected_source.source_id, selected_source.name)} · ID {selected_source.source_id[:12]}"
             if selected_source is not None
             else f"Source ID {source[:12]}"
             if source

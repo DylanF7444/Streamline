@@ -217,7 +217,20 @@ class UsageReview(QWidget):
             if website
             else "This PC · Recorded foreground app time"
         )
-        layout.addWidget(self.scope)
+        self.device_toggle = action("Usage by device")
+        self.device_toggle.setCheckable(True)
+        scope_line = QHBoxLayout()
+        scope_line.addWidget(self.scope, 1)
+        scope_line.addWidget(self.device_toggle, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(scope_line)
+        self.devices = quiet_table(
+            "Website time by device" if website else "App time by device",
+            ["Device", "Recorded time", "Reporting timezone"],
+        )
+        self.devices.hide()
+        self.devices.setMinimumHeight(0)
+        self.device_toggle.toggled.connect(self.devices.setVisible)
+        layout.addWidget(self.devices)
         self.week = UsageTrend()
         layout.addWidget(text_label("Last 7 days ending on selected date"))
         layout.addWidget(self.week)
@@ -296,6 +309,12 @@ class UsageReview(QWidget):
         for row in range(count):
             table.setRowHidden(row, row >= visible)
         row_height = max(36, self.fontMetrics().lineSpacing() * 2 + 4)
+        self.devices.verticalHeader().setDefaultSectionSize(row_height)
+        self.devices.setFixedHeight(
+            self.devices.horizontalHeader().sizeHint().height()
+            + min(6, self.devices.rowCount()) * row_height
+            + 4
+        )
         table.verticalHeader().setDefaultSectionSize(row_height)
         height = table.horizontalHeader().sizeHint().height() + min(10, visible) * row_height + 4
         self.tables.setFixedHeight(max(1, height) if count else 0)
@@ -310,6 +329,8 @@ class UsageReview(QWidget):
     def clear(self):
         clear_table(self.items)
         clear_table(self.categories)
+        clear_table(self.devices)
+        self.scope.clear()
         self.total.clear()
         self.week.clear()
         self.update_rows()
