@@ -147,6 +147,17 @@ class ScreenTimeMathTest {
         assertNull(result.cursor.app)
     }
 
+    @Test
+    fun exactIntervalsPreserveGapsAndMatchDailyTotals() {
+        val result = ScreenTimeMath.accumulate(UsageCursor(0), listOf(
+            resume(10), resume(15), UsageSignal(20, UsageKind.LOCK),
+            UsageSignal(30, UsageKind.UNLOCK), resume(40), pause(60),
+        ), 100, utc)
+        assertEquals(listOf(UsageSpan("1970-01-01", "app.a", 10, 20),
+            UsageSpan("1970-01-01", "app.a", 40, 60)), result.intervals)
+        assertEquals(result.totals.values.sum(), result.intervals.sumOf { it.end - it.start })
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun backwardsRangesAreRejected() {
         ScreenTimeMath.accumulate(UsageCursor(100), emptyList(), 90, utc)

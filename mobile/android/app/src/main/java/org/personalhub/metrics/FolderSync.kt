@@ -451,20 +451,25 @@ object PhoneFolderSync {
         val phoneSource = StepProfile.phoneSource(context)
         if (shareUsage) {
             val dao = ScreenTimeDatabase.get(context).usage()
-            val state = dao.state() ?: UsageState()
-            val zone = ZoneId.of(state.zone)
-            val oldest = LocalDate.now(zone).minusDays(29).toString()
             val generation = prefs.getString("screen_time_generation", null)
                 ?: UUID.randomUUID().toString().also {
                     check(prefs.edit().putString("screen_time_generation", it).commit())
                 }
             var offset = 0
             while (true) {
-                val page = dao.page(offset)
+                val page = dao.timedPage(offset)
                 if (page.isEmpty()) break
-                for (usage in page) {
+                for ((usage, spans) in page) {
+                    val oldest =
+                        LocalDate.now(ZoneId.of(usage.timezone)).minusDays(29).toString()
                     if (usage.day < oldest) continue
-                    val data = ScreenTimeWire.record(phoneSource, generation, state.zone, usage)
+                    val data =
+                        ScreenTimeWire.record(
+                            phoneSource,
+                            generation,
+                            usage,
+                            spans,
+                        )
                     records.add(
                         PhoneFolderSnapshot.historyRecord(
                             "phone_usage",

@@ -30,7 +30,13 @@ data class UsageCursor(
 
 data class UsageTotal(val day: String, val app: String)
 
-data class UsageResult(val cursor: UsageCursor, val totals: Map<UsageTotal, Long>)
+data class UsageSpan(val day: String, val app: String, val start: Long, val end: Long)
+
+data class UsageResult(
+    val cursor: UsageCursor,
+    val totals: Map<UsageTotal, Long>,
+    val intervals: List<UsageSpan> = emptyList(),
+)
 
 /** Only the most recently resumed activity counts; overlapping apps never double count. */
 object ScreenTimeMath {
@@ -43,6 +49,7 @@ object ScreenTimeMath {
         require(end >= initial.at)
         var cursor = initial
         val totals = mutableMapOf<UsageTotal, Long>()
+        val intervals = mutableListOf<UsageSpan>()
         fun advance(until: Long) {
             val app = cursor.app
             if (app != null && cursor.interactive && cursor.unlocked) {
@@ -53,6 +60,10 @@ object ScreenTimeMath {
                         minOf(until, day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
                     val key = UsageTotal(day.toString(), app)
                     totals[key] = (totals[key] ?: 0) + stop - start
+                    val previous = intervals.lastOrNull()
+                    if (previous?.app == app && previous.day == key.day && previous.end == start)
+                        intervals[intervals.lastIndex] = previous.copy(end = stop)
+                    else intervals.add(UsageSpan(key.day, app, start, stop))
                     start = stop
                 }
             }
@@ -81,6 +92,6 @@ object ScreenTimeMath {
                 }
         }
         advance(end)
-        return UsageResult(cursor, totals)
+        return UsageResult(cursor, totals, intervals)
     }
 }

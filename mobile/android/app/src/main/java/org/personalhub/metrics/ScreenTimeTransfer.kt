@@ -11,14 +11,27 @@ import org.json.JSONObject
 
 /** Daily revisions retain their identity across retries, transports and PC forwarding. */
 object ScreenTimeWire {
-    fun record(source: String, generation: String, zone: String, value: AppUsage): JSONObject {
+    fun record(
+        source: String,
+        generation: String,
+        value: AppUsage,
+        intervals: List<AppUsageInterval> = emptyList(),
+    ): JSONObject {
         require(value.durationMillis in 0..90_000_000L)
         LocalDate.parse(value.day)
+        val zone = java.time.ZoneId.of(value.timezone).id
         val identity = "$source/$generation/$zone/${value.day}/${value.app}"
         return JSONObject()
             .put("record_id", UUID.nameUUIDFromBytes(identity.toByteArray(Charsets.UTF_8)).toString())
             .put("day", value.day).put("timezone", zone).put("app", value.app)
             .put("duration_millis", value.durationMillis).put("revision", value.durationMillis + 1)
+            .also { record ->
+                val spans = intervals.filter { it.zone == zone }.map {
+                    JSONObject().put("start", java.time.Instant.ofEpochMilli(it.start).toString())
+                        .put("end", java.time.Instant.ofEpochMilli(it.end).toString())
+                }
+                if (spans.isNotEmpty()) record.put("intervals", JSONArray(spans))
+            }
     }
 
     fun batch(source: String, records: List<JSONObject>): JSONObject = JSONObject()
@@ -70,17 +83,34 @@ object ScreenTimeTransfer {
         val generation = prefs.getString("screen_time_generation", null) ?: UUID.randomUUID().toString().also {
             check(prefs.edit().putString("screen_time_generation", it).commit())
         }
-        val oldest = LocalDate.now(java.time.ZoneId.of(zone)).minusDays(29).toString()
         acks.keys().asSequence().toList().forEach {
-            if (acks.getJSONObject(it).optString("day") < oldest) acks.remove(it)
+            val ack = acks.getJSONObject(it)
+            val ackZone = runCatching {
+                java.time.ZoneId.of(ack.optString("timezone", zone)).id
+            }.getOrDefault(zone)
+            val oldest = LocalDate.now(java.time.ZoneId.of(ackZone)).minusDays(29).toString()
+            if (ack.optString("day") < oldest) acks.remove(it)
         }
         var delivered = 0
         var offset = state.optInt("offset", 0).coerceAtLeast(0)
         // One bounded run; later intervals continue remaining pages.
         repeat(50) {
             if (!allowed()) return "Screen-time transfer paused; saved totals remain on the phone."
-            val page = dao.page(offset)
-            val pending = page.filter { it.day >= oldest }.map { ScreenTimeWire.record(source, generation, zone, it) }
+            val page = dao.timedPage(offset)
+            val pending =
+                page
+                    .filter {
+                        it.first.day >=
+                            LocalDate.now(java.time.ZoneId.of(it.first.timezone)).minusDays(29).toString()
+                    }
+                    .map {
+                        ScreenTimeWire.record(
+                            source,
+                            generation,
+                            it.first,
+                            it.second,
+                        )
+                    }
                 .filter { acks.optJSONObject(it.getString("record_id"))?.optLong("revision", 0) != it.getLong("revision") }
             val batch = ScreenTimeWire.batch(source, pending)
             val confirmed = if (cloud) {
@@ -98,7 +128,9 @@ object ScreenTimeTransfer {
             for (index in 0 until records.length()) {
                 val record = records.getJSONObject(index)
                 acks.put(record.getString("record_id"), JSONObject()
-                    .put("revision", record.getLong("revision")).put("day", record.getString("day")))
+                    .put("revision", record.getLong("revision"))
+                    .put("day", record.getString("day"))
+                    .put("timezone", record.getString("timezone")))
             }
             require(acks.length() <= 25_000) { "Screen-time delivery history limit reached." }
             state.put("offset", offset)

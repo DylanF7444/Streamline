@@ -1,15 +1,26 @@
 """Separately approved Android daily app totals; never inferred from Windows time."""
 
 import hashlib
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_serializer, model_validator
 from sqlalchemy import func, select
 
 from personal_hub.metrics.contracts import Contract
 from personal_hub.storage.database import HubPhoneUsageRow
+
+
+class PhoneUsageInterval(Contract):
+    start: AwareDatetime
+    end: AwareDatetime
+
+    @model_validator(mode="after")
+    def valid_interval(self):
+        if self.end <= self.start or (self.end - self.start).total_seconds() > 90_000:
+            raise ValueError("invalid phone usage interval")
+        return self
 
 
 class PhoneUsage(Contract):
@@ -20,9 +31,32 @@ class PhoneUsage(Contract):
     duration_millis: int = Field(strict=True, ge=0, le=90_000_000)
     revision: int = Field(strict=True, ge=1, le=9_007_199_254_740_991)
 
+    intervals: tuple[PhoneUsageInterval, ...] = Field(default=(), max_length=1500)
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Preserve canonical legacy payloads for equal-revision folder merging.
+        data = handler(self)
+        if not self.intervals:
+            data.pop("intervals", None)
+        return data
+
     @model_validator(mode="after")
     def valid_zone(self):
-        ZoneInfo(self.timezone)
+        zone = ZoneInfo(self.timezone)
+        previous = None
+        duration = 0
+        for span in self.intervals:
+            if span.start.astimezone(zone).date() != self.day or (
+                (span.end - timedelta(microseconds=1)).astimezone(zone).date() != self.day
+            ):
+                raise ValueError("phone interval must belong to its source day")
+            if previous is not None and span.start < previous:
+                raise ValueError("phone intervals must be ordered and non-overlapping")
+            previous = span.end
+            duration += round((span.end - span.start).total_seconds() * 1000)
+        if duration > self.duration_millis:
+            raise ValueError("phone intervals exceed daily duration")
         return self
 
 
@@ -149,16 +183,37 @@ class PhoneUsageRepository:
                 for row in session.scalars(query)
             )
 
-    def daily_totals(self, day):
+    def daily_totals(self, day, *, unpositioned_only=False):
         """Complete source/timezone totals, independent of per-app detail pagination."""
         zone = func.json_extract(HubPhoneUsageRow.payload, "$.timezone")
         duration = func.json_extract(HubPhoneUsageRow.payload, "$.duration_millis")
+        if unpositioned_only:
+            spans = func.json_each(HubPhoneUsageRow.payload, "$.intervals").table_valued("value")
+            timed = (
+                select(
+                    func.coalesce(
+                        func.sum(
+                            (
+                                func.julianday(func.json_extract(spans.c.value, "$.end"))
+                                - func.julianday(func.json_extract(spans.c.value, "$.start"))
+                            )
+                            * 86_400_000
+                        ),
+                        0,
+                    )
+                )
+                .select_from(spans)
+                .correlate(HubPhoneUsageRow)
+                .scalar_subquery()
+            )
+            duration = func.max(0, duration - func.round(timed))
         with self.database.session() as session:
             return tuple(
                 session.execute(
                     select(HubPhoneUsageRow.source_id, zone, func.sum(duration), func.count())
                     .where(HubPhoneUsageRow.suppressed.is_(False), HubPhoneUsageRow.day == str(day))
                     .group_by(HubPhoneUsageRow.source_id, zone)
+                    .having(func.sum(duration) > 0)
                     .order_by(HubPhoneUsageRow.source_id, zone)
                 )
             )

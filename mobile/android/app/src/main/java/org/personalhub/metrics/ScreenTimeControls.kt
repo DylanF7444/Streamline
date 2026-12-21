@@ -15,6 +15,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,6 +56,9 @@ fun ScreenTimeControls(
     val rows by remember(day) { dao.day(day.toString()) }.collectAsState(initial = emptyList())
     var expanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showTimezoneDialog by remember { mutableStateOf(false) }
+    var timezoneInput by remember { mutableStateOf(ZoneId.systemDefault().id) }
+    var timezoneError by remember { mutableStateOf<String?>(null) }
     DisposableEffect(context) {
         val lifecycle = (context as ComponentActivity).lifecycle
         val observer = LifecycleEventObserver { _, event ->
@@ -139,6 +143,18 @@ fun ScreenTimeControls(
     }
     Text("To share daily app usage, enable Share phone app usage under Settings → Direct shared-folder upload. Each PC receives it through its shared-folder usage category.")
     if (expanded) {
+        Text("Reporting timezone: ${zone.id}")
+        OutlinedButton(
+            enabled = available,
+            onClick = {
+                timezoneInput = ZoneId.systemDefault().id
+                timezoneError = null
+                showTimezoneDialog = true
+            },
+        ) {
+            Text("Change reporting timezone")
+        }
+        Text("Saved totals keep their original reporting timezone. New collection uses the selected timezone.")
         Text(
             day.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
             style = MaterialTheme.typography.titleMedium,
@@ -179,10 +195,12 @@ fun ScreenTimeControls(
                 Column(Modifier.weight(1f)) {
                     Text(label)
                     if (label != row.app) Text(row.app, style = MaterialTheme.typography.bodySmall)
+                    Text("${row.day} • ${row.timezone}", style = MaterialTheme.typography.bodySmall)
                 }
                 Text(usageDuration(row.durationMillis))
             }
         }
+        ScreenTimeTimeline(context, day, zone, rows.sumOf { it.durationMillis })
         state
             ?.takeIf { it.savedAt > 0 }
             ?.let {
@@ -207,19 +225,77 @@ fun ScreenTimeControls(
             "Only the most recently resumed app counts. Screen-off and lock periods stop counting. Split-screen, picture-in-picture and missing Android events can differ from Digital Wellbeing. Updates run about every 15 minutes in the background and every 30 seconds while open; Android may delay them."
         )
         Text(
-            "Keeps 30 days of daily app totals in ${zone.id}. No screen contents, typed text, website URLs or notification text are read. Sending is separately opt-in; delivered PC copies follow Windows deletion controls. Pause skips usage until you enable again. To revoke permission, use Android Settings → Usage access."
+            "Keeps 30 days of app sessions and daily app totals with their saved reporting timezones. New usage is grouped in ${zone.id}. No screen contents, typed text, website URLs or notification text are read. Sending is separately opt-in; delivered PC copies follow Windows deletion controls. Pause skips usage until you enable again. To revoke permission, use Android Settings → Usage access."
         )
         OutlinedButton(enabled = available, onClick = { confirmDelete = true }) {
             Text("Delete phone screen time history")
         }
     }
+    if (showTimezoneDialog)
+        AlertDialog(
+            onDismissRequest = { showTimezoneDialog = false },
+            title = { Text("Change reporting timezone") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Saved totals keep their original dates and timezone. The current app interval is saved before new collection uses this timezone."
+                    )
+                    OutlinedTextField(
+                        value = timezoneInput,
+                        onValueChange = {
+                            timezoneInput = it
+                            timezoneError = null
+                        },
+                        label = { Text("IANA timezone ID") },
+                        singleLine = true,
+                        isError = timezoneError != null,
+                        supportingText = timezoneError?.let { error -> { Text(error) } },
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            timezoneInput = ZoneId.systemDefault().id
+                            timezoneError = null
+                        },
+                    ) {
+                        Text("Use this phone's timezone")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = available,
+                    onClick = {
+                        val nextZone =
+                            runCatching { ZoneId.of(timezoneInput.trim()).id }.getOrNull()
+                        if (nextZone == null) {
+                            timezoneError = "Enter a valid timezone ID, such as America/Chicago."
+                        } else {
+                            showTimezoneDialog = false
+                            action {
+                                val changed = history.changeTimezone(nextZone)
+                                message(
+                                    if (changed)
+                                        "Reporting timezone changed to $nextZone. Saved totals were preserved."
+                                    else "Reporting timezone is already $nextZone."
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Text("Apply timezone")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimezoneDialog = false }) { Text("Cancel") }
+            },
+        )
     if (confirmDelete)
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete phone screen time?") },
             text = {
                 Text(
-                    "This pauses screen time and permanently deletes the app totals saved by Personal Hub on this phone. Android's own usage history is unchanged. Enabling again starts fresh."
+                    "This pauses screen time and permanently deletes the app sessions and totals saved by Personal Hub on this phone. Android's own usage history is unchanged. Enabling again starts fresh."
                 )
             },
             confirmButton = {

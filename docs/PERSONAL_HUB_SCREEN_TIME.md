@@ -1,5 +1,11 @@
 # Screen time
 
+December 21, 2026: updated Android companions supply exact phone app intervals through
+approved usage sharing. Timeline and exact History align them with PCs using source
+filtering, bounded paging, reporting-timezone clipping and privacy clearing. Legacy
+daily-only time stays unpositioned; totals never add session detail again. See
+`PERSONAL_HUB_ANDROID_SCREEN_TIME.md` for upgrade, collection and retention limits.
+
 December 17, 2026: **Devices** above the views now selects **All devices**, **This PC**
 or an original source across Apps, Websites, exact History and Timeline. Apps/Websites
 totals, categories, search and seven-day trends share that scope. **Usage by device**

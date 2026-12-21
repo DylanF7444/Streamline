@@ -1,5 +1,26 @@
 # Android app screen time
 
+December 21, 2026: Companion 0.10.0 (21) records bounded exact foreground app
+sessions alongside daily totals. Review screen time and privacy > App timeline shows
+a local-day strip and chronological app names, start/end times with UTC offsets and
+elapsed seconds. Load more expands the first 50 sessions up to 1,500. Blank areas
+have no recorded interval; older daily totals are never reconstructed.
+
+Separately approved Share phone app usage includes sessions in the existing private
+shared-folder usage records. Update Windows Hub as well as the companion before syncing
+this new payload. Windows Screen time > Timeline and exact History align phone and PC
+intervals in the desktop reporting timezone, preserving source IDs, simultaneous use
+and DST clipping. Daily totals remain authoritative; session detail is never added again.
+Any daily usage without timestamps remains labeled separately. Phone deletion clears
+sessions with totals; Windows source/date deletion suppresses the entire daily record.
+
+The non-destructive Room migration preserves totals/checkpoints. Sessions obey existing
+recording consent, pause, lock and 30-day retention. Each source-day/app retains at most
+1,500 intervals; totals keep counting after that limit. Transfer pages snapshot totals
+and intervals transactionally. The optional bounded intervals field is validated for
+ordering, source-day membership and duration no greater than the daily total. Existing
+daily-only records remain valid. No additional Android permission or content is collected.
+
 November 30, 2026: companion 0.7.0 adds separate phone/PC approval to send retained daily app
 totals through existing pinned LAN or encrypted cloud delivery. Windows can then forward
 those totals through separately enabled usage sharing. Collection remains independent.
@@ -14,11 +35,16 @@ the [private download link](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTp
 1. Open **Screen time** in the companion and tap **Allow Usage access**.
 2. In Android Settings, select Personal Hub Companion and allow usage access. Return
    to the companion and tap **Enable screen time**. Permission alone does not start it.
-3. Open **Review screen time and privacy** for today's total, every recorded app ranked
-   by duration, and previous/next-day controls. **Today** returns to the current date.
-4. **Pause screen time** stops collection while preserving saved totals. Enabling again
+3. Open **Review screen time and privacy** for today's total, ranked app durations,
+   the exact **App timeline**, and previous/next-day controls. **Today** returns to the
+   current date.
+4. Use **Change reporting timezone** to select an IANA timezone or **Use this phone's
+   timezone**. The current interval is checkpointed, then new collection uses the
+   selected zone. Saved totals and sessions keep their original date and timezone.
+   Their per-app rows show the timezone when records for multiple zones share a date.
+5. **Pause screen time** stops collection while preserving saved totals. Enabling again
    starts from that moment; paused periods and pre-consent history are never imported.
-5. **Delete phone screen time history** requires confirmation, pauses collection, and
+6. **Delete phone screen time history** requires confirmation, pauses collection, and
    clears saved totals/checkpoints. Android's own usage history is unchanged. A future
    enable starts fresh. Revoke Usage access in Android Settings when desired.
 
@@ -49,14 +75,16 @@ time. Events delivered later than a saved checkpoint may be missed. Backward clo
 suspend advancement until wall time catches the checkpoint, avoiding duplicate durations.
 
 Checkpoints and daily totals commit together, so repeated refreshes and process restarts do not
-duplicate duration. Midnight splits use the reporting timezone saved when screen time was first
-enabled, including 23/25-hour daylight-saving days. That timezone appears with the last-save time
-and stays fixed across phone timezone changes until screen-time history is deleted.
+duplicate duration. Midnight splits use the selected reporting timezone, including 23/25-hour
+daylight-saving days. Change it from the review screen without clearing history. The active app
+interval is checkpointed first, future collection uses the new zone, and existing totals and
+sessions keep their original source dates/timezones. Android retains at most 30 days per timezone;
+Windows delivery carries each row's timezone and stable identity through approved sharing.
 
 ## Privacy and retention
 
 Usage access is sensitive: it allows reading app activity metadata. Personal Hub retains only
-daily package/duration totals and a single current activity checkpoint in its private
+daily package/duration totals, bounded exact app intervals and a single current activity checkpoint in its private
 `personal-hub-screen-time.db`. The checkpoint's activity class is used solely to match pause
 events; no raw event history is saved. No screen content, titles, typed text, screenshots,
 notification text or browser URLs are read. There is no network collection or AI dependency.

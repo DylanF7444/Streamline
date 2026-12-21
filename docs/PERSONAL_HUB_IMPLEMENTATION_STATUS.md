@@ -1,5 +1,26 @@
 # Personal Hub implementation status
 
+## Phone screen-time timeline - December 21, 2026
+
+Companion 0.10.0 (21) records bounded foreground app intervals transactionally with
+existing daily totals and checkpoints. Android review shows a chronological timeline
+and exact times; approved shared-folder usage sync carries those timestamps into
+Windows Timeline and exact History with original phone ownership. Daily totals are
+never counted again, and legacy time without timestamps remains unpositioned. The
+combined database migration also preserves the concurrent phone-timezone change.
+
+Validation: 42 focused core/sync tests, 17 relevant desktop UI tests and 9 architecture
+tests passed. Repository Ruff lint/format, documentation consistency and whitespace
+checks passed. `scripts/build_android_steps.ps1` passed JVM tests, Android lint and APK
+assembly (59 JVM cases). Emulator verification covered 12 distinct Android cases across
+isolated runs: migration/persistence, recording consent/gaps, timeline display/deletion,
+delivery-state clearing, timezone changes and legacy day navigation/deletion. The older
+UI test's duplicate day-button selectors and invalid dialog scroll were corrected.
+The stable private Drive APK was replaced in place and verified by metadata,
+size and SHA-256; the local upload manifest is marked uploaded. Physical-phone event
+accuracy and manufacturer background restrictions remain manual acceptance checks.
+
+
 ## Device management — December 19, 2026
 
 **Settings → Manage devices** lists this PC, saved peer snapshots and received metric

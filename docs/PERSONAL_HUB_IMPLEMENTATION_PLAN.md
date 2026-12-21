@@ -10,6 +10,16 @@
 
 ## Executive Decision
 
+December 21, 2026: Companion 0.10.0 (21) retains bounded exact app intervals alongside
+daily totals and delivers them through approved usage sharing. Android review and Windows
+Timeline/exact History show chronological source-attributed sessions. Legacy daily-only
+time stays unpositioned; existing consent, retention, deletion and privacy controls apply.
+Users can change the phone reporting timezone without clearing history. Existing daily
+totals and sessions retain their recorded day/timezone, the active interval is checkpointed
+at the change, and future collection uses the selected timezone.
+See `PERSONAL_HUB_ANDROID_SCREEN_TIME.md`.
+
+
 December 19, 2026: Settings → Manage devices adds local persistent names, peer snapshot
 import controls and removal/reconnection, source summary configuration, and confirmed
 source/history deletion through existing revocation and replay protection. Lock and masking

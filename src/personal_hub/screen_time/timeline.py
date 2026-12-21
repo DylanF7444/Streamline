@@ -1,14 +1,14 @@
 """Bounded, source-attributed review of simultaneous PC usage intervals."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 
 from personal_hub.browser_time.contracts import BrowserTimeSession
 from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.screen_time.repository import bounds
-from personal_hub.storage.database import HubBrowserTimeRow, HubScreenTimeRow
+from personal_hub.storage.database import HubBrowserTimeRow, HubPhoneUsageRow, HubScreenTimeRow
 from personal_hub.storage.usage_ownership import usage_ownership
 
 MAX_TIMELINE_RECORDS = 10_000  # Per kind, across all devices, even at the largest page.
@@ -50,7 +50,7 @@ def device_timeline(hub, day, timezone, *, limit=200, device_id=None, start_day=
     devices = {local}
     intervals = []
     partial = False
-    can_load_more = False
+    pending_kinds = set()
     for collection, record_kind, model, contract in (
         ("app_usage", "Apps", HubScreenTimeRow, ScreenTimeSession),
         ("site_usage", "Websites", HubBrowserTimeRow, BrowserTimeSession),
@@ -93,7 +93,8 @@ def device_timeline(hub, day, timezone, *, limit=200, device_id=None, start_day=
             ).all()
         total = sum(counts.values()) if device_id is None else counts.get(device_id, 0)
         partial |= len(values) < total
-        can_load_more |= len(values) < min(total, MAX_TIMELINE_RECORDS)
+        if len(values) < min(total, MAX_TIMELINE_RECORDS):
+            pending_kinds.add(record_kind)
         for payload, source in values:
             record = contract.model_validate_json(payload)
             intervals.append(
@@ -107,10 +108,90 @@ def device_timeline(hub, day, timezone, *, limit=200, device_id=None, start_day=
                     str(record.session_id),
                 )
             )
+    if kind in (None, "Apps"):
+        # Expand bounded validated arrays in SQLite: no unbounded Python payload scan.
+        spans = func.json_each(HubPhoneUsageRow.payload, "$.intervals").table_valued("value")
+        start = func.json_extract(spans.c.value, "$.start")
+        end = func.json_extract(spans.c.value, "$.end")
+        base = (
+            select(
+                HubPhoneUsageRow.source_id.label("origin"),
+                HubPhoneUsageRow.record_id,
+                func.json_extract(HubPhoneUsageRow.payload, "$.app").label("app"),
+                start.label("start"),
+                end.label("end"),
+            )
+            .join(spans, true())
+            .where(
+                HubPhoneUsageRow.suppressed.is_(False),
+                HubPhoneUsageRow.day >= str((start_day or day) - timedelta(days=1)),
+                HubPhoneUsageRow.day <= str(day + timedelta(days=1)),
+                func.julianday(end) > func.julianday(lower.isoformat()),
+                func.julianday(start) < func.julianday(upper.isoformat()),
+            )
+        ).subquery()
+        with hub.database.session() as session:
+            counts = dict(
+                session.execute(select(base.c.origin, func.count()).group_by(base.c.origin)).all()
+            )
+            devices.update(counts)
+            rows = select(
+                base,
+                func.row_number()
+                .over(partition_by=base.c.origin, order_by=(base.c.start, base.c.record_id))
+                .label("position"),
+            )
+            if device_id is not None:
+                rows = rows.where(base.c.origin == device_id)
+            ranked = rows.subquery()
+            values = session.execute(
+                select(ranked)
+                .where(ranked.c.position <= limit)
+                .order_by(ranked.c.position, ranked.c.origin)
+                .limit(MAX_TIMELINE_RECORDS)
+            ).all()
+        total = sum(counts.values()) if device_id is None else counts.get(device_id, 0)
+        partial |= len(values) < total
+        if len(values) < min(total, MAX_TIMELINE_RECORDS):
+            pending_kinds.add("Apps")
+        for row in values:
+            start_at = datetime.fromisoformat(row.start).astimezone(UTC)
+            end_at = datetime.fromisoformat(row.end).astimezone(UTC)
+            intervals.append(
+                DeviceTimelineInterval(
+                    row.origin,
+                    "Apps",
+                    row.app,
+                    None,
+                    max(start_at, lower),
+                    min(end_at, upper),
+                    f"{row.record_id}/{row.start}",
+                )
+            )
+    # Fair source ordering also applies to the shared PC + phone Apps budget.
+    kept = []
+    for record_kind in ("Apps", "Websites"):
+        by_source = {}
+        for record in sorted(intervals, key=lambda r: (r.start, r.session_id)):
+            if record.kind == record_kind:
+                by_source.setdefault(record.device_id, []).append(record)
+        fair = sorted(
+            (index, source, record)
+            for source, records in by_source.items()
+            for index, record in enumerate(records)
+        )
+        partial |= len(fair) > MAX_TIMELINE_RECORDS
+        kept.extend(record for _, _, record in fair[:MAX_TIMELINE_RECORDS])
+        if len(fair) >= MAX_TIMELINE_RECORDS:
+            pending_kinds.discard(record_kind)
+    can_load_more = bool(pending_kinds)
+    intervals = kept
     daily_totals = tuple(
         (source, zone, millis / 1000, count)
         for source, zone, millis, count in (
-            hub.phone_usage_repository.daily_totals(day) if kind is None else ()
+            hub.phone_usage_repository.daily_totals(day, unpositioned_only=True)
+            if kind is None
+            else ()
         )
     )
     intervals.sort(

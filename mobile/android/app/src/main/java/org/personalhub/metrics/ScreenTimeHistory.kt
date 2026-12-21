@@ -12,10 +12,13 @@ import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
+import androidx.room.Transaction
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.NonCancellable
@@ -24,8 +27,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-@Entity(tableName = "app_usage", primaryKeys = ["day", "app"])
-data class AppUsage(val day: String, val app: String, val durationMillis: Long)
+@Entity(tableName = "app_usage", primaryKeys = ["day", "app", "timezone"])
+data class AppUsage(
+    val day: String,
+    val app: String,
+    val durationMillis: Long,
+    val timezone: String = ZoneId.systemDefault().id,
+)
+
+@Entity(tableName = "usage_intervals", primaryKeys = ["day", "app", "start"])
+data class AppUsageInterval(
+    val day: String, val app: String, val start: Long, val end: Long, val zone: String,
+)
 
 @Entity(tableName = "usage_state")
 data class UsageState(
@@ -43,10 +56,34 @@ data class UsageState(
 
 @Dao
 abstract class ScreenTimeDao {
-    @Query("SELECT * FROM app_usage ORDER BY day, app LIMIT 500 OFFSET :offset")
+    @Transaction
+    open suspend fun timedPage(offset: Int): List<Pair<AppUsage, List<AppUsageInterval>>> =
+        page(offset).map { it to intervals(it.day, it.app).filter { span -> span.zone == it.timezone } }
+
+    @Query("SELECT * FROM usage_intervals WHERE end > :start AND start < :end ORDER BY start, app LIMIT :limit")
+    abstract fun timelineWindow(start: Long, end: Long, limit: Int): Flow<List<AppUsageInterval>>
+
+    @Query("SELECT * FROM usage_intervals WHERE day = :day ORDER BY start, app LIMIT :limit")
+    abstract fun timeline(day: String, limit: Int = 201): Flow<List<AppUsageInterval>>
+
+    @Query("SELECT * FROM usage_intervals WHERE day = :day AND app = :app ORDER BY start LIMIT 1500")
+    abstract suspend fun intervals(day: String, app: String): List<AppUsageInterval>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun interval(value: AppUsageInterval)
+
+    @Query("DELETE FROM usage_intervals WHERE zone = :zone AND day < :oldest")
+    abstract suspend fun pruneIntervals(zone: String, oldest: String)
+
+    @Query("DELETE FROM usage_intervals")
+    abstract suspend fun clearIntervals()
+
+    @Query("SELECT * FROM app_usage ORDER BY day, app, timezone LIMIT 500 OFFSET :offset")
     abstract suspend fun page(offset: Int): List<AppUsage>
-    @Query("SELECT * FROM app_usage WHERE day = :day ORDER BY durationMillis DESC, app")
+    @Query("SELECT * FROM app_usage WHERE day = :day ORDER BY durationMillis DESC, app, timezone")
     abstract fun day(day: String): Flow<List<AppUsage>>
+
+    @Query("SELECT DISTINCT timezone FROM app_usage") abstract suspend fun timezones(): List<String>
 
     @Query("SELECT * FROM usage_state WHERE id = 1") abstract fun observeState(): Flow<UsageState?>
 
@@ -55,22 +92,41 @@ abstract class ScreenTimeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) abstract suspend fun state(value: UsageState)
 
     @Query(
-        "UPDATE app_usage SET durationMillis = durationMillis + :amount WHERE day = :day AND app = :app"
+        "UPDATE app_usage SET durationMillis = durationMillis + :amount WHERE day = :day AND app = :app AND timezone = :timezone"
     )
-    abstract suspend fun increment(day: String, app: String, amount: Long): Int
+    abstract suspend fun increment(day: String, app: String, timezone: String, amount: Long): Int
 
     @Insert abstract suspend fun insert(value: AppUsage)
 
-    @Query("DELETE FROM app_usage WHERE day < :oldest") abstract suspend fun prune(oldest: String)
+    @Query("DELETE FROM app_usage WHERE timezone = :timezone AND day < :oldest")
+    abstract suspend fun prune(timezone: String, oldest: String)
 
     @Query("DELETE FROM app_usage") abstract suspend fun clear()
 }
 
-@Database(entities = [AppUsage::class, UsageState::class], version = 1, exportSchema = false)
+@Database(entities = [AppUsage::class, UsageState::class, AppUsageInterval::class], version = 3, exportSchema = false)
 abstract class ScreenTimeDatabase : RoomDatabase() {
     abstract fun usage(): ScreenTimeDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS usage_intervals (day TEXT NOT NULL, app TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, zone TEXT NOT NULL, PRIMARY KEY(day, app, start))")
+            }
+        }
+        val MIGRATION_2_3 =
+            object : Migration(2, 3) {
+                override fun migrate(database: SupportSQLiteDatabase) {
+                    database.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `app_usage_new` (`day` TEXT NOT NULL, `app` TEXT NOT NULL, `durationMillis` INTEGER NOT NULL, `timezone` TEXT NOT NULL, PRIMARY KEY(`day`, `app`, `timezone`))"
+                    )
+                    database.execSQL(
+                        "INSERT INTO `app_usage_new` (`day`, `app`, `durationMillis`, `timezone`) SELECT `day`, `app`, `durationMillis`, COALESCE((SELECT `zone` FROM `usage_state` WHERE `id` = 1), 'UTC') FROM `app_usage`"
+                    )
+                    database.execSQL("DROP TABLE `app_usage`")
+                    database.execSQL("ALTER TABLE `app_usage_new` RENAME TO `app_usage`")
+                }
+            }
         @Volatile private var instance: ScreenTimeDatabase? = null
 
         fun get(context: Context): ScreenTimeDatabase =
@@ -82,6 +138,7 @@ abstract class ScreenTimeDatabase : RoomDatabase() {
                                 ScreenTimeDatabase::class.java,
                                 "personal-hub-screen-time.db",
                             )
+                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                             .build()
                             .also { instance = it }
                 }
@@ -168,7 +225,6 @@ class ScreenTimeHistory(
                 dao.state(
                     old.copy(
                         enabled = true,
-                        zone = if (old.savedAt == 0L) ZoneId.systemDefault().id else old.zone,
                         cursorAt = now,
                         app = context.packageName,
                         activity = MainActivity::class.java.name,
@@ -177,6 +233,19 @@ class ScreenTimeHistory(
                     )
                 )
         }
+
+    /** Changes the timezone used for future day boundaries while retaining all saved totals. */
+    suspend fun changeTimezone(timezone: String, now: Long = System.currentTimeMillis()): Boolean {
+        val nextZone = ZoneId.of(timezone).id
+        return mutex.withLock {
+            val old = dao.state() ?: UsageState()
+            if (old.enabled) collectLocked(now)
+            val current = dao.state() ?: old
+            if (current.zone == nextZone) return@withLock false
+            dao.state(current.copy(zone = nextZone))
+            true
+        }
+    }
 
     suspend fun collect(now: Long = System.currentTimeMillis()) =
         mutex.withLock {
@@ -210,6 +279,7 @@ class ScreenTimeHistory(
             ScreenTimeTransfer.clearDelivery(context)
             database.withTransaction {
                 dao.clear()
+                dao.clearIntervals()
                 dao.state(UsageState(cursorAt = now))
             }
         }
@@ -218,7 +288,16 @@ class ScreenTimeHistory(
         val old = dao.state() ?: return
         val zone = ZoneId.of(old.zone)
         val oldest = Instant.ofEpochMilli(end).atZone(zone).toLocalDate().minusDays(29).toString()
-        dao.prune(oldest)
+        for (savedZone in (dao.timezones() + old.zone).distinct()) {
+            val zoneOldest =
+                Instant.ofEpochMilli(end)
+                    .atZone(ZoneId.of(savedZone))
+                    .toLocalDate()
+                    .minusDays(29)
+                    .toString()
+            dao.prune(savedZone, zoneOldest)
+            dao.pruneIntervals(savedZone, zoneOldest)
+        }
         if (!old.enabled) return
         if (!access.granted()) {
             dao.state(old.copy(enabled = false, cursorAt = end, app = null, activity = null))
@@ -234,9 +313,18 @@ class ScreenTimeHistory(
             else UsageCursor(start, old.app, old.activity, old.interactive, old.unlocked)
         val result = ScreenTimeMath.accumulate(cursor, access.events(start, end), end, zone)
         database.withTransaction {
+            for (span in result.intervals) {
+                if (span.day < oldest) continue
+                val saved = dao.intervals(span.day, span.app)
+                val last = saved.lastOrNull { it.zone == zone.id }
+                if (last != null && last.end == span.start && last.zone == zone.id)
+                    dao.interval(last.copy(end = span.end))
+                else if (saved.size < 1500)
+                    dao.interval(AppUsageInterval(span.day, span.app, span.start, span.end, zone.id))
+            }
             for ((key, amount) in result.totals) {
-                if (key.day >= oldest && dao.increment(key.day, key.app, amount) == 0)
-                    dao.insert(AppUsage(key.day, key.app, amount))
+                if (key.day >= oldest && dao.increment(key.day, key.app, old.zone, amount) == 0)
+                    dao.insert(AppUsage(key.day, key.app, amount, old.zone))
             }
             dao.state(
                 old.copy(

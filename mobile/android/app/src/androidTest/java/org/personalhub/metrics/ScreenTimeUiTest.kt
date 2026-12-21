@@ -6,10 +6,12 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -49,9 +51,9 @@ class ScreenTimeUiTest {
                     .performScrollTo()
                     .performClick()
                 compose.onNodeWithText("1 hr 5 min total").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText("Previous day").performScrollTo().performClick()
+                compose.onAllNodesWithText("Previous day")[0].performScrollTo().performClick()
                 compose.onNodeWithText("0 min total").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText("Next day").performScrollTo().performClick()
+                compose.onAllNodesWithText("Next day")[0].performScrollTo().performClick()
                 compose.onNodeWithText("1 hr 5 min total").performScrollTo().assertIsDisplayed()
                 compose
                     .onNodeWithText("test.synthetic.reader")
@@ -78,6 +80,39 @@ class ScreenTimeUiTest {
                             db.usage().day(day).first().isEmpty()
                     }
                 }
+            }
+        }
+
+    @Test
+    fun reportingTimezoneCanChangeWithoutDeletingSavedTotals() =
+        runBlocking<Unit>(Dispatchers.IO) {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val db = ScreenTimeDatabase.get(context)
+            val history = ScreenTimeHistory(context)
+            history.clear()
+            val day = LocalDate.now(ZoneId.of("America/Chicago")).toString()
+            db.usage().insert(
+                AppUsage(day, "test.synthetic.reader", 3_900_000, "Asia/Ho_Chi_Minh")
+            )
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose
+                    .onNodeWithText("Review screen time and privacy")
+                    .performScrollTo()
+                    .performClick()
+                compose
+                    .onNodeWithText("Change reporting timezone")
+                    .performScrollTo()
+                    .performClick()
+                compose
+                    .onNodeWithText("IANA timezone ID")
+                    .performTextReplacement("America/Chicago")
+                compose.onNodeWithText("Apply timezone").performClick()
+                compose.waitUntil(5000) {
+                    runBlocking { db.usage().state()?.zone == "America/Chicago" }
+                }
+                val saved = db.usage().day(day).first().single()
+                assertEquals(3_900_000L, saved.durationMillis)
+                assertEquals("Asia/Ho_Chi_Minh", saved.timezone)
             }
         }
 }

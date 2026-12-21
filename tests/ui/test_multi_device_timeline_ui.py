@@ -158,3 +158,40 @@ def test_multidevice_narrow_scaled_views_fit_and_empty_device_selection_persists
         workspace.timeline_mode.setCurrentIndex(mode)
         qtbot.wait(30)
         assert page.horizontalScrollBar().maximum() == 0
+
+
+def test_phone_exact_sessions_show_in_canvas_details_and_clear_for_privacy(ui, qtbot):  # noqa: F811
+    hub, window, page = ui
+    seed(hub, page)
+    hub.metrics_repository.enroll(
+        MetricSource(source_id="phone", name="Phone", metric_ids=("steps",))
+    )
+    hub.phone_usage_repository.configure("phone", True)
+    start = datetime(2026, 11, 1, 12, tzinfo=UTC)
+    hub.phone_usage_repository.ingest(
+        PhoneUsageBatch(
+            source_id="phone",
+            records=(
+                PhoneUsage(
+                    record_id=uuid4(),
+                    day=date(2026, 11, 1),
+                    timezone="UTC",
+                    app="org.reader",
+                    duration_millis=600_000,
+                    revision=1,
+                    intervals=({"start": start, "end": start + timedelta(minutes=10)},),
+                ),
+            ),
+        )
+    )
+    show(window, page, qtbot)
+    workspace = page.workspace
+    workspace.timeline_source.setCurrentIndex(workspace.timeline_source.findData("phone"))
+    assert workspace.day_timeline.isVisible()
+    assert len(workspace.day_timeline.intervals) == workspace.timeline_table.rowCount() == 1
+    assert workspace.day_timeline.intervals[0][1] == "org.reader"
+    assert not workspace.timeline_daily.text()
+    workspace.select_interval(0)
+    assert "org.reader" in workspace.timeline_detail.text()
+    window.set_privacy_masked(True)
+    assert not workspace.day_timeline.intervals and not workspace.timeline_detail.text()

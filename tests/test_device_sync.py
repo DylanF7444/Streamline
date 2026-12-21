@@ -816,3 +816,29 @@ def test_phone_identity_normalization_keeps_disabled_metrics_excluded(peers, tmp
             is None
         )
         assert len(hub.phone_usage_repository.records(date(2026, 12, 11), date(2026, 12, 11))) == 1
+
+
+def test_phone_timeline_sessions_forward_without_double_counting_or_collection_authority(peers):
+    from personal_hub.phone_usage import PhoneUsageInterval
+    from personal_hub.screen_time.timeline import device_timeline
+
+    a, b = (peer.controller for peer in peers)
+    share(a, b)
+    batch = phone(a)
+    value = batch.records[0]
+    span = PhoneUsageInterval(
+        start=STAMP, end=STAMP + timedelta(milliseconds=value.duration_millis)
+    )
+    batch = batch.model_copy(update={"records": (value.model_copy(update={"intervals": (span,)}),)})
+    a.phone_usage_repository.configure("phone", True)
+    a.phone_usage_repository.ingest(batch)
+    exchange(a, b)
+    exchange(a, b)
+    timeline = device_timeline(b, DAY, "UTC", device_id="phone")
+    assert len(timeline.intervals) == 1
+    assert timeline.intervals[0].device_id == "phone"
+    assert not timeline.daily_totals
+    assert not b.phone_usage_repository.permission("phone")
+    b.phone_usage_repository.delete(DAY, DAY, apply=True)
+    exchange(a, b)
+    assert not device_timeline(a, DAY, "UTC", device_id="phone").intervals

@@ -34,6 +34,15 @@
           "minimum": 1,
           "title": "Revision",
           "type": "integer"
+        },
+        "intervals": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PhoneUsageInterval"
+          },
+          "maxItems": 1500,
+          "title": "Intervals",
+          "type": "array"
         }
       },
       "required": [
@@ -45,6 +54,27 @@
         "revision"
       ],
       "title": "PhoneUsage",
+      "type": "object"
+    },
+    "PhoneUsageInterval": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "format": "date-time",
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "format": "date-time",
+          "title": "End",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "PhoneUsageInterval",
       "type": "object"
     }
   },
