@@ -22,6 +22,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from personal_hub.places.contracts import MapPosition
 from personal_hub.places.network import MapResourceClient, validate_resource_url
+from personal_hub.ui.desktop.motion import MOTION
 
 ASSETS = Path(__file__).with_name("map_assets").resolve()
 
@@ -194,7 +195,7 @@ class MapBrowser(QWebEngineView):
         self._position = position
         self._features = features
         self._travel = None
-        self._fit_travel = False
+        self._fit_travel = None
         self._loaded = False
         self.load(QUrl.fromLocalFile(str(ASSETS / "index.html")))
 
@@ -211,7 +212,10 @@ class MapBrowser(QWebEngineView):
         )
         self.set_features(self._features)
         if self._travel is not None:
-            self.set_route(self._travel, fit=self._fit_travel)
+            travel = self._travel
+            if self._fit_travel is not None:
+                self.set_route(self._fit_travel, fit=True)
+            self.set_route(travel)
 
     def set_features(self, features):
         self._features = features
@@ -219,17 +223,27 @@ class MapBrowser(QWebEngineView):
             self.map_page.runJavaScript("window.setPlaces(" + json.dumps(features) + ");")
 
     def set_route(self, features, *, fit=False):
+        """Show a route. ``fit`` also frames it, and later routes keep that view."""
+
         self._travel = features
-        self._fit_travel = fit if self._loaded else (self._fit_travel or fit)
+        if fit and not self._loaded:
+            self._fit_travel = features
         if self._loaded:
+            arguments = (features, fit, True, MOTION.enabled)
             self.map_page.runJavaScript(
-                "window.setTravel(" + json.dumps(features) + "," + json.dumps(fit) + ",true);"
+                "window.setTravel(" + ",".join(json.dumps(value) for value in arguments) + ");"
             )
 
     def go_to(self, position):
         self._position = position
         if self._loaded:
-            self.map_page.runJavaScript("window.goTo(" + json.dumps(position.model_dump()) + ");")
+            self.map_page.runJavaScript(
+                "window.goTo("
+                + json.dumps(position.model_dump())
+                + ","
+                + json.dumps(MOTION.enabled)
+                + ");"
+            )
 
     def shutdown(self):
         self.bridge.close()

@@ -157,3 +157,21 @@ def test_marker_expires_precise_preference_and_never_looks_at_future_observation
     assert latest_location(records, at=start + timedelta(seconds=31)) == records[1]
     assert latest_location(records, at=start + timedelta(seconds=101)) == records[2]
     assert latest_location([r.model_copy(update={"mocked": True}) for r in records]) is None
+
+
+def test_position_between_fixes_stays_on_the_recorded_line():
+    from personal_hub.location_history.routes import route_tracks, track_between
+
+    # Two joined stretches with a gap that must stay empty.
+    records = track(["gps"] * 6, [0, 20, 40, 400, 420, 440])
+    begin = records[0].recorded_at
+    tracks = route_tracks(records, "UTC")
+    assert [len(times) for times, _ in tracks] == [3, 3]
+    times, line = tracks[0]
+    path = track_between(tracks, begin, begin + timedelta(seconds=30))
+    assert path[:2] == [line[0], line[1]]
+    assert path[-1] == pytest.approx([(line[1][0] + line[2][0]) / 2, (line[1][1] + line[2][1]) / 2])
+    assert track_between(tracks, begin, times[-1])[-1] == pytest.approx(line[-1])
+    assert track_between(tracks, begin, begin + timedelta(seconds=200)) == []
+    assert track_between(tracks, begin, begin - timedelta(seconds=1)) == []
+    assert track_between((), begin, begin) == []

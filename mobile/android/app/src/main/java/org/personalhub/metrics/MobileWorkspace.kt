@@ -503,9 +503,11 @@ fun MobileWorkspace(context: Context, available: Boolean) {
                 )
             val rows = snapshot.getJSONArray("rows")
             if (rows.length() == 0) Text("No matching data in this desktop snapshot.")
+            // The saved copy is read again every minute; only another download is new.
+            val shownDownload = "$section $start $end $offset ${snapshot.getString("fetched_at")}"
             for (index in 0 until rows.length()) {
                 val row = rows.getJSONObject(index)
-                Card(Modifier.fillMaxWidth()) {
+                Card(Modifier.fillMaxWidth().enter(shownDownload, index)) {
                     Column(
                         Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -648,18 +650,26 @@ fun MobileWorkspace(context: Context, available: Boolean) {
         }
         for (entry in pending) {
             val payload = entry.getJSONObject("payload")
-            Text(
-                "${payload.getString("kind")} • ${payload.getString("day")}\n${payload.getString("title")}",
-            )
-            Text(
-                "Destination: ${entry.getString("destination").substringBefore(':').ifBlank { "Next paired PC" }}",
-                style = MaterialTheme.typography.labelMedium,
-            )
-            TextButton(
-                enabled = enabled,
-                onClick = { confirmDiscard = payload.getString("capture_id") },
-            ) {
-                Text("Discard queued entry")
+            val id = payload.getString("capture_id")
+            key(id) {
+                Column(
+                    Modifier.fillMaxWidth().enter(id),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        "${payload.getString("kind")} • ${payload.getString("day")}\n${payload.getString("title")}",
+                    )
+                    Text(
+                        "Destination: ${entry.getString("destination").substringBefore(':').ifBlank { "Next paired PC" }}",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    TextButton(
+                        enabled = enabled,
+                        onClick = { confirmDiscard = id },
+                    ) {
+                        Text("Discard queued entry")
+                    }
+                }
             }
         }
     }

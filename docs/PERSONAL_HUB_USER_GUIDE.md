@@ -332,9 +332,11 @@ dashboard opens.
 In **Settings → Appearance**, choose a theme preset or customize the accent, background,
 and surface colors with a color picker or `#RRGGBB` value. Choose **Apply appearance** to
 save. The default **Charcoal / Mint** preset replaces the earlier navy palette; saved layouts
-and custom colors remain intact. **Enable animations** controls page fades, Calendar and Inbox view changes, Calendar and
-Tasks panel reveals, and Home dashboard movement. Turn it off for reduced motion; active
-transitions stop immediately.
+and custom colors remain intact. **Enable animations** controls all
+motion: page and tab changes, list rows, charts, maps, theme changes and Day Replay. Animations are
+short, never delay a click or a key, and always show final values in text. Turn the setting off
+for reduced motion; active transitions stop immediately. Hub also shows no motion while
+**Animation effects** is off in Windows Settings → Accessibility → Visual effects.
 High contrast takes precedence over custom colors. Colors, motion preferences, widget order,
 visibility, and sizes survive restart and remain separate from Local Assistant settings.
 
@@ -437,11 +439,19 @@ timeline and GIF; the scheduled-calendar layer is off initially and always label
 Activate a row in **Records** to open its owning review page or Activity detail. Task lists,
 charts and reflection writing remain below the replay.
 
+While the replay plays, the playhead and the route marker move smoothly and the numbers refresh
+about four times a second; pausing always shows the exact values at the cursor. Hours still ahead
+of the cursor are dimmed, records at the cursor are outlined, and the playhead carries its time.
+Point anywhere on the timeline to read that time before you click. While you drag, the playhead
+stays under the pointer and the numbers follow. Without animations the replay steps with its
+numbers instead. High contrast does not dim anything.
+
 The replay fits the window: lanes share the available height, and any recorded route appears
 beside the tabs. **Day stats** stays in place on the right while the replay plays and while you
 scroll. It shows each statistic **At cursor** and for the **Whole day**, grouped by device: app,
 website and media time, steps, phone app time, phone unlocks and app switches, followed by
-tasks, logged progress and the six most used apps and websites. **Steps reported** and **Apps
+tasks, logged progress and the six most used apps and websites. A soft bar behind a row shows how
+much of the day's total the cursor has reached. **Steps reported** and **Apps
 reported** are totals a phone supplied for the date without times, so they show a dash at the
 cursor. Point at a row for its source and coverage. In a narrow window, or with large text, the
 statistics follow the replay instead, and small windows scroll.
@@ -465,10 +475,11 @@ the day and labels display limits on dense days; full details remain in Hub. A t
 timeline/route must be narrowed with source filters before export. Saved GIFs remain private
 plaintext copies even after records are deleted from Hub.
 
-Recorded travel appears on an offline coordinate overview and reveals only samples reached
-by the cursor. The current-position marker is the latest revealed sample. Sessions, gaps
+Recorded travel appears on an offline coordinate overview: the whole day's route is faint, and the
+part reached by the cursor is drawn over it. The marker is the latest revealed sample; between two
+fixes joined by a line it moves along that line, and it never moves through a gap. Sessions, gaps
 and poor fixes break the route. **Load online street map** is explicit and unavailable while
-network refresh is paused. Hiding the page, masking, lock or shutdown closes that renderer.
+network refresh is paused. It frames the whole day once, then stays where you put it. Hiding the page, masking, lock or shutdown closes that renderer.
 Exact timestamps, coordinates, accuracy and additional route history remain in
 **Metrics → Travel history**. Replay is local, offline-capable and does not start collection,
 enable sharing, geocode coordinates or infer a travel mode.

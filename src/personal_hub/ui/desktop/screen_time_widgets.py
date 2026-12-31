@@ -26,10 +26,20 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.motion import Morph, Tween
+from personal_hub.ui.desktop.motion_widgets import RollingLabel
 
 
 def text_label(text=""):
     label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setMinimumWidth(0)
+    return label
+
+
+def rolling_label():
+    label = RollingLabel()
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     label.setMinimumWidth(0)
@@ -138,6 +148,7 @@ class UsageTrend(QWidget):
     def __init__(self):
         super().__init__()
         self.values = ()
+        self.bars = Morph(self)
         self.setAccessibleName("Recorded time for seven days ending on the selected date")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.update_height()
@@ -161,6 +172,8 @@ class UsageTrend(QWidget):
             if values
             else ""
         )
+        maximum = max((1, *(value for _, value in values)))
+        self.bars.move_to({index: value / maximum for index, (_, value) in enumerate(values)})
         self.update()
 
     def clear(self):
@@ -174,11 +187,10 @@ class UsageTrend(QWidget):
         metrics = painter.fontMetrics()
         line = metrics.lineSpacing()
         column = self.width() / len(self.values)
-        maximum = max(1, *(value for _, value in self.values))
         top, bottom = line + 4, self.height() - line - 5
         for index, (day, value) in enumerate(self.values):
             x = index * column
-            height = max(1, (bottom - top - line) * value / maximum)
+            height = max(1, (bottom - top - line) * self.bars.value(index))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(palette.color(QPalette.ColorRole.Highlight))
             painter.drawRoundedRect(QRectF(x + 6, bottom - height, column - 12, height), 2, 2)
@@ -205,7 +217,7 @@ class UsageReview(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        self.total = text_label()
+        self.total = rolling_label()
         self.total.setObjectName("screenTimeTotal")
         font = self.total.font()
         font.setPointSizeF(font.pointSizeF() * 2)
@@ -347,6 +359,7 @@ class DayTimelineCanvas(QWidget):
         self.intervals = ()
         self.lower = self.upper = None
         self.hit_boxes = []
+        self.sweep = Tween(self)
         self.selected = -1
         self.zoomed = False
         self.partial = False
@@ -388,6 +401,8 @@ class DayTimelineCanvas(QWidget):
             self.marks,
         )
         hover = self._hover_position, self._hover_global_position
+        # Another day, or the first records of this one; a live update just extends the bars.
+        arrives = bool(intervals) and (lower != self.lower or not self.intervals)
         if changed:
             self.hide_hover()
         self.lower, self.upper = lower, upper
@@ -407,10 +422,13 @@ class DayTimelineCanvas(QWidget):
         self.update_height()
         if changed and hover[0] is not None and self.isVisible():
             self.show_hover(*hover)
+        if arrives:
+            self.sweep.play()
         self.update()
 
     def clear(self):
         self.hide_hover()
+        self.sweep.finish()
         self.lower = self.upper = None
         self.intervals = ()
         self.sources = ()
@@ -623,6 +641,10 @@ class DayTimelineCanvas(QWidget):
             track = palette.color(QPalette.ColorRole.Window)
             track = track.lighter(120) if track.lightness() < 128 else track.darker(105)
             painter.fillRect(QRectF(left, top, width, line * 2), track)
+            painter.save()
+            if self.sweep.active:
+                # Only the picture is revealed; every bar can be selected from the start.
+                painter.setClipRect(QRectF(0, 0, left + width * self.sweep.progress, self.height()))
             for index in sorted(grouped.get((source, kind), ()), key=lambda i: i == self.selected):
                 _, name, start, end = self.intervals[index]
                 # UTC fractions preserve real gaps and 23/25-hour days.
@@ -649,6 +671,7 @@ class DayTimelineCanvas(QWidget):
                 self.hit_boxes.append((rect, index))
             if kind == "Apps":
                 self.paint_marks(painter, source, left, width, lower, span, top, line * 2)
+            painter.restore()
         painter.setPen(palette.color(QPalette.ColorRole.Text))
         for fraction in (0, 0.25, 0.5, 0.75, 1):
             stamp = datetime.fromtimestamp(

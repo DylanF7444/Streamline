@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final, TypedDict
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QPropertyAnimation, QRect, Qt, Signal
 from PySide6.QtGui import QCursor, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from personal_hub.ui.desktop.motion import MOTION, STANDARD
 
 LAYOUT_VERSION: Final[int] = 3
 GRID_COLUMNS: Final[int] = 48
@@ -395,7 +397,7 @@ class _DashboardCard(QFrame):
 
         self._geometry_animation = QPropertyAnimation(self, b"geometry", self)
         self._geometry_animation.setDuration(160)
-        self._geometry_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._geometry_animation.setEasingCurve(STANDARD)
         self.set_editing(False)
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt API
@@ -489,7 +491,7 @@ class _DashboardCard(QFrame):
         enabled: bool,
         duration: int = 160,
     ) -> None:
-        if not enabled:
+        if not (enabled and MOTION.enabled):
             self._geometry_animation.stop()
             self.setGeometry(target)
             return

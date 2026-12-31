@@ -21,7 +21,17 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
-from PySide6.QtCore import QDateTime, QEvent, QObject, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QDateTime,
+    QEvent,
+    QObject,
+    QRect,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QAction, QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -80,7 +90,19 @@ from personal_hub.ui.desktop.listening_page import ListeningPage
 from personal_hub.ui.desktop.logging_workspace import LoggingWorkspace
 from personal_hub.ui.desktop.metrics_page import MetricsPage
 from personal_hub.ui.desktop.mini_calendar import MiniCalendar, MiniCalendarItem
-from personal_hub.ui.desktop.motion import DisclosureTransition, PageTransition
+from personal_hub.ui.desktop.motion import (
+    MOTION,
+    DisclosureTransition,
+    PageTransition,
+    SurfaceTransition,
+)
+from personal_hub.ui.desktop.motion_widgets import (
+    ListMotion,
+    SlidingIndicator,
+    animate_tabs,
+    animates_list,
+    checked_button_locator,
+)
 from personal_hub.ui.desktop.places_page import PlacesPage
 from personal_hub.ui.desktop.readable import ReadableList, ReadableText, present_item
 from personal_hub.ui.desktop.screen_time_page import ScreenTimePage
@@ -2453,6 +2475,7 @@ QPushButton[hubNavigation="true"]:checked:enabled:hover {
 }
 QPushButton[hubNavigation="true"]:disabled { background: #000000; color: #8c8c8c; border-color: #666666; }
 QPushButton[hubNavigation="true"]:focus, QListWidget:focus { border: 3px solid #00ffff; }
+#motionIndicator { background: #00ffff; }
 QListWidget, QFrame#todayCard, QFrame#todaySection, QFrame#taskQuickAdd,
 QFrame#taskEditorPanel, QFrame#taskRow, QFrame#calendarMonthCell,
 QFrame#calendarWeekColumn, QFrame#calendarSourcesPanel,
@@ -3782,6 +3805,7 @@ class PersonalHubMainWindow(QMainWindow):
         self._task_page_index = 0
         self._task_page_size = 100
         self._task_undo_stack: list[tuple[str, TaskView]] = []
+        self._tasks_being_completed: frozenset[str] = frozenset()
         self._pending_task_scroll_positions: tuple[int, int] | None = None
         self._task_scroll_restore_timer = QTimer(self)
         self._task_scroll_restore_timer.setSingleShot(True)
@@ -3871,11 +3895,21 @@ class PersonalHubMainWindow(QMainWindow):
         self.inbox_mode_transition = PageTransition(
             inbox_content_stack if inbox_content_stack is not None else self.inbox_mode_tabs
         )
+        self.theme_transition = SurfaceTransition(self.centralWidget())
+        self.attention_transition = SurfaceTransition(self.attention_notification_panel)
         self._motion_page_transitions = (
             self.page_transition,
             self.calendar_view_transition,
             self.inbox_mode_transition,
+            self.theme_transition,
+            self.attention_transition,
         )
+        animate_tabs(self.inbox_mode_tabs, enters=False)
+        self.tasks_motion = ListMotion(self.tasks_list)
+        self.inbox_motion = ListMotion(self.inbox_list)
+        self.message_motion = ListMotion(self.message_list)
+        self.news_motion = ListMotion(self.news_entries_list)
+        self.watch_motion = ListMotion(self.watch_list)
         self.calendar_settings_transition = DisclosureTransition(self.calendar_settings_panel)
         self.task_filters_transition = DisclosureTransition(self.task_filters_panel)
         self._motion_disclosures = (
@@ -4192,6 +4226,16 @@ class PersonalHubMainWindow(QMainWindow):
         for destination in _MANAGEMENT_DESTINATIONS:
             layout.addWidget(self._static_navigation_buttons[destination])
 
+        self._checked_navigation_area = checked_button_locator(
+            navigation, lambda: self.navigation_buttons.values()
+        )
+        self.navigation_indicator = SlidingIndicator(
+            navigation, self._navigation_area, vertical=True
+        )
+        self.navigation_indicator.watch(workspace_contents)
+        self.workspace_navigation_scroll.verticalScrollBar().valueChanged.connect(
+            lambda _value: self.navigation_indicator.place()
+        )
         self._render_workspace_navigation()
 
         ordered_buttons = [
@@ -4202,6 +4246,20 @@ class PersonalHubMainWindow(QMainWindow):
         for first, second in zip(ordered_buttons, ordered_buttons[1:], strict=False):
             self.setTabOrder(first, second)
         return navigation
+
+    def _follow_navigation(self) -> None:
+        # A mode change rebuilds the buttons, which have no place until they are laid out.
+        self.workspace_navigation_layout.activate()
+        self.navigation_indicator.follow()
+
+    def _navigation_area(self) -> QRect | None:
+        area = self._checked_navigation_area()
+        if area is None or self._active_destination in _MANAGEMENT_DESTINATIONS:
+            return area
+        viewport = self.workspace_navigation_scroll.viewport()
+        corner = viewport.mapTo(self.navigation_indicator.parentWidget(), viewport.rect().topLeft())
+        # A page scrolled out of the list has no marker over its neighbours.
+        return area if QRect(corner, viewport.size()).contains(area.center()) else None
 
     def _create_navigation_button(self, route_id: str, label: str, object_name: str) -> QPushButton:
         button = QPushButton(label, self.navigation_layout.parentWidget())
@@ -6139,6 +6197,7 @@ class PersonalHubMainWindow(QMainWindow):
             )
         self._render_calendar_views()
         self.calendar_period_changed.emit(self._calendar_cursor)
+        self.calendar_view_transition.start((1 if amount > 0 else -1, 0))
         return self._calendar_cursor
 
     def previous_calendar_period(self) -> date:
@@ -6148,9 +6207,11 @@ class PersonalHubMainWindow(QMainWindow):
         return self._shift_calendar_period(1)
 
     def go_to_calendar_today(self) -> date:
-        self._calendar_cursor = date.today()
+        previous, self._calendar_cursor = self._calendar_cursor, date.today()
         self._render_calendar_views()
         self.calendar_period_changed.emit(self._calendar_cursor)
+        if previous != self._calendar_cursor:
+            self.calendar_view_transition.start((1 if previous < self._calendar_cursor else -1, 0))
         return self._calendar_cursor
 
     calendar_previous_period = previous_calendar_period
@@ -7238,6 +7299,7 @@ class PersonalHubMainWindow(QMainWindow):
             task.task_id,
         )
 
+    @animates_list("tasks_motion", struck=lambda self: self._tasks_being_completed)
     def _render_task_list(self, *, preserve_scroll: bool = True) -> None:
         if not hasattr(self, "tasks_list"):
             return
@@ -7637,7 +7699,9 @@ class PersonalHubMainWindow(QMainWindow):
             updated_at=datetime.now().astimezone(),
         )
         self._tasks[normalized_id] = completed
+        self._tasks_being_completed = frozenset({normalized_id})
         self._render_task_list()
+        self._tasks_being_completed = frozenset()
         self.task_completed.emit(completed)
         return completed
 
@@ -8456,6 +8520,7 @@ class PersonalHubMainWindow(QMainWindow):
         else:
             self.watch_editor_status.setText(message or "Watch test failed safely.")
 
+    @animates_list("watch_motion")
     def render_web_watches(self, view: WebWatchesView) -> None:
         if not isinstance(view, WebWatchesView):
             raise TypeError("web watch rendering expects WebWatchesView")
@@ -8934,6 +8999,7 @@ class PersonalHubMainWindow(QMainWindow):
         row_layout.addLayout(actions)
         return row
 
+    @animates_list("news_motion")
     def _render_news_entries(self) -> None:
         current = self.news_entries_list.currentItem()
         selected_id = current.data(Qt.ItemDataRole.UserRole) if current else None
@@ -10307,6 +10373,8 @@ class PersonalHubMainWindow(QMainWindow):
             else None
         )
         self.pages.setCurrentWidget(self.page_widgets[target_destination])
+        if changed and hasattr(self, "page_transition"):
+            self.page_transition.start()
         self.places_page.set_state(active=target_destination == "Places")
         if target_destination == "Calendar" and getattr(self, "_calendar_rendered_for", None) != (
             self._workspace_calendar_filter,
@@ -10318,10 +10386,10 @@ class PersonalHubMainWindow(QMainWindow):
             self._render_calendar_views()
         elif target_destination == "Tasks":
             self._render_task_list()
-        if changed and hasattr(self, "page_transition"):
-            self.page_transition.start()
         for route_id, button in self.navigation_buttons.items():
             button.setChecked(route_id == destination)
+        if changed:
+            self._follow_navigation()
         self._update_workspace_page_title(destination)
         self._update_status()
         if emit:
@@ -10555,7 +10623,7 @@ class PersonalHubMainWindow(QMainWindow):
         if changed:
             transition = getattr(self, "inbox_mode_transition", None)
             if transition is not None:
-                transition.start()
+                transition.start((1 if index == 1 else -1, 0))
             self.inbox_mode_changed.emit(value)
 
     def show_inbox_mode(self, mode: str) -> bool:
@@ -10643,6 +10711,7 @@ class PersonalHubMainWindow(QMainWindow):
     def inbox_items(self) -> tuple[InboxItemView, ...]:
         return self._inbox_items
 
+    @animates_list("inbox_motion")
     def render_inbox(self, items: Iterable[InboxItemView | Mapping[str, object]] | None) -> None:
         """Render bounded Inbox view data without fetching or mutating anything."""
 
@@ -10790,6 +10859,7 @@ class PersonalHubMainWindow(QMainWindow):
             counts[category] += 1
         return tuple((category, counts[category]) for category in MESSAGE_CATEGORY_VALUES)
 
+    @animates_list("message_motion")
     def _render_message_rows(self) -> None:
         selected = self._selected_message()
         selected_key = None if selected is None else (selected.source_id, selected.message_id)
@@ -11482,7 +11552,11 @@ class PersonalHubMainWindow(QMainWindow):
             self.attention_notification_open_button.show()
             self.attention_notification_dismiss_button.show()
 
+        appears = self.attention_notification_panel.isHidden()
         self.attention_notification_panel.show()
+        if appears and hasattr(self, "attention_transition"):
+            self.centralWidget().layout().activate()
+            self.attention_transition.start((0, -1))
 
     def _receive_source_failure(self, failure: SourceFailureView) -> None:
         self._source_failures[failure.source_id] = failure
@@ -11543,6 +11617,11 @@ class PersonalHubMainWindow(QMainWindow):
         return tuple(self._source_failures.values())
 
     def set_privacy_masked(self, masked: bool) -> None:
+        # Pictures of the previous content go first, and the change itself never animates.
+        with MOTION.suspended():
+            self._privacy_masked_changed(bool(masked))
+
+    def _privacy_masked_changed(self, masked: bool) -> None:
         self.screen_time_page.set_state(private=bool(masked) or self._locked, locked=self._locked)
         self.metrics_page.set_state(private=bool(masked) or self._locked, locked=self._locked)
         self.logging_workspace.set_private(bool(masked) or self._locked)
@@ -11576,6 +11655,11 @@ class PersonalHubMainWindow(QMainWindow):
         return self._privacy_masked
 
     def set_locked(self, locked: bool) -> None:
+        # Pictures of the previous content go first, and the change itself never animates.
+        with MOTION.suspended():
+            self._locked_changed(bool(locked))
+
+    def _locked_changed(self, locked: bool) -> None:
         if locked:
             self.focus_pause_requested.emit()
         self.screen_time_page.set_state(
@@ -11674,6 +11758,7 @@ class PersonalHubMainWindow(QMainWindow):
             self._high_contrast = bool(high_contrast)
         if reduced_motion is not None:
             self._reduced_motion = bool(reduced_motion)
+            MOTION.set_reduced(self._reduced_motion)
         if hasattr(self, "settings_values"):
             self.settings_values.update(
                 {
@@ -11713,11 +11798,16 @@ class PersonalHubMainWindow(QMainWindow):
             text_scale=self._text_scale,
             high_contrast=self._high_contrast,
         )
+        recolored = self.styleSheet() != rendered and hasattr(self, "theme_transition")
+        if recolored:
+            self.theme_transition.capture()
         application = QApplication.instance()
         if application is not None and application.styleSheet() != rendered:
             application.setStyleSheet(rendered)
         if self.styleSheet() != rendered:
             self.setStyleSheet(rendered)
+        if recolored:
+            self.theme_transition.start()
 
     set_accessibility_preferences = apply_accessibility_preferences
 

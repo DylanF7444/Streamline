@@ -92,6 +92,7 @@ from personal_hub.ui.desktop.main_window import (
     create_application,
     create_main_window,
 )
+from personal_hub.ui.desktop.motion import MOTION, system_allows_motion
 from personal_hub.ui.desktop.places_coordinator import PlacesCoordinator
 from personal_hub.watches import WatchObservation, WatchResult, WatchSyncState
 
@@ -787,6 +788,8 @@ class HubDesktopCoordinator(QObject):
         window.calendar_deep_link_requested.connect(self._open_calendar_event)
         window.calendar_task_completion_changed.connect(self._calendar_task_completion_changed)
         window.calendar_slot_requested.connect(self._calendar_slot_requested)
+        self._follow_system_motion()
+        application.applicationStateChanged.connect(self._follow_system_motion)
         from personal_hub.ui.desktop.focus_coordinator import FocusCoordinator
 
         self.focus_coordinator = FocusCoordinator(self)
@@ -806,6 +809,11 @@ class HubDesktopCoordinator(QObject):
         self._storage_usage_timer.setInterval(60_000)
         self._storage_usage_timer.timeout.connect(self._refresh_storage_usage_if_visible)
         self._storage_usage_timer.start()
+
+    def _follow_system_motion(self, _state: object = None) -> None:
+        """Honor the Windows animation setting, also after it changes while Hub runs."""
+
+        MOTION.set_system_reduced(not system_allows_motion())
 
     def render_all(self) -> None:
         """Render the durable Phase 1 projections without performing provider I/O."""

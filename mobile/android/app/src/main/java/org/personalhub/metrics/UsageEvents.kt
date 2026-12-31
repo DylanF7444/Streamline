@@ -366,33 +366,34 @@ fun UsageEventReview(context: Context, day: LocalDate, zone: ZoneId) {
         "${count(unlocks.size, "unlock")} • ${count(switches.size, "app switch", "app switches")}",
         style = MaterialTheme.typography.titleLarge,
     )
-    HourBars("Unlocks", unlocks, zone)
-    HourBars("App switches", switches.map { it.at }, zone)
+    HourBars("Unlocks", unlocks, zone, day)
+    HourBars("App switches", switches.map { it.at }, zone, day)
     TextButton(onClick = { details = !details }) {
         Text(if (details) "Hide unlock and switch details" else "Show unlock and switch details")
     }
-    if (!details) return
-    if (switches.isNotEmpty()) Text("Apps you switched to", style = MaterialTheme.typography.titleSmall)
-    switches.groupingBy { it.app }.eachCount().entries.sortedWith(
-        compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }
-    ).forEach { (app, count) ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(appLabel(context, app), Modifier.weight(1f))
-            Text(count.toString())
+    Disclosure(details) {
+        if (switches.isNotEmpty()) Text("Apps you switched to", style = MaterialTheme.typography.titleSmall)
+        switches.groupingBy { it.app }.eachCount().entries.sortedWith(
+            compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }
+        ).forEach { (app, count) ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(appLabel(context, app), Modifier.weight(1f))
+                Text(count.toString())
+            }
         }
-    }
-    Text("Exact times, newest first", style = MaterialTheme.typography.titleSmall)
-    val formatter = remember { DateTimeFormatter.ofPattern("HH:mm:ss") }
-    val events = (unlocks.map { it to null } + switches.map { it.at to it.app })
-        .sortedByDescending { it.first }
-    events.take(limit).forEach { (at, app) ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(Instant.ofEpochMilli(at).atZone(zone).format(formatter))
-            Text(if (app == null) "Unlocked" else "Switched to ${appLabel(context, app)}")
+        Text("Exact times, newest first", style = MaterialTheme.typography.titleSmall)
+        val formatter = remember { DateTimeFormatter.ofPattern("HH:mm:ss") }
+        val events = (unlocks.map { it to null } + switches.map { it.at to it.app })
+            .sortedByDescending { it.first }
+        events.take(limit).forEach { (at, app) ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(Instant.ofEpochMilli(at).atZone(zone).format(formatter))
+                Text(if (app == null) "Unlocked" else "Switched to ${appLabel(context, app)}")
+            }
         }
+        if (events.size > limit)
+            TextButton(onClick = { limit += 100 }) { Text("Show more unlocks and switches") }
     }
-    if (events.size > limit)
-        TextButton(onClick = { limit += 100 }) { Text("Show more unlocks and switches") }
 }
 
 private fun count(value: Int, one: String, many: String = one + "s") =
@@ -400,13 +401,14 @@ private fun count(value: Int, one: String, many: String = one + "s") =
 
 /** One measure over 24 local hours; the exact list below carries every value as text. */
 @Composable
-private fun HourBars(title: String, times: List<Long>, zone: ZoneId) {
+private fun HourBars(title: String, times: List<Long>, zone: ZoneId, day: LocalDate) {
     if (times.isEmpty()) return
     val hours = remember(times, zone) {
         IntArray(24).also { for (at in times) it[Instant.ofEpochMilli(at).atZone(zone).hour]++ }
     }
     val peak = hours.max()
     val busiest = hours.indexOfFirst { it == peak }
+    val grown = rememberReveal(day)
     val color = MaterialTheme.colorScheme.primary
     val rule = MaterialTheme.colorScheme.outlineVariant
     Text(
@@ -421,7 +423,7 @@ private fun HourBars(title: String, times: List<Long>, zone: ZoneId) {
         val radius = 4.dp.toPx().coerceAtMost((column - gap) / 2)
         hours.forEachIndexed { hour, value ->
             if (value == 0) return@forEachIndexed
-            val height = (size.height * value / peak).coerceAtLeast(3.dp.toPx())
+            val height = (size.height * value / peak).coerceAtLeast(3.dp.toPx()) * grown.value
             val left = hour * column + gap / 2
             val top = size.height - height
             // Rounded data end, square baseline.

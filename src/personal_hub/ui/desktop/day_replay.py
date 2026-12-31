@@ -9,7 +9,8 @@ from math import cos, radians
 from threading import Event
 from zoneinfo import ZoneInfo, available_timezones
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QPointF, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPainter, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
@@ -30,11 +31,13 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.location_history.replay_gif import ExportCancelled, export_day_gif
-from personal_hub.location_history.routes import precise_gps
+from personal_hub.location_history.routes import precise_gps, route_tracks, track_between
 from personal_hub.places.contracts import MapPosition
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.day_stats import ElidedLabel, StatGrid, StatRow
 from personal_hub.ui.desktop.device_labels import device_origin_label
+from personal_hub.ui.desktop.motion import ENTER_MS, MOTION, STANDARD, Tween
+from personal_hub.ui.desktop.motion_widgets import animate_tabs
 from personal_hub.ui.desktop.readable import ReadableList, ReadableText, present_item
 from personal_hub.ui.desktop.replay_details import ReplayCounters, ReplayFactsTable, replay_value
 from personal_hub.ui.desktop.replay_timeline import KINDS, ReplayTimeline
@@ -52,6 +55,61 @@ SOURCES = (
 )
 RECORDS_TAB = 4
 TOP_USAGE = 6
+FRAME_MS = 16  # The playhead and route marker.
+DATA_MS = 250  # Every number, table and list; reading them is far more work than drawing.
+SCRUB_MS = 60  # The same data while a drag is still moving.
+
+
+class PlayButton(QPushButton):
+    """Play and Pause, whose sign turns from one into the other."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        blank = QPixmap(16, 16)
+        blank.fill(Qt.GlobalColor.transparent)
+        # The style keeps this room for the sign and centers it with the text.
+        self.setIcon(QIcon(blank))
+        self.setIconSize(QSize(16, 16))
+        self.playing = False
+        self.turn = Tween(self, duration=ENTER_MS, curve=STANDARD, waits=False)
+
+    def set_playing(self, playing):
+        if playing != self.playing:
+            self.playing = playing
+            self.setText("Pause" if playing else "Play")
+            self.turn.play()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        bars = self.turn.progress if self.playing else 1 - self.turn.progress
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self.palette().buttonText())
+        used = 16 + 4 + self.fontMetrics().horizontalAdvance(self.text())
+        left, top = (self.width() - used) / 2, (self.height() - 12) / 2
+        halves = (
+            (
+                ((0, 0), (0.5, 0.25), (0.5, 0.75), (0, 1)),
+                ((0.05, 0), (0.37, 0), (0.37, 1), (0.05, 1)),
+            ),
+            (
+                ((0.5, 0.25), (1, 0.5), (1, 0.5), (0.5, 0.75)),
+                ((0.63, 0), (0.95, 0), (0.95, 1), (0.63, 1)),
+            ),
+        )
+        for triangle, bar in halves:
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        QPointF(
+                            left + 2 + 12 * (a[0] + (b[0] - a[0]) * bars),
+                            top + 12 * (a[1] + (b[1] - a[1]) * bars),
+                        )
+                        for a, b in zip(triangle, bar, strict=True)
+                    ]
+                )
+            )
 
 
 class DayReplayPanel(QGroupBox):
@@ -70,6 +128,10 @@ class DayReplayPanel(QGroupBox):
         self.device_labels = {}
         self.timeline_signature = None
         self.features = {"type": "FeatureCollection", "features": []}
+        self.tracks = ()
+        self._rendered = None  # The cursor whose data is on screen; frames may be ahead of it.
+        self._on_track = False
+        self._map_joined = None
         self._gif_job = None
         self._gif_pool = None
         self.gif_result.connect(self._gif_finished)
@@ -77,7 +139,7 @@ class DayReplayPanel(QGroupBox):
         layout.setContentsMargins(4, 0, 4, 0)
         layout.setSpacing(6)
         self.controls = QGridLayout()
-        self.play = QPushButton("Play")
+        self.play = PlayButton("Play")
         self.restart = QPushButton("Restart")
         self.speed = WheelSafeComboBox()
         for speed in (60, 300, 900, 3600):
@@ -128,6 +190,7 @@ class DayReplayPanel(QGroupBox):
         layout.addLayout(position)
         self.day_timeline = ReplayTimeline()
         self.day_timeline.seek.connect(self.scrub.setValue)
+        self.day_timeline.drag_finished.connect(self.finish_scrub)
         self.timeline_scroll = QScrollArea()
         self.timeline_scroll.setWidgetResizable(True)
         self.timeline_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -163,6 +226,7 @@ class DayReplayPanel(QGroupBox):
         self.lower_area.setSpacing(12)
         layout.addLayout(self.lower_area, 2)
         self.details = QTabWidget()
+        animate_tabs(self.details)
         self.details.setAccessibleName("Replay detail views")
         self.details.setMinimumHeight(170)
         self.details.tabBar().setUsesScrollButtons(True)
@@ -254,12 +318,20 @@ class DayReplayPanel(QGroupBox):
         self.set_compact(False)
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
-        self.timer.setInterval(250)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(FRAME_MS)
         self.timer.timeout.connect(self.tick)
+        self.data_clock = QElapsedTimer()
+        self.data_pause = DATA_MS
+        self.scrub_timer = QTimer(self)
+        self.scrub_timer.setSingleShot(True)
+        self.scrub_timer.setInterval(SCRUB_MS)
+        self.scrub_timer.timeout.connect(self.render_cursor)
         self.play.clicked.connect(self.toggle_play)
         self.restart.clicked.connect(self.reset)
         self.first_gps.clicked.connect(self.jump_to_first_gps)
         self.scrub.valueChanged.connect(self.scrubbed)
+        self.scrub.sliderReleased.connect(self.finish_scrub)
         self.speed.currentIndexChanged.connect(self.speed_changed)
         self.setEnabled(False)
 
@@ -407,6 +479,7 @@ class DayReplayPanel(QGroupBox):
         if changed:
             # Rewind without rendering; the cursor is rendered once below.
             self.timer.stop()
+            self.scrub_timer.stop()
             self.cursor = projection.lower
             with QSignalBlocker(self.scrub):
                 self.scrub.setValue(0)
@@ -467,7 +540,20 @@ class DayReplayPanel(QGroupBox):
         self._set_day_statistics(projection)
         self.map_group.setVisible(bool(projection.routes))
         complete, latest = projection.routes_through(projection.upper)
-        self.preview.set_extent(complete)
+        if changed or routes_changed or self.preview.extent is None:
+            self.preview.set_extent(complete)
+            self.tracks = tuple(
+                sorted(
+                    (
+                        track
+                        for route in projection.routes
+                        for track in route_tracks(route.records, projection.timezone)
+                    ),
+                    key=lambda track: track[0][0],
+                )
+            )
+            if self.browser and self.map_allowed():
+                self.browser.set_route(complete, fit=True)
         self.first_gps.setEnabled(latest is not None)
         self.gif_export.setEnabled(
             bool(projection.timed_items or projection.routes or projection.day_values)
@@ -546,6 +632,7 @@ class DayReplayPanel(QGroupBox):
                 f"{label}: {reached:,} count · Whole day: {len(times):,} count · "
                 f"{self.device(device)} · Device ID {device}. Times when recording was off "
                 "are not included.",
+                reached / len(times),
             )
 
     def device(self, identifier):
@@ -570,11 +657,16 @@ class DayReplayPanel(QGroupBox):
             if self.cursor >= self.projection.upper:
                 self.reset()
             self.clock.start()
+            self.data_clock.start()
+            # Without motion the replay steps with its data, as a clock does.
+            self.timer.setInterval(FRAME_MS if MOTION.enabled else DATA_MS)
             self.timer.start()
             self.render_state()
 
     def pause(self):
         self.timer.stop()
+        if self._rendered != self.cursor:
+            self.render_cursor()
         self.render_state()
 
     def reset(self):
@@ -605,12 +697,25 @@ class DayReplayPanel(QGroupBox):
         if not self.projection or self.private:
             self.pause()
             return
-        elapsed = self.clock.restart() / 1000
-        self.advance(elapsed)
+        # Whole milliseconds would lose a few percent of every short frame.
+        elapsed = self.clock.nsecsElapsed() / 1e9
+        self.clock.restart()
+        if not MOTION.enabled:
+            self.timer.setInterval(DATA_MS)
+            self.advance(elapsed)
+        elif self.data_clock.elapsed() >= self.data_pause:
+            self.data_clock.restart()
+            self.advance(elapsed)
+            # On a very full day the numbers refresh less often, so frames stay even.
+            self.data_pause = max(DATA_MS, self.data_clock.restart() * 8)
+        else:
+            self.move(elapsed)
+            if self.timer.isActive():
+                self.render_frame()
+            else:
+                self.render_cursor()
 
-    def advance(self, elapsed):
-        if not self.projection or self.private:
-            return
+    def move(self, elapsed):
         self.cursor = min(
             self.projection.upper,
             self.cursor + timedelta(seconds=max(0, elapsed) * self.speed.currentData()),
@@ -619,13 +724,37 @@ class DayReplayPanel(QGroupBox):
             self.timer.stop()
         with QSignalBlocker(self.scrub):
             self.scrub.setValue(int((self.cursor - self.projection.lower).total_seconds()))
+
+    def advance(self, elapsed):
+        if not self.projection or self.private:
+            return
+        self.move(elapsed)
         self.render_cursor()
+
+    def render_frame(self):
+        """What moves between two data refreshes. It reads nothing but the cursor."""
+
+        self.day_timeline.set_cursor(self.cursor)
+        if self._on_track:
+            self.preview.set_trail(track_between(self.tracks, self._rendered, self.cursor))
 
     def scrubbed(self, seconds):
         if self.projection and not self.private:
             self.cursor = self.projection.lower + timedelta(seconds=seconds)
             if self.timer.isActive():
                 self.clock.restart()
+            if self.day_timeline.dragging or self.scrub.isSliderDown():
+                # The playhead stays under the pointer; the numbers follow a moment later.
+                self.day_timeline.dragging = True
+                self.day_timeline.set_cursor(self.cursor)
+                if not self.scrub_timer.isActive():
+                    self.scrub_timer.start()
+            else:
+                self.render_cursor()
+
+    def finish_scrub(self):
+        self.day_timeline.dragging = False
+        if self.scrub_timer.isActive():
             self.render_cursor()
 
     def speed_changed(self):
@@ -634,7 +763,8 @@ class DayReplayPanel(QGroupBox):
 
     def render_state(self):
         playing = self.timer.isActive()
-        self.play.setText("Pause" if playing else "Play")
+        self.play.set_playing(playing)
+        self.day_timeline.set_playing(playing)
         if self.cursor and self.projection and not self.private:
             local = self.cursor.astimezone(ZoneInfo(self.projection.timezone))
             state = (
@@ -650,8 +780,10 @@ class DayReplayPanel(QGroupBox):
             self.scrub.setAccessibleDescription(self.state.text())
 
     def render_cursor(self):
+        self.scrub_timer.stop()
         if not self.projection or self.private:
             return
+        self._rendered = self.cursor
         self.render_state()
         self.day_timeline.set_cursor(self.cursor)
         active = self.projection.active_at(self.cursor)
@@ -719,6 +851,7 @@ class DayReplayPanel(QGroupBox):
                 "",
                 f"{name} · {KINDS[kind][0]} · {self.device(device)}\n"
                 "Recorded intervals; app and website measurements may overlap.",
+                reached.get((kind, device, name), 0) / seconds if seconds else None,
             )
             for (kind, device, name), seconds in self.day_usage
         )
@@ -739,25 +872,23 @@ class DayReplayPanel(QGroupBox):
         )
         scrollbar = self.timeline.verticalScrollBar()
         scroll = scrollbar.value()
+        previous = self.timeline_signature or ()
+        kept = 0
+        for old, entry in zip(previous, revealed, strict=False):
+            if old != entry.item_id:
+                break
+            kept += 1
         with QSignalBlocker(self.timeline):
-            self.timeline.clear()
-            for entry in revealed:
-                when = entry.start.astimezone(zone).strftime("%H:%M:%S %Z %z")
-                if entry.end:
-                    when += " – " + entry.end.astimezone(zone).strftime("%H:%M:%S %Z %z")
-                context = f"{when} · {entry.precision} · {entry.source_label} · {self.device(entry.device_id)}"
-                item = QListWidgetItem(f"{entry.label}\n{context}\n{entry.detail}")
-                short_time = entry.start.astimezone(zone).strftime("%H:%M:%S")
-                present_item(
-                    item,
-                    entry.label,
-                    f"{short_time} · {dict(SOURCES).get(entry.kind, entry.source_label)} · {self.device(entry.device_id)}",
-                )
-                item.setData(Qt.ItemDataRole.AccessibleTextRole, item.text())
-                item.setData(Qt.ItemDataRole.UserRole, entry)
-                self.timeline.addItem(item)
+            if kept:
+                # Playback adds to the end and rewinding removes from it; the rest stays.
+                while self.timeline.count() > kept:
+                    self.timeline.takeItem(self.timeline.count() - 1)
+            else:
+                self.timeline.clear()
+            for entry in revealed[kept:]:
+                self.timeline.addItem(self._timeline_item(entry, zone))
                 if entry.item_id == selected_id:
-                    self.timeline.setCurrentItem(item)
+                    self.timeline.setCurrentRow(self.timeline.count() - 1)
             if not self.timeline.count():
                 item = QListWidgetItem(
                     "No revealed records at this cursor. Unobserved time remains a gap."
@@ -767,6 +898,24 @@ class DayReplayPanel(QGroupBox):
             scrollbar.setValue(scroll)
         self._timeline_selection_changed()
 
+    def _timeline_item(self, entry, zone):
+        when = entry.start.astimezone(zone).strftime("%H:%M:%S %Z %z")
+        if entry.end:
+            when += " – " + entry.end.astimezone(zone).strftime("%H:%M:%S %Z %z")
+        context = (
+            f"{when} · {entry.precision} · {entry.source_label} · {self.device(entry.device_id)}"
+        )
+        item = QListWidgetItem(f"{entry.label}\n{context}\n{entry.detail}")
+        short_time = entry.start.astimezone(zone).strftime("%H:%M:%S")
+        present_item(
+            item,
+            entry.label,
+            f"{short_time} · {dict(SOURCES).get(entry.kind, entry.source_label)} · {self.device(entry.device_id)}",
+        )
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, item.text())
+        item.setData(Qt.ItemDataRole.UserRole, entry)
+        return item
+
     def _timeline_selection_changed(self, *_):
         item = self.timeline.currentItem()
         self.timeline_detail.setPlainText(item.text() if item else "")
@@ -774,14 +923,19 @@ class DayReplayPanel(QGroupBox):
 
     def render_route(self, zone):
         self.features, latest = self.projection.routes_through(self.cursor)
+        self._on_track = bool(latest) and precise_gps(latest[1])
+        trail = track_between(self.tracks, self.cursor, self.cursor) if self._on_track else []
         if latest:
             _, sample, source = latest
+            # The street map glides between two positions only along one recorded line.
+            joined = self._track_at(sample.recorded_at) if self._on_track else None
             self.features["features"].append(
                 {
                     "type": "Feature",
                     "properties": {
-                        "color": 0,
+                        "color": sample.recorded_at.astimezone(zone).weekday(),
                         "current": True,
+                        "joined": joined is not None and joined == self._map_joined,
                         "approximate": not precise_gps(sample),
                         "accuracy_m": sample.accuracy_m,
                         "uncertainty_zoom0": sample.accuracy_m
@@ -793,6 +947,7 @@ class DayReplayPanel(QGroupBox):
                     },
                 }
             )
+            self._map_joined = joined
             age = max(0, (self.cursor - sample.recorded_at).total_seconds())
             quality = (
                 "Last observed GPS position"
@@ -814,13 +969,25 @@ class DayReplayPanel(QGroupBox):
                 f"{sample.latitude:.6f}, {sample.longitude:.6f} · ±{sample.accuracy_m:g} m"
             )
         else:
+            self._map_joined = None
             self.position.setText("No location observations reached by this cursor.")
         self.preview.set_features(self.features)
+        self.preview.set_trail(trail)
         if self.browser:
             if self.map_allowed():
-                self.browser.set_route(self.features, fit=True)
+                self.browser.set_route(self.features)
             else:
                 self.stop_map()
+
+    def _track_at(self, moment):
+        return next(
+            (
+                index
+                for index, (times, _) in enumerate(self.tracks)
+                if times[0] <= moment <= times[-1]
+            ),
+            None,
+        )
 
     def export_allowed(self):
         return bool(
@@ -927,7 +1094,9 @@ class DayReplayPanel(QGroupBox):
             self, allowed=self.map_allowed, position=MapPosition(), features=[]
         )
         self.browser.setMinimumHeight(80)
-        self.browser.set_route(self.features, fit=True)
+        # Frame the whole day once; playing then never moves or zooms the map by itself.
+        self.browser.set_route(self.preview.extent or self.features, fit=True)
+        self.browser.set_route(self.features)
         self.browser.status_changed.connect(self.map_status.setText)
         self.map_layout.addWidget(self.browser)
         self._show_online_map(True)
@@ -949,7 +1118,10 @@ class DayReplayPanel(QGroupBox):
         self.cancel_export()
         self.pause()
         self.stop_map()
+        self.scrub_timer.stop()
         self.projection, self.cursor = None, None
+        self.tracks, self._rendered = (), None
+        self._on_track, self._map_joined = False, None
         self.device_labels.clear()
         self.timeline_signature = None
         self.features = {"type": "FeatureCollection", "features": []}
@@ -995,6 +1167,7 @@ class DayReplayPanel(QGroupBox):
             self.clear()
 
     def hideEvent(self, event):
+        self.day_timeline.dragging = False
         self.cancel_export()
         self.pause()
         self.stop_map()

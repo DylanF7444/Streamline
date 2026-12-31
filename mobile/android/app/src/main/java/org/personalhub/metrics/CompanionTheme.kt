@@ -8,11 +8,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+
+private val destinations = listOf("Today", "Screen time", "Listening", "Travel", "Settings")
+
+/** The page already on screen, so the next one can arrive from its own side. */
+private class ShownPage(var index: Int, var direction: Int = 0)
 
 /** Presentation only: choosing a destination never enables a collector or transfer. */
 @Composable
@@ -51,16 +58,28 @@ fun CompanionWorkspace(
 ) {
     val scroll = rememberScrollState()
     LaunchedEffect(selected) { scroll.scrollTo(0) }
+    val index = destinations.indexOf(selected)
+    val page = remember { ShownPage(index) }
+    if (page.index != index) {
+        page.direction = CompanionMotion.direction(page.index, index)
+        page.index = index
+    }
+    val shown = rememberReveal(selected, CompanionMotion.ENTER_MILLIS)
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Column(
                 Modifier.weight(1f).fillMaxWidth()
+                    // On the viewport, not the scrolled page, so the layer stays screen-sized.
+                    .graphicsLayer {
+                        alpha = shown.value
+                        translationX = (1f - shown.value) * page.direction * 24.dp.toPx()
+                    }
                     .verticalScroll(scroll).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 content = content,
             )
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                listOf("Today", "Screen time", "Listening", "Travel", "Settings").forEachIndexed { index, name ->
+                destinations.forEachIndexed { index, name ->
                     NavigationBarItem(
                         selected = selected == name,
                         onClick = { onSelect(name) },

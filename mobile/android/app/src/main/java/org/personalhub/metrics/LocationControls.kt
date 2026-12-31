@@ -63,7 +63,7 @@ fun LocationControls(
     TextButton(onClick = { settings = !settings }) {
         Text(if (settings) "Hide travel settings" else "Travel recording, export and privacy")
     }
-    if (settings) {
+    Disclosure(settings) {
         Text("Enable Share phone travel history in Settings → Direct shared-folder upload. On each PC, enable precise travel sharing in Device sync. No device registration is needed.")
         ToggleRow(adaptive, available, "Adaptive sampling (less often while stationary)") {
             adaptive = it

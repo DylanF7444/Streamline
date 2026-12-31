@@ -19,6 +19,11 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.motion_widgets import (
+    SectionMotion,
+    SlidingIndicator,
+    checked_button_locator,
+)
 
 
 class ModeSwitch(QWidget):
@@ -42,6 +47,9 @@ class ModeSwitch(QWidget):
             button.clicked.connect(lambda _checked=False, mode=name: self._request_mode(mode))
             layout.addWidget(button, 1)
             self.buttons[name] = button
+        self.indicator = SlidingIndicator(
+            self, checked_button_locator(self, lambda: self.buttons.values())
+        )
         selector.currentTextChanged.connect(self.set_mode)
         selector.hide()
         self.set_mode(selector.currentText())
@@ -55,6 +63,7 @@ class ModeSwitch(QWidget):
         for mode, button in self.buttons.items():
             with QSignalBlocker(button):
                 button.setChecked(mode == name)
+        self.indicator.follow()
 
 
 class WorkspaceSections(QWidget):
@@ -85,6 +94,10 @@ class WorkspaceSections(QWidget):
         self.layout_root.addWidget(self.bar)
         self.pages = QStackedWidget(self)
         self.layout_root.addWidget(self.pages, 1)
+        self.indicator = SlidingIndicator(
+            self.bar, checked_button_locator(self.bar, lambda: self.buttons.values())
+        )
+        self.motion = SectionMotion(self.pages)
 
     def add_section(self, key: str, title: str) -> QVBoxLayout:
         content = QWidget()
@@ -138,6 +151,7 @@ class WorkspaceSections(QWidget):
         selected = self._keys[index]
         for key, button in self.buttons.items():
             button.setChecked(key == selected)
+        self.indicator.follow()
         self.changed.emit(selected)
 
     def resizeEvent(self, event) -> None:

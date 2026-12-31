@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from personal_hub.screen_time.charts import UsageSlice, usage_slices
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.motion import Morph
 
 _COLORS = ("#72c9b5", "#83b6ed", "#d9a2e8", "#e9ba78", "#ef929e", "#a8cb79", "#98a6ed", "#a3adb8")
 
@@ -36,9 +37,11 @@ class UsageChartCanvas(QWidget):
         super().__init__(parent)
         self.slices: tuple[UsageSlice, ...] = ()
         self.chart_type = "Pie"
+        self.shares = Morph(self)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_data(self, slices, chart_type):
+        changed = (slices, chart_type) != (self.slices, self.chart_type)
         self.slices, self.chart_type = slices, chart_type
         self.setFixedHeight(
             max(190, len(slices) * (self.fontMetrics().lineSpacing() + 14))
@@ -46,6 +49,9 @@ class UsageChartCanvas(QWidget):
             else 210
         )
         self.setVisible(bool(slices))
+        if changed:
+            total = sum(item.seconds for item in slices)
+            self.shares.move_to({item.label: item.seconds / total for item in slices})
         self.update()
 
     def paintEvent(self, event):
@@ -59,9 +65,12 @@ class UsageChartCanvas(QWidget):
             diameter = min(self.width() - 16, self.height() - 16)
             circle = QRectF((self.width() - diameter) / 2, 8, diameter, diameter)
             angle = 90 * 16
-            remaining = 360 * 16
+            # The first pie sweeps open; later ones keep a full circle while shares move.
+            shown = sum(self.shares.value(item.label) for item in self.slices) or 1
+            full = 360 * 16 * (self.shares.progress if self.shares.first else 1)
+            remaining = round(full)
             for index, item in enumerate(self.slices):
-                span = round(item.seconds / total * 360 * 16)
+                span = round(self.shares.value(item.label) / shown * full)
                 span = min(remaining, span) if index < len(self.slices) - 1 else remaining
                 painter.setBrush(QColor(_COLORS[index]))
                 painter.drawPie(circle, angle, span)
@@ -69,7 +78,8 @@ class UsageChartCanvas(QWidget):
                 remaining -= span
         else:
             row_height = self.height() / len(self.slices)
-            largest = max(item.seconds for item in self.slices)
+            # A bar keeps the length its share has at this moment, against the final scale.
+            largest = max(item.seconds for item in self.slices) / total
             metrics = painter.fontMetrics()
             name_width = self.width() * 0.35
             value_width = metrics.horizontalAdvance("100.0%") + 12
@@ -90,7 +100,7 @@ class UsageChartCanvas(QWidget):
                     QRectF(
                         name_width,
                         y + row_height * 0.25,
-                        max(1, bar_width * item.seconds / largest),
+                        max(1, min(bar_width, bar_width * self.shares.value(item.label) / largest)),
                         row_height * 0.5,
                     ),
                     3,

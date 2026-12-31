@@ -6,10 +6,12 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
+from personal_hub.ui.desktop.motion import Morph
 from personal_hub.ui.desktop.screen_time_widgets import (
     action,
     clear_table,
     quiet_table,
+    rolling_label,
     text_label,
 )
 
@@ -27,6 +29,7 @@ class HourlyBars(QWidget):
         super().__init__()
         self.noun = noun
         self.values = ()
+        self.bars = Morph(self)
         self.hovered = -1
         self.setMouseTracking(True)
         self.setAccessibleName(f"{noun.capitalize()} counts by hour of day")
@@ -50,6 +53,8 @@ class HourlyBars(QWidget):
         self.setAccessibleDescription(
             "; ".join(self.describe(hour) for hour, value in enumerate(values) if value)
         )
+        maximum = max((1, *values))
+        self.bars.move_to({hour: value / maximum for hour, value in enumerate(values)})
         self.update()
 
     def clear(self):
@@ -103,7 +108,7 @@ class HourlyBars(QWidget):
         for hour, value in enumerate(self.values):
             x = hour * column + (column - bar) / 2
             if value:
-                height = max(3.0, room * value / maximum)
+                height = max(3.0, room * self.bars.value(hour))
                 radius = min(4.0, bar / 2, height)
                 shape = QPainterPath()
                 shape.moveTo(x, baseline)
@@ -145,7 +150,7 @@ class UsageEventsPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        self.total = text_label()
+        self.total = rolling_label()
         self.total.setObjectName("usageEventsTotal")
         font = self.total.font()
         font.setPointSizeF(font.pointSizeF() * 2)

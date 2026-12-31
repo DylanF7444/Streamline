@@ -5,6 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
 
+from personal_hub.ui.desktop.motion_widgets import RollingLabel
+
 
 class HomeSummary(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -28,7 +30,7 @@ class HomeSummary(QWidget):
             label = QLabel(title)
             label.setObjectName("homeSummaryLabel")
             label.setWordWrap(True)
-            value = QLabel("—")
+            value = RollingLabel("—")
             value.setObjectName("homeSummaryValue")
             value.setTextFormat(Qt.TextFormat.PlainText)
             value.setAccessibleName(title)

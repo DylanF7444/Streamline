@@ -139,7 +139,7 @@ fun ScreenTimeControls(
         Text(if (expanded) "Hide screen time history" else "Review screen time and privacy")
     }
     Text("To share app usage, unlocks and app switches, enable Share phone app usage under Settings → Direct shared-folder upload. Each PC receives it through its shared-folder usage category.")
-    if (expanded) {
+    Disclosure(expanded) {
         Text("App timezone: ${zone.id} (change in Settings)")
         Text("Saved totals keep their original reporting timezone. New collection uses the selected timezone.")
         Text(

@@ -126,7 +126,8 @@ def test_disabling_motion_stops_active_transition_and_future_navigation(qtbot):
     assert window.page_transition.animation.state() == QAbstractAnimation.State.Running
     window.set_reduced_motion(True)
     assert window.page_transition.animation.state() == QAbstractAnimation.State.Stopped
-    assert window.page_transition.effect.opacity() == 1.0
+    assert window.page_transition.cover.isHidden()
+    assert window.page_transition.cover.picture is None
     window.show_destination("Calendar")
     assert window.page_transition.animation.state() == QAbstractAnimation.State.Stopped
 

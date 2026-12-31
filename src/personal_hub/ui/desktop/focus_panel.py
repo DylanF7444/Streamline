@@ -1,7 +1,65 @@
 """Presentation-only controls for explicitly started task timers."""
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QPainter, QPalette, QPen
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+)
+
+from personal_hub.ui.desktop.motion import MOVE_MS, STANDARD, Tween
+
+
+class FocusRing(QProgressBar):
+    """The same progress value and accessibility, drawn as a ring beside the clock.
+
+    It steps once a second with the clock; only a jump, such as resuming, is eased.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setRange(0, 1000)
+        self.setTextVisible(False)
+        self.setFixedSize(self.sizeHint())
+        self.paused = False
+        self._from = 0.0
+        self._shown = 0.0
+        self._tween = Tween(self, duration=MOVE_MS, curve=STANDARD)
+
+    def sizeHint(self):  # noqa: N802 - Qt API
+        return QSize(56, 56)
+
+    def set_progress(self, value, *, paused):
+        self.paused = paused
+        previous, self._from = self.value(), self._shown
+        self.setValue(value)
+        if abs(value - previous) > 5:
+            self._tween.play()
+        self.update()
+
+    def paintEvent(self, _event):  # noqa: N802 - Qt API
+        progress = self._tween.progress
+        self._shown = self._from + (self.value() - self._from) * progress
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        area = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        track = self.palette().color(QPalette.ColorRole.Text)
+        track.setAlpha(45)
+        pen = QPen(track, 6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawEllipse(area)
+        if self._shown > 0:
+            color = self.palette().color(QPalette.ColorRole.Highlight)
+            color.setAlpha(120 if self.paused else 255)
+            pen.setColor(color)
+            painter.setPen(pen)
+            painter.drawArc(area, 90 * 16, round(-360 * 16 * self._shown / self.maximum()))
 
 
 class FocusPanel(QFrame):
@@ -21,11 +79,15 @@ class FocusPanel(QFrame):
         self.clock.setObjectName("focusClock")
         self.clock.setAccessibleName("Task timer remaining time")
         self.clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.clock)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1000)
+        self.progress = FocusRing()
         self.progress.setAccessibleName("Task time progress")
-        layout.addWidget(self.progress)
+        time = QHBoxLayout()
+        time.setSpacing(16)
+        time.addStretch(1)
+        time.addWidget(self.progress)
+        time.addWidget(self.clock)
+        time.addStretch(1)
+        layout.addLayout(time)
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -74,7 +136,10 @@ class FocusPanel(QFrame):
             return
         self.task_id = state.task_id
         self.title.setText(state.title)
-        self.progress.setValue(min(1000, state.elapsed_seconds * 1000 // state.target_seconds))
+        self.progress.set_progress(
+            min(1000, state.elapsed_seconds * 1000 // state.target_seconds),
+            paused=not state.running,
+        )
         remaining = max(0, state.target_seconds - state.elapsed_seconds)
         clock = f"{remaining // 3600:02}:{remaining // 60 % 60:02}:{remaining % 60:02}"
         self.clock.setText(clock)

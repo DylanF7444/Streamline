@@ -44,6 +44,8 @@ from personal_hub.ui.desktop.controls import (
     WheelSafeDateEdit,
 )
 from personal_hub.ui.desktop.database_access import try_database_access
+from personal_hub.ui.desktop.motion import Tween
+from personal_hub.ui.desktop.motion_widgets import animate_tabs
 from personal_hub.ui.desktop.readable import SummaryCards
 from personal_hub.ui.desktop.status_label import StatusLabel
 from personal_hub.ui.desktop.tables import set_readonly_rows
@@ -123,11 +125,23 @@ class Trend(QWidget):
     def __init__(self):
         super().__init__()
         self.points = []
+        self.draw_in = Tween(self)
         self.setMinimumHeight(120)
         self.setAccessibleName("Metric trend; exact daily values are listed below")
 
+    def set_points(self, points):
+        points = list(points)
+        changed, self.points = points != self.points, points
+        if changed and any(point is not None for point in points):
+            self.draw_in.play()
+        elif not points:
+            self.draw_in.finish()
+        self.update()
+
     def paintEvent(self, event):
         painter = QPainter(self)
+        if self.draw_in.active:
+            painter.setClipRect(0, 0, round(self.width() * self.draw_in.progress), self.height())
         painter.setPen(QPen(self.palette().highlight().color(), 2))
         values = [p for p in self.points if p is not None]
         if not values:
@@ -222,6 +236,7 @@ class MetricsPage(QWidget):
         self.section_choice.currentIndexChanged.connect(self.tabs.setCurrentIndex)
         self.tabs.currentChanged.connect(self.section_choice.setCurrentIndex)
         layout.addWidget(self.tabs, 1)
+        animate_tabs(self.tabs)
         overview = self.tab("Overview")
         self.metric_choice = WheelSafeComboBox()
         self.source = WheelSafeComboBox()
@@ -487,8 +502,7 @@ class MetricsPage(QWidget):
             self.summary.clear()
             self.values.clear()
             self.status.clear()
-            self.trend.points = []
-            self.trend.update()
+            self.trend.set_points([])
             self.folder_status.clear()
             for combo in (self.metric_choice, self.source):
                 with QSignalBlocker(combo):
@@ -592,8 +606,7 @@ class MetricsPage(QWidget):
         if end < start:
             self.summary.setText("Choose an end date on or after the start date.")
             self.values.clear()
-            self.trend.points = []
-            self.trend.update()
+            self.trend.set_points([])
             return
         summary = repo.summary(metric, start, end, chosen)
         self.summary.setText(
@@ -637,8 +650,7 @@ class MetricsPage(QWidget):
             for _, r in records
         ]
         self.values.set_rows(daily, detail)
-        self.trend.points = points
-        self.trend.update()
+        self.trend.set_points(points)
         cards = self.controller.settings_repository.get("metrics.daily_cards", [])
         with QSignalBlocker(self.card):
             self.card.setChecked(metric in cards)

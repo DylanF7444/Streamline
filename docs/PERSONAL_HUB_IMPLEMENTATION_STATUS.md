@@ -1,5 +1,42 @@
 # Personal Hub implementation status
 
+## Animations across the app, with a smoother Day Replay — January 1, 2027
+
+At the user's request, every feature was compared with online animation examples and given short,
+shared motion. [The motion plan](PERSONAL_HUB_MOTION_PLAN.md) lists the references, rules, choices
+per feature and measured results.
+
+- **Foundation:** `motion.py` and `motion_widgets.py` hold one set of timings (120–380 ms) and one
+  switch. Motion is off when **Enable animations** or the Windows animation setting is off. Input
+  reaches the finished page during an animation. Masking and lock end every animation, drop its
+  pictures and are never animated.
+- **App:** sliding navigation and tab markers, directional Calendar and section changes, list rows
+  that glide, a strike line on completed tasks, rolling totals, a focus ring, growing charts,
+  routes that draw in, and a cross-fade between themes.
+- **Day Replay:** the playhead and route marker move on every display frame; numbers, tables and
+  records still refresh about four times a second. Hours ahead are dimmed, current records are
+  outlined, the playhead shows its time, and hovering shows a time before a click. The marker
+  never moves through a recording gap. The street map frames the day once instead of re-centering
+  on every update. A playback frame costs 0.6 ms instead of 19.8 ms on a synthetic busy day.
+- **Android companion:** pages arrive from their own side, the step total counts up, timelines and
+  hourly bars draw in once per day, and Show / Hide sections open and close. It follows the
+  phone's own animation setting.
+
+No stored data, sync, network, schema or wire format changed.
+
+Checks: every test file, run in parallel processes, gave **1,167 passed and 4 failed**. The four
+are the date-dependent failures in the files listed in the next entry; they also fail on unchanged
+commit `67e31a5`. `node --test tests/travel_map.test.cjs` passes (5). `ruff check`,
+`ruff format --check`, documentation and import checks pass. Android JVM tests, lint and debug
+assembly pass. All **82** device tests pass on a Pixel 10 emulator, run one class at a time, and
+10 UI tests pass again with system animations off. An earlier emulator run was killed when the
+emulator ran out of memory. The desktop was checked in off-screen renders with synthetic data in
+the dark, light and high-contrast themes, not in the running app with real records.
+
+Not done: nothing ran on the user's phone, and no installer or APK was published. The companion
+stays **0.14.1 (38)**; raise it for the next distributed update. The street map's motion was only
+checked with a simulated map.
+
 ## Day Replay on one screen with fixed day statistics — January 1, 2027
 
 At the user's request, Day Replay fits one screen and the day's statistics stay in place. The

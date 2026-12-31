@@ -33,6 +33,11 @@ def frame_cursors(projection, count):
     return tuple(moments)
 
 
+def _toward_background(color, share=0.62):
+    parts = zip(bytes.fromhex(color[1:]), bytes.fromhex("111827"), strict=True)
+    return tuple(round(front + (back - front) * share) for front, back in parts)
+
+
 def draw_day_stats(draw, projection, cursor, font):
     """Render the same selected sources as the native replay, with explicit display bounds."""
     kinds = {
@@ -104,6 +109,8 @@ def draw_day_stats(draw, projection, cursor, font):
         when = projection.lower + (projection.upper - projection.lower) * fraction
         line(x - 22, 363, "24:00" if fraction == 1 else when.astimezone(zone).strftime("%H:%M"), 65)
         draw.line((x, top, x, 624), fill="#29384e")
+    now = left + (cursor - projection.lower).total_seconds() / length * width
+    ahead = {kind: _toward_background(color) for kind, color in colors.items()}
     lanes = {}
     for record in projection.timed_items:
         if record.kind in kinds:
@@ -120,9 +127,20 @@ def draw_day_stats(draw, projection, cursor, font):
                 left
                 + ((record.end or record.start) - projection.lower).total_seconds() / length * width
             )
-            draw.rounded_rectangle((x, y + 3, max(x + 2, end), y + 21), radius=2, fill=colors[kind])
-    x = left + (cursor - projection.lower).total_seconds() / length * width
+            # Hours still ahead of the cursor step back, as in the app.
+            for low, high, color in (
+                (x, min(end, now), colors[kind]),
+                (max(x, now), end, ahead[kind]),
+            ):
+                if high > low or (low == x and high == end):
+                    draw.rounded_rectangle(
+                        (low, y + 3, max(low + 2, high), y + 21), radius=2, fill=color
+                    )
+    x = now
     draw.line((x, top - 4, x, 624), fill="#f8fafc", width=2)
+    label = f"{cursor.astimezone(zone):%H:%M}" if cursor < projection.upper else "24:00"
+    draw.rounded_rectangle((x - 28, 362, x + 28, 385), radius=5, fill="#f8fafc")
+    draw.text((x, 373), label, fill="#111827", font=font, anchor="mm")
     line(
         28,
         627,

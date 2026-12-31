@@ -29,6 +29,18 @@ def fake_foreground_usage(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def allow_motion(qapp, monkeypatch):
+    """Motion is process-wide, and must not follow the machine that runs the tests."""
+    from personal_hub.ui.desktop import application, motion
+
+    monkeypatch.setattr(application, "system_allows_motion", lambda: True)
+    yield
+    motion.MOTION.settle()
+    motion.MOTION.set_reduced(False)
+    motion.MOTION.set_system_reduced(False)
+
+
+@pytest.fixture(autouse=True)
 def isolate_ui_surfaces(qapp, monkeypatch):
     from personal_hub import lifecycle
 

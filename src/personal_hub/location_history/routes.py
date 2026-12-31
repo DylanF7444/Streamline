@@ -1,6 +1,7 @@
 """Local route projections. Gaps, dates, sessions and poor fixes never imply travel."""
 
 import math
+from bisect import bisect_right
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -172,15 +173,8 @@ def review_route_features(records, timezone, *, smooth=True):
     return features, distance
 
 
-def route_features(
-    records, timezone, *, smooth=False, prefer_gps=False, gps_only=False, max_gap_seconds=60
-):
-    """At most 20,000 points, split at minute gaps, coarse fixes, dates and pauses."""
-    if len(records) > 20_000:
-        raise ValueError("select a smaller location range")
-    if max_gap_seconds not in {60, 180} or (smooth and max_gap_seconds != 60):
-        raise ValueError("smoothing uses observed minute gaps; road candidates allow three minutes")
-    zone = ZoneInfo(timezone)
+def _route_segments(records, zone, *, prefer_gps, gps_only, max_gap_seconds):
+    """Runs of fixes that one line may join."""
     if gps_only:
         # Ignore network centroids entirely, including ones isolated by an impossible
         # provider jump. Poor GPS remains a barrier; omitted fixes never bridge time gaps.
@@ -196,7 +190,7 @@ def route_features(
         segments = [s for group in groups for s in _segments(group, zone, max_gap_seconds)]
     else:
         segments = _segments(records, zone, max_gap_seconds)
-    if smooth or prefer_gps:
+    if prefer_gps:
         # Split first to preserve every existing pause/coarse-fix barrier. Split again
         # after selection so removing network estimates never bridges a longer GPS gap.
         segments = [
@@ -204,6 +198,25 @@ def route_features(
             for points in segments
             for selected in _segments(_prefer_gps(points), zone, max_gap_seconds)
         ]
+    return segments
+
+
+def route_features(
+    records, timezone, *, smooth=False, prefer_gps=False, gps_only=False, max_gap_seconds=60
+):
+    """At most 20,000 points, split at minute gaps, coarse fixes, dates and pauses."""
+    if len(records) > 20_000:
+        raise ValueError("select a smaller location range")
+    if max_gap_seconds not in {60, 180} or (smooth and max_gap_seconds != 60):
+        raise ValueError("smoothing uses observed minute gaps; road candidates allow three minutes")
+    segments = _route_segments(
+        records,
+        ZoneInfo(timezone),
+        prefer_gps=smooth or prefer_gps,
+        gps_only=gps_only,
+        max_gap_seconds=max_gap_seconds,
+    )
+    zone = ZoneInfo(timezone)
     distance = 0.0
     for points in segments:
         for previous, record in zip(points, points[1:], strict=False):
@@ -237,3 +250,37 @@ def route_features(
             }
         )
     return {"type": "FeatureCollection", "features": features}, distance
+
+
+def route_tracks(records, timezone):
+    """The joined precise fixes of a day as (times, display coordinates), oldest first."""
+
+    segments = _route_segments(
+        records, ZoneInfo(timezone), prefer_gps=True, gps_only=True, max_gap_seconds=60
+    )
+    return tuple(
+        (tuple(p.recorded_at for p in points), _display_coordinates(points))
+        for points in segments
+        if len(points) > 1
+    )
+
+
+def track_between(tracks, since, moment):
+    """The path from the last fix before ``since`` to a position at ``moment``.
+
+    The end lies on the line that joins two recorded fixes. Outside such a line the
+    result is empty, so nothing is shown moving through a gap.
+    """
+
+    joined = next((t for t in reversed(tracks) if t[0][0] <= moment <= t[0][-1]), None)
+    if joined is None:
+        return []
+    times, coordinates = joined
+    index = min(bisect_right(times, moment), len(times) - 1)
+    first = min(max(0, bisect_right(times, since) - 1), index - 1)
+    fraction = (moment - times[index - 1]) / (times[index] - times[index - 1])
+    (left, bottom), (right, top) = coordinates[index - 1], coordinates[index]
+    return [
+        *coordinates[first:index],
+        [left + (right - left) * fraction, bottom + (top - bottom) * fraction],
+    ]

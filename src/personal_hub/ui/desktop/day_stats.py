@@ -3,8 +3,8 @@
 from html import escape
 from typing import NamedTuple
 
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QPainter, QPalette
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -54,6 +54,7 @@ class StatRow(NamedTuple):
     day: str
     status: str = ""
     detail: str = ""
+    share: float | None = None  # How much of the whole day's value the cursor has reached.
 
     @property
     def unrecorded(self):
@@ -99,6 +100,7 @@ class StatGrid(QWidget):
             self._build(rows)
             self._structure = structure
         self.rows = rows
+        self.update()
         for row, (name, cursor, day) in zip(rows, self.values, strict=True):
             for label, value in ((cursor, row.cursor), (day, row.day)):
                 if label.text() != value:
@@ -141,6 +143,22 @@ class StatGrid(QWidget):
                     self.grid.addWidget(status, line, 0, 1, 3)
             line += 1
             self.values.append((name, cursor, day))
+
+    def paintEvent(self, event):
+        """A quiet bar behind each value fills as the replay reaches it."""
+
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        color = self.palette().color(QPalette.ColorRole.Highlight)
+        color.setAlpha(48)
+        painter.setBrush(color)
+        for row, (name, _, day) in zip(self.rows, self.values, strict=True):
+            if row.share and not row.unrecorded:
+                area = QRectF(name.geometry() | day.geometry()).adjusted(-3, 0, 3, 0)
+                area.setWidth(max(4.0, area.width() * min(1.0, row.share)))
+                painter.drawRoundedRect(area, 3, 3)
 
     def _remove(self):
         while item := self.grid.takeAt(0):

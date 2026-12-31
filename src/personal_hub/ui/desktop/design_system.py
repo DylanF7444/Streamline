@@ -64,6 +64,7 @@ QTabBar::tab {{
     color: {muted}; padding: 7px 12px; margin-right: 3px;
 }}
 QTabBar::tab:selected {{ background: {selected}; border-color: {border}; color: {text}; }}
+#motionIndicator {{ background: {accent}; border-radius: 1px; }}
 QTableView {{ gridline-color: {border}; background: {surface}; }}
 QHeaderView::section {{
     background: {background}; color: {muted}; border: 0;

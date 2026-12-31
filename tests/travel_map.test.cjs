@@ -15,7 +15,11 @@ function renderer() {
         getLayer() { return null; },
         fitBounds(bounds, options) { this.fit = {bounds, options}; },
     };
+    let frame = null, clock = 0;
     const context = {
+        performance: {now: () => clock},
+        requestAnimationFrame: callback => { frame = callback; return 1; },
+        cancelAnimationFrame: () => { frame = null; },
         window: {}, qt: {webChannelTransport: {}},
         QWebChannel: function (_, callback) {
             callback({objects: {hub: {resourceReady: {connect() {}}, loaded() {}, mapStatus() {}, pick: (...args) => picks.push(args)}}});
@@ -27,7 +31,8 @@ function renderer() {
         document: {getElementById: () => ({textContent: ''})},
     };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/personal_hub/ui/desktop/map_assets/map.js'), 'utf8'), context);
-    return {window: context.window, map, sources, layers, picks, load: () => handlers.load(),
+    const advance = now => { clock = now; const run = frame; frame = null; if (run) run(now); };
+    return {frame: advance, waiting: () => (frame ? 1 : 0), window: context.window, map, sources, layers, picks, load: () => handlers.load(),
         click: () => handlers.click({point: {}, lngLat: {lat: 41.88, lng: -87.63}})};
 }
 
@@ -72,4 +77,49 @@ test('travel review disables place creation clicks while Places preserves them',
     places.load();
     await places.click();
     assert.equal(places.picks.length, 1);
+});
+
+const point = (coordinates, joined) => ({type: 'Feature',
+    properties: {current: true, joined, color: 1}, geometry: {type: 'Point', coordinates}});
+
+test('playback fits the day once and never refits the map', () => {
+    const view = renderer();
+    view.window.startMap({latitude: 20, longitude: 0, zoom: 2});
+    view.load();
+    view.window.setTravel(route(), true);
+    assert.ok(view.map.fit);
+    view.map.fit = null;
+    const later = route();
+    later.features.push(point([-87.62, 41.89], false));
+    view.window.setTravel(later, false, false, true);
+    assert.equal(view.map.fit, null);
+    assert.equal(view.sources.get('travel').data.features.length, 1);
+    assert.equal(view.sources.get('travel-marker').data.features.length, 1);
+});
+
+test('marker glides along a joined line, jumps over gaps and without motion', () => {
+    const view = renderer();
+    view.window.startMap({latitude: 20, longitude: 0, zoom: 2});
+    view.load();
+    const at = () => Array.from(view.sources.get('travel-marker').data.features[0].geometry.coordinates);
+    const move = (coordinates, joined, animate) => view.window.setTravel(
+        {type: 'FeatureCollection', features: [point(coordinates, joined)]}, false, false, animate);
+    move([0, 0], false, true);
+    assert.deepEqual(at(), [0, 0]);
+    move([10, 20], true, true);
+    assert.deepEqual(at(), [0, 0]);
+    view.frame(120);
+    assert.deepEqual(at(), [5, 10]);
+    view.frame(240);
+    assert.deepEqual(at(), [10, 20]);
+    assert.equal(view.waiting(), 0);
+    move([50, 50], false, true);
+    assert.deepEqual(at(), [50, 50]);
+    move([60, 60], true, false);
+    assert.deepEqual(at(), [60, 60]);
+    // Hiding the route in the middle of a glide leaves no marker behind.
+    move([70, 70], true, true);
+    view.window.setTravel({type: 'FeatureCollection', features: []});
+    assert.equal(view.waiting(), 0);
+    assert.equal(view.sources.get('travel-marker').data.features.length, 0);
 });

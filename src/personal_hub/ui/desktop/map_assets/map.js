@@ -2,7 +2,7 @@
 "use strict";
 let hub, map, sequence = 0, features = [], pending = new Map();
 const empty = {type: "FeatureCollection", features: []};
-let travel = empty, fitTravel = false, travelReview = false;
+let travel = empty, fitTravel = null, travelReview = false, marker = null, markerFrame = 0;
 new QWebChannel(qt.webChannelTransport, channel => {
     hub = channel.objects.hub;
     hub.resourceReady.connect((id, encoded, error) => {
@@ -58,14 +58,14 @@ window.startMap = position => {
                 "circle-stroke-color": "#fff", "circle-stroke-width": 2}});
         window.setPlaces(features);
         map.addSource("travel", {type: "geojson", data: empty});
+        map.addSource("travel-marker", {type: "geojson", data: empty});
         const travelColor = ["match", ["get", "color"], 0, "#58bfa5", 1, "#62a6ef",
             2, "#e6a45d", 3, "#bf87e8", 4, "#ef7991", 5, "#a4b857", "#7bc8da"];
         map.addLayer({id: "travel-lines", type: "line", source: "travel",
             filter: ["==", ["geometry-type"], "LineString"],
             paint: {"line-color": travelColor, "line-width": 4, "line-opacity": 0.9}});
-        map.addLayer({id: "travel-uncertainty", type: "circle", source: "travel",
-            filter: ["all", ["==", ["geometry-type"], "Point"],
-                ["==", ["get", "current"], true], ["==", ["get", "approximate"], true]],
+        map.addLayer({id: "travel-uncertainty", type: "circle", source: "travel-marker",
+            filter: ["==", ["get", "approximate"], true],
             paint: {"circle-color": "#64748b", "circle-opacity": 0.15,
                 "circle-stroke-color": "#64748b", "circle-stroke-width": 1,
                 "circle-radius": ["interpolate", ["exponential", 2], ["zoom"],
@@ -73,9 +73,12 @@ window.startMap = position => {
                     20, ["*", 1048576, ["get", "uncertainty_zoom0"]]]}});
         map.addLayer({id: "travel-points", type: "circle", source: "travel",
             filter: ["==", ["geometry-type"], "Point"],
-            paint: {"circle-color": ["case", ["boolean", ["get", "approximate"], false], "#64748b", travelColor], "circle-radius": ["case", ["boolean", ["get", "current"], false], 9, 5],
+            paint: {"circle-color": ["case", ["boolean", ["get", "approximate"], false], "#64748b", travelColor], "circle-radius": 5,
                 "circle-stroke-color": "#fff", "circle-stroke-width": 1}});
-        window.setTravel(travel, fitTravel);
+        map.addLayer({id: "travel-current", type: "circle", source: "travel-marker",
+            paint: {"circle-color": ["case", ["boolean", ["get", "approximate"], false], "#64748b", travelColor], "circle-radius": 9,
+                "circle-stroke-color": "#fff", "circle-stroke-width": 2}});
+        window.setTravel(travel);
         hub.mapStatus(true);
     });
     map.on("click", async event => {
@@ -100,30 +103,55 @@ window.setPlaces = data => {
     features = data;
     if (map && map.getSource("places")) map.getSource("places").setData({type: "FeatureCollection", features});
 };
-window.goTo = position => {
-    if (map) map.jumpTo({center: [position.longitude, position.latitude], zoom: position.zoom});
+window.goTo = (position, animate = false) => {
+    const target = {center: [position.longitude, position.latitude], zoom: position.zoom};
+    if (map && animate) map.easeTo({...target, duration: 450});
+    else if (map) map.jumpTo(target);
 };
-window.setTravel = (data, fit = false, review = false) => {
+const bound = point => [point[0], Math.max(-85.051129, Math.min(85.051129, point[1]))];
+const showMarker = feature => map.getSource("travel-marker").setData(
+    {type: "FeatureCollection", features: feature ? [feature] : []});
+// The marker glides only between fixes that a recorded line joins; otherwise it jumps.
+function moveMarker(feature, animate) {
+    const from = marker && marker.geometry.coordinates;
+    cancelMarker();
+    marker = feature;
+    if (!feature || !from || !animate || !feature.properties.joined) { showMarker(feature); return; }
+    const to = feature.geometry.coordinates, began = performance.now();
+    const step = now => {
+        const part = Math.min(1, Math.max(0, (now - began) / 240));
+        marker = {...feature, geometry: {type: "Point", coordinates: [
+            from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part]}};
+        showMarker(marker);
+        markerFrame = part < 1 ? requestAnimationFrame(step) : 0;
+    };
+    markerFrame = requestAnimationFrame(step);
+}
+function cancelMarker() {
+    if (markerFrame) cancelAnimationFrame(markerFrame);
+    markerFrame = 0;
+}
+window.setTravel = (data, fit = false, review = false, animate = false) => {
     travelReview = travelReview || review;
     if (travelReview) document.getElementById("hint").textContent = "Travel history · lines join recorded fixes; gaps remain unrecorded";
-    travel = data; fitTravel = fitTravel || fit;
+    travel = data;
+    if (fit) fitTravel = data;
     if (!map || !map.getSource("travel")) return;
-    const shouldFit = fitTravel;
-    fitTravel = false;
     // Keep precise originals in native storage; Mercator cannot show the poles.
-    const bounded = JSON.parse(JSON.stringify(data));
-    const coordinates = [];
-    for (const feature of bounded.features) {
-        const points = feature.geometry.type === "Point" ? [feature.geometry.coordinates] : feature.geometry.coordinates;
-        for (const point of points) {
-            point[1] = Math.max(-85.051129, Math.min(85.051129, point[1]));
-            coordinates.push(point);
-        }
-    }
+    const bounded = {type: "FeatureCollection", features: data.features.map(feature => ({...feature,
+        geometry: {...feature.geometry, coordinates: feature.geometry.type === "Point"
+            ? bound(feature.geometry.coordinates) : feature.geometry.coordinates.map(bound)}}))};
+    const current = bounded.features.find(feature => feature.properties.current);
+    bounded.features = bounded.features.filter(feature => !feature.properties.current);
     map.getSource("travel").setData(bounded);
-    if (shouldFit && coordinates.length) {
-        const bounds = new maplibregl.LngLatBounds();
-        for (const point of coordinates) bounds.extend(point);
-        map.fitBounds(bounds, {padding: 32, maxZoom: 16, duration: 0});
+    moveMarker(current || null, animate);
+    if (!fitTravel) return;
+    const bounds = new maplibregl.LngLatBounds();
+    let found = false;
+    for (const feature of fitTravel.features) {
+        const points = feature.geometry.type === "Point" ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+        for (const point of points) { bounds.extend(bound(point)); found = true; }
     }
+    fitTravel = null;
+    if (found) map.fitBounds(bounds, {padding: 32, maxZoom: 16, duration: 0});
 };

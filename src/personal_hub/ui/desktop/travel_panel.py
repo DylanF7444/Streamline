@@ -8,7 +8,7 @@ from threading import Event
 from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QDate, QPointF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
@@ -32,83 +32,202 @@ from personal_hub.location_history.routes import (
 )
 from personal_hub.places.contracts import MapPosition
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit, WheelSafeSpinBox
+from personal_hub.ui.desktop.motion import DRAW_MS, STANDARD, Tween
 from personal_hub.ui.desktop.tables import set_readonly_rows
 
 COLORS = ("#58bfa5", "#62a6ef", "#e6a45d", "#bf87e8", "#ef7991", "#a4b857", "#7bc8da")
 
 
 class RoutePreview(QWidget):
-    """Offline coordinate overview; no provider request, tiles or inferred roads."""
+    """Offline coordinate overview; no provider request, tiles or inferred roads.
+
+    Drawn parts stay in one picture, so playback only adds what is new, plus the marker.
+    """
 
     def __init__(self):
         super().__init__()
         self.features = {"type": "FeatureCollection", "features": []}
         self.extent = None
+        self.draw_in = Tween(self, duration=DRAW_MS * 2, curve=STANDARD)
+        self._trail = ()
+        self._strokes = ()
+        self._loose = ()
+        self._bounds = None
+        self._base = self._layer = self._key = None
+        self._drawn = set()
         self.setMinimumHeight(250)
         self.setAccessibleName("Offline travel route overview. Exact coordinates are listed below.")
 
-    def set_features(self, features):
+    def set_features(self, features, *, draw=False):
+        """``draw`` lets a newly chosen route trace itself once."""
+
+        changed = features != self.features
         self.features = features
+        self._trail = ()
+        self._collect()
+        if draw and changed and self._strokes:
+            self._layer = None
+            self.draw_in.play()
+        elif not features["features"]:
+            self._base = self._layer = None
+            self.draw_in.finish()
         self.update()
 
     def set_extent(self, features=None):
         self.extent = features
+        self._base = None
+        self._collect()
         self.update()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def set_trail(self, coordinates):
+        """The path walked since the last features, ending at the marker's position."""
+
+        self._trail = tuple(coordinates)
+        self.update()
+
+    @staticmethod
+    def _parts(features):
+        for feature in features["features"]:
+            geometry, properties = feature["geometry"], feature["properties"]
+            points = geometry["coordinates"]
+            points = [points] if geometry["type"] == "Point" else points
+            yield (
+                [tuple(point) for point in points],
+                "#94a3b8" if properties.get("approximate") else COLORS[properties["color"]],
+                properties.get("current", False),
+            )
+
+    def _collect(self):
+        strokes, loose, self._current = [], [], None
+        for points, color, current in self._parts(self.features):
+            if current:
+                self._current = points[0], color
+                continue
+            part = [
+                (previous, point, color)
+                for previous, point in zip((None, *points), points, strict=False)
+            ]
+            # Smoothing still moves the newest fixes, so they are drawn over the picture.
+            settled = len(part) - 3 if self.extent and len(points) > 1 else len(part)
+            strokes += part[: max(0, settled)]
+            loose += part[max(0, settled) :]
+        self._strokes, self._loose = strokes, loose
+        source = self.extent if self.extent and self.extent["features"] else self.features
+        every = [point for points, _, _ in self._parts(source) for point in points]
+        bounds = (
+            (
+                min(p[0] for p in every),
+                max(p[0] for p in every),
+                min(p[1] for p in every),
+                max(p[1] for p in every),
+            )
+            if every
+            else None
+        )
+        if bounds != self._bounds:
+            self._bounds, self._base = bounds, None
+
+    def _place(self, point):
+        left, right, bottom, top = self._bounds
+        return QPointF(
+            30 + (point[0] - left) / max(right - left, 0.0002) * (self.width() - 60),
+            self.height()
+            - 40
+            - (point[1] - bottom) / max(top - bottom, 0.0002) * (self.height() - 70),
+        )
+
+    def _stroke(self, painter, stroke):
+        previous, point, color = stroke
+        painter.setPen(QPen(QColor(color), 3))
+        end = self._place(point)
+        if previous is not None:
+            painter.drawLine(self._place(previous), end)
+        painter.drawEllipse(end, 3, 3)
+
+    def _picture(self):
+        ratio = self.devicePixelRatioF()
+        picture = QPixmap(self.size() * ratio)
+        picture.setDevicePixelRatio(ratio)
+        picture.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(picture)
+        painter.setFont(self.font())
         painter.fillRect(self.rect(), self.palette().base())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        segments = []
-        for feature in self.features["features"]:
-            coordinates = feature["geometry"]["coordinates"]
-            if feature["geometry"]["type"] == "Point":
-                coordinates = [coordinates]
-            segments.append(
-                (
-                    coordinates,
-                    "#94a3b8"
-                    if feature["properties"].get("approximate")
-                    else COLORS[feature["properties"]["color"]],
-                    feature["properties"].get("current", False),
-                )
-            )
-        points = [p for segment, _, _ in segments for p in segment]
-        painter.setPen(self.palette().text().color())
-        if not points:
-            painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, "No recorded locations in this period"
-            )
-            return
-        extent = []
-        for feature in (self.extent or {}).get("features", []):
-            geometry = feature["geometry"]
-            extent.extend(
-                [geometry["coordinates"]]
-                if geometry["type"] == "Point"
-                else geometry["coordinates"]
-            )
-        extent = extent or points
-        left, right = min(p[0] for p in extent), max(p[0] for p in extent)
-        bottom, top = min(p[1] for p in extent), max(p[1] for p in extent)
-        xspan, yspan = max(right - left, 0.0002), max(top - bottom, 0.0002)
-        for coordinates, color, current in segments:
-            painter.setPen(QPen(QColor(color), 3))
-            previous = None
-            for lon, lat in coordinates:
-                point = QPointF(
-                    30 + (lon - left) / xspan * (self.width() - 60),
-                    self.height() - 40 - (lat - bottom) / yspan * (self.height() - 70),
-                )
-                if previous is not None:
-                    painter.drawLine(previous, point)
-                painter.drawEllipse(point, 8 if current else 3, 8 if current else 3)
-                previous = point
-        painter.setPen(self.palette().text().color())
+        text = self.palette().text().color()
+        if self.extent:
+            # The whole day's route, faintly, so the part already travelled has its context.
+            ahead = QColor(text)
+            ahead.setAlpha(70)
+            painter.setPen(QPen(ahead, 2))
+            for points, _, _ in self._parts(self.extent):
+                if len(points) > 1:
+                    painter.drawPolyline(QPolygonF([self._place(point) for point in points]))
+                else:
+                    painter.drawEllipse(self._place(points[0]), 1.5, 1.5)
+        left, right, _, top = self._bounds
+        painter.setPen(text)
         painter.drawText(8, 18, f"North ↑   {top:.4f}°")
         painter.drawText(
             8, self.height() - 8, f"{left:.4f}° to {right:.4f}° longitude · coordinate overview"
         )
+        painter.end()
+        return picture
+
+    def _update_layer(self):
+        key = (
+            self.size(),
+            self.devicePixelRatioF(),
+            self.palette().cacheKey(),
+            self.font().key(),
+        )
+        if self._base is None or key != self._key:
+            self._base, self._key, self._layer = self._picture(), key, None
+        strokes = self._strokes
+        if self.draw_in.active:
+            strokes = strokes[: round(len(strokes) * self.draw_in.progress)]
+        wanted = set(strokes)
+        if self._layer is None or not self._drawn <= wanted:
+            # Moving back in time, or another route: start from the empty overview.
+            self._layer, self._drawn = QPixmap(self._base), set()
+        if new := [stroke for stroke in strokes if stroke not in self._drawn]:
+            painter = QPainter(self._layer)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for stroke in new:
+                self._stroke(painter, stroke)
+            painter.end()
+            self._drawn = wanted
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._bounds is None or not (self.features["features"] or self.extent):
+            painter.fillRect(self.rect(), self.palette().base())
+            painter.setPen(self.palette().text().color())
+            painter.drawText(
+                self.rect(), Qt.AlignmentFlag.AlignCenter, "No recorded locations in this period"
+            )
+            return
+        self._update_layer()
+        painter.drawPixmap(0, 0, self._layer)
+        for stroke in self._loose if not self.draw_in.active else ():
+            self._stroke(painter, stroke)
+        if self._current is None:
+            return
+        point, color = self._current
+        if self._trail:
+            point = self._trail[-1]
+            painter.setPen(QPen(QColor(color), 3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolyline(QPolygonF([self._place(p) for p in self._trail]))
+        center = self._place(point)
+        halo = QColor(color)
+        halo.setAlpha(70)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(halo)
+        painter.drawEllipse(center, 13, 13)
+        painter.setPen(QPen(self.palette().text().color(), 2))
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(center, 7, 7)
 
 
 class TravelPanel(QScrollArea):
@@ -373,7 +492,7 @@ class TravelPanel(QScrollArea):
             if view == "recorded"
             else self.smoothed_features
         )
-        self.preview.set_features(self.features)
+        self.preview.set_features(self.features, draw=True)
         if self.browser and self.map_allowed():
             self.browser.set_route(self.features, fit=fit)
 

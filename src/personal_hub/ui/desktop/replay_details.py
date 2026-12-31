@@ -72,6 +72,7 @@ class ReplayCounters(StatGrid):
                     replay_value(total, definition.unit),
                     status,
                     detail,
+                    value / total if value and total else None,
                 )
             )
         rows.extend(extra)

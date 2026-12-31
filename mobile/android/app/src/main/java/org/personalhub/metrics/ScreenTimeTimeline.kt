@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,8 @@ fun ScreenTimeTimeline(context: Context, day: LocalDate, zone: ZoneId, usage: Li
         MaterialTheme.colorScheme.tertiary)
     fun appColor(app: String) = colors[Math.floorMod(app.hashCode(), colors.size)]
     val track = MaterialTheme.colorScheme.surfaceVariant
+    // The day draws in once; sessions that arrive later appear without repeating it.
+    val drawn = rememberReveal(day to shown.isNotEmpty())
     val formatter = remember { DateTimeFormatter.ofPattern("HH:mm:ss XXX") }
     Text("App timeline", style = MaterialTheme.typography.titleMedium)
     Text("00:00 – 24:00 • ${zone.id}. Blank areas have no recorded interval. Home and system screens are not listed; their time stays in the daily total.")
@@ -49,12 +52,12 @@ fun ScreenTimeTimeline(context: Context, day: LocalDate, zone: ZoneId, usage: Li
         contentDescription = "App timeline for $day. Exact recorded sessions are listed below."
     }) {
         drawRect(track)
-        shown.forEach { row ->
+        clipRect(right = size.width * drawn.value) { shown.forEach { row ->
             val left = ((row.start - start).toDouble() / (end - start)).coerceIn(0.0, 1.0)
             val right = ((row.end - start).toDouble() / (end - start)).coerceIn(0.0, 1.0)
             if (right > left) drawRect(appColor(row.app), Offset((left * size.width).toFloat(), 0f),
                 Size(((right - left) * size.width).toFloat().coerceAtLeast(1f), size.height))
-        }
+        } }
     }
     if (shown.isEmpty()) Text("No exact sessions saved for this day. Older daily totals have no timestamps.")
     shown.forEach { row ->

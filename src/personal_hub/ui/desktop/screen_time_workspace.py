@@ -20,6 +20,7 @@ from personal_hub.screen_time.categories import usage_label
 from personal_hub.screen_time.review import device_usage_summary, usage_devices
 from personal_hub.screen_time.timeline import device_timeline
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.motion_widgets import SectionMotion, animate_tab_bar
 from personal_hub.ui.desktop.screen_time_widgets import (
     CurrentPageStack,
     DayTimelineCanvas,
@@ -129,6 +130,7 @@ class ScreenTimeWorkspace:
         layout.addWidget(self.source_controls)
 
         self.stack = CurrentPageStack()
+        self.stack_motion = SectionMotion(self.stack)
         layout.addWidget(self.stack)
         layout.addStretch(1)
         review_page = QWidget()
@@ -142,10 +144,12 @@ class ScreenTimeWorkspace:
             self.tabs.addTab(title)
         self.tabs.setStyleSheet(
             "QTabBar::tab { border: none; background: transparent; padding: 8px 12px; }"
-            "QTabBar::tab:selected { background: transparent; border-bottom: 2px solid palette(highlight); font-weight: bold; }"
+            "QTabBar::tab:selected { background: transparent; font-weight: bold; }"
         )
+        self.tab_indicator = animate_tab_bar(self.tabs)
         review_layout.addWidget(self.tabs)
         self.reviews = CurrentPageStack()
+        self.review_motion = SectionMotion(self.reviews)
         review_layout.addWidget(self.reviews)
         self.app_review = UsageReview()
         self.site_review = UsageReview(website=True)

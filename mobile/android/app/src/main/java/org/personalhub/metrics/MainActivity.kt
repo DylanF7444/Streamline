@@ -221,13 +221,7 @@ class MainActivity : ComponentActivity() {
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text("TODAY", style = MaterialTheme.typography.labelLarge)
-                                    Text(
-                                        todayCount?.let {
-                                            NumberFormat.getIntegerInstance().format(it)
-                                        } ?: "—",
-                                        style = MaterialTheme.typography.displayLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                                    RollingTotal(todayCount)
                                     Text(
                                         if (todayCount == null) "No steps recorded yet"
                                         else "steps recorded",
