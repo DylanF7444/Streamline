@@ -1,9 +1,55 @@
 # Personal Hub user guide
 
+## Workspace refactor — December 27, 2026
+
+Daily overview's replay fits one screen, with the day's statistics in a fixed panel beside it
+and **Now**, **Apps**, **Day totals**, **Sources** and **Records** tabs. Select a row for exact
+values and original source, device and reporting timezone. **Records** lists chronological
+records and their existing source actions. Whole-day totals remain separate from cursor totals; missing
+timing is shown as unavailable, never inferred as zero.
+
+The native interface now uses a shared workspace layout and the existing charcoal/mint,
+light and sage palettes. Tracking/Logging buttons switch remembered workspaces. The compact
+clock retains weekday, full date, seconds and local UTC offset. **Pause network** and
+**Hide content** are available above every page; network pause remains independent of
+local app/site recording. Session lock disables the content reveal action.
+
+**News** is a separate Tracking page. Select an entry to read its already saved, plain-text
+summary; this does not fetch the article. **Manage feeds** reveals existing subscription
+creation, selection, editing and removal. **Watchlists** keeps its existing route and all
+page/price/restock conditions, extraction tests and alert controls. The Home news widget now
+opens News. Saved dashboard geometry, custom workspace names and collection shortcuts remain.
+
+Settings has **Appearance**, **Privacy & startup**, **Notifications**, **Refresh & retention**,
+**Storage**, **Sync**, **Devices** and **Diagnostics** sections. At narrow widths a labeled
+section selector replaces the section buttons. Save settings applies the existing preference
+fields; Apply appearance retains its separate action. The fixed **Devices** and **Sync**
+navigation shortcuts open those same settings sections. **Travel history** in Logging opens
+the existing Metrics travel review, preserving exact samples, GPS gaps, road-estimate consent,
+timezone selection and private exports. Activity and Reflection use list/detail layouts that
+stack in compact windows. No data or permission is created by navigation.
+
+CSV/text imports now offer **Review import** before **Import valid rows**. The bounded
+preview shows up to 200 row outcomes and full valid/issue counts. Editing input, defaults
+or the selected file requires review again. Existing stable-ID updates and invalid-row
+handling remain unchanged. Import and settings controls scroll at larger text scales.
+
+Companion **0.11.1 (27)** separates **Today**, **Screen time**, **Listening**, **Travel** and
+**Settings** with bottom navigation and follows the Android light/dark appearance. Each
+destination retains its existing permissions, independent recording toggles, history,
+exclusions and deletion controls. Settings retains reporting timezone, both step sources and
+direct shared-folder upload. The current shared-folder-only workflow remains in force;
+retired paired desktop review/capture and LAN/cloud setup are not re-enabled.
+
+Extension **0.1.11** gives focused-site time and daily distribution priority, with browser
+selection under **Browser and recording details**. Existing explicit browser consent,
+cache-only favicons, privacy clearing, stale status and separate recording pause remain.
+Re-export the extension from the updated Hub and reload it in Chrome, Edge or Brave.
+
 Website rows in **Logging → Screen time → Websites** can show favicons from the
 browser's local cache. Update Hub and its browser helper, re-export the extension
 through **Set up browser extension** into its existing folder, and reload extension
-0.1.9 on the browser's extensions page. Accept its favicon permission if prompted,
+0.1.11 on the browser's extensions page. Accept its favicon permission if prompted,
 then restart Hub. Icons appear as sites are revisited and remain available offline;
 unavailable icons use initials. No website or icon service is contacted. See
 [Website favicons](PERSONAL_HUB_BROWSER_TIME.md#website-favicons--december-16-2026)
@@ -97,7 +143,8 @@ source metadata. Privacy masking hides timer content immediately; lock also paus
 
 ## Screen time
 
-Screen time opens with **Apps**, **Websites**, **Timeline** and **Devices** views.
+Screen time opens with **Apps**, **Websites**, **Timeline**, **Devices** and
+**Unlocks & switches** views.
 Choose **Devices** above the views for **All devices**, **This PC** or one original source.
 The selection applies to Apps, Websites, History and Timeline. Apps and Websites show
 that scope's total, a seven-day trend and one breakdown. **Usage by device** expands a
@@ -119,6 +166,17 @@ Blank areas are unrecorded, and website time overlaps browser app time. Phone so
 currently provide daily totals only; Timeline labels those with their reporting
 timezone and does not assign made-up times. The separate Devices view also retains
 PC and phone totals.
+
+**Unlocks & switches** shows how often you unlocked the phone and moved between apps:
+totals, unlocks and app switches by hour, counts by device, the apps you switched to, and
+exact times. A PC switch counts once the new app has stayed in front for one second, so
+Alt+Tab passes, brief popups and Snipping Tool are skipped. On the phone, landing in a different app
+counts; Home, system screens and reopening the same app do not. Timeline marks unlocks
+with triangles and switches with short ticks. PC switches record whenever app recording is
+running and use its exclusions and idle limit. Phone counts need Companion **0.14.0 (37)**
+with screen time enabled, and reach this PC through usage sharing. Counting starts with
+the update; earlier unlocks and switches are not reconstructed. **Preview app history
+deletion** also deletes PC switches in the selected dates, by whole hours.
 
 For website breakdowns in Chrome, Edge or Brave, use **Settings > Browser connection > Set up browser extension**,
 enable tracking in the extension popup. Hub starts browser recording on launch unless
@@ -368,20 +426,44 @@ totals. Activity lists initially show up to 200 entries; **Load more** reveals a
 entries up to 10,000, while the totals always include the full day.
 
 **Day Replay** uses one cursor through that selected local day. Choose **Play** / **Pause**,
-**Restart**, a playback speed, or move the time slider. With the slider focused, arrow keys
-move by one minute and Page Up/Down by one hour. Date or timezone changes reset playback.
-Source checkboxes control the timeline; the scheduled-calendar layer is off initially and
-always labeled Scheduled. Activate a timeline row to open its owning review page or Activity
-detail. Existing task lists, charts and reflection writing remain below the replay.
+**Restart**, a playback speed, or move the time slider. Click or drag the visual timeline to
+scrub anywhere in the day. Each device/source has its own lane. Hover a band for its app,
+website or media and exact start/end times. With the slider or timeline focused, arrow keys
+move by one minute and Page Up/Down by one hour; Home/End select the day boundaries.
+**Now** lists observed apps, sites and playing media on each device, and **Apps** lists the top
+twelve app/site durations through the cursor. Date or timezone changes reset playback.
+**Sources (7/8)** beside the timezone opens the source checkboxes, which control both the
+timeline and GIF; the scheduled-calendar layer is off initially and always labeled Scheduled.
+Activate a row in **Records** to open its owning review page or Activity detail. Task lists,
+charts and reflection writing remain below the replay.
+
+The replay fits the window: lanes share the available height, and any recorded route appears
+beside the tabs. **Day stats** stays in place on the right while the replay plays and while you
+scroll. It shows each statistic **At cursor** and for the **Whole day**, grouped by device: app,
+website and media time, steps, phone app time, phone unlocks and app switches, followed by
+tasks, logged progress and the six most used apps and websites. **Steps reported** and **Apps
+reported** are totals a phone supplied for the date without times, so they show a dash at the
+cursor. Point at a row for its source and coverage. In a narrow window, or with large text, the
+statistics follow the replay instead, and small windows scroll.
 
 App and website counters accumulate recorded interval overlap through the cursor and remain
 separate because their times can overlap. Timestamped step buckets count only when their
 interval ends. Companion 0.8.1 adds completed 15-minute Health Connect buckets. A phone sensor
-or older source supplying just a daily total stays a day-level value; phone app totals also
-remain outside the exact-time timeline. Daily values retain the source reporting date and
+or older source supplying just a daily total stays a day-level value. Current phone app
+intervals appear in the timeline; daily totals and any untimed remainder stay separate.
+Playing media reports the observed playing state, not proven interaction or audibility.
+Daily values retain the source reporting date and
 timezone. Counts from different step sources are not added together. Coverage text explains
 missing, untracked, paused, unshared, disconnected and incomplete sources; gaps do not mean
 inactivity. Sleep is Not tracked.
+
+**Export day replay as GIF…** includes checked sources, cumulative time and step counters,
+device activity, media titles, the day timeline and any GPS route. It also works without GPS.
+The export confirms private contents before choosing a file. It runs offline in a background
+worker and cancels unfinished output on privacy or selection changes. The animation samples
+the day and labels display limits on dense days; full details remain in Hub. A truncated
+timeline/route must be narrowed with source filters before export. Saved GIFs remain private
+plaintext copies even after records are deleted from Hub.
 
 Recorded travel appears on an offline coordinate overview and reveals only samples reached
 by the cursor. The current-position marker is the latest revealed sample. Sessions, gaps
@@ -610,6 +692,13 @@ data unless `/DELETEUSERDATA=yes` is supplied. Neither choice targets Local Assi
 
 ## Backup and recovery
 
+Backups default to compressed `.db.gz` files. Raw SQLite backups remain available;
+Restore accepts both formats and upgrades older supported schemas. In Settings,
+**Optimize local storage** compresses verified existing backups and reclaims unused
+database space while retaining history. It runs in a worker and reports any backups
+that could not be compressed. See [Storage maintenance](PERSONAL_HUB_STORAGE.md)
+for recovery limits, audit sampling and the optional command-line operation.
+
 The Hub database backup uses SQLite's online backup API. Restore first checks database
 integrity and schema compatibility, restores through a temporary file, and atomically replaces
 only the active Hub database. Credentials are excluded from ordinary backup. Keep a backup
@@ -665,10 +754,14 @@ snapshots already loaded in Personal Hub. Set other devices to **Snapshot consum
 access off on those devices; **Sync now** reads the collector shard and adds its snapshots to the
 usual Calendar, Messages, News, Watchlists, Home, and Inbox views. Unchecking a category stops
 future imports for that category. Previously received content follows its normal local retention.
-Only one collector shard can be active in the shared folder. To replace the collector, change the
-old device to **This device only**, then remove its `collector-<device-id>.relay` file from the
-`.personal-hub-sync` folder before the new collector publishes. Consumers can keep using snapshots
-they already received.
+Update and restart every Windows Hub before changing collectors. Select **Provider collector**
+on the new device and sync it. Its publication takes over the single `provider.relay` file;
+the former collector becomes a consumer when it next syncs and sees the new publication.
+Changing away from collector releases only that device's publication on its next sync.
+No manual file deletion is needed. Changes made offline survive restart and wait for a permitted
+sync. Existing legacy collector files migrate automatically after validation, retaining one
+retired copy per device in the same private folder. Older Windows versions need updating to
+read the new filename. See [Changing the provider collector](PERSONAL_HUB_DEVICE_SYNC.md).
 
 The collector includes its most recently loaded calendar query window, selected message summaries,
 retained feed entries, and bounded watch observations/alerts. It never shares credentials, provider
@@ -745,26 +838,56 @@ mode or auto-sync off stops automatic uploads. Address/port changes or cleared/r
 connections need pairing again. Travel uploads retain their separate consent.
 
 The companion also offers **Screen time → Allow Usage access → Enable screen time**.
-Open **Review screen time and privacy** for daily totals and per-app durations over the
-last 30 days. Pause and confirmed deletion are independent of steps and travel. This
+Open **Review screen time and privacy** for daily totals, per-app durations, unlocks and
+app switches over the last 30 days. Pause and confirmed deletion are independent of steps and travel. This
 history stays on the phone; it is not merged into Windows Screen time.
 See [Android screen-time setup](PERSONAL_HUB_ANDROID_SCREEN_TIME.md) for permissions,
 background refresh, retention and accuracy limits.
 
-The Android companion can also record travel when you explicitly start it and grant location
-access. Companion 0.8.6 requests fixes about every ten seconds, or five with **More frequent
-fixes** in travel settings. Allow precise location in Android settings for better street
-detail; faster recording uses more battery and storage. Pause and restart recording after
-changing frequency. Map lines break across gaps over one minute or accuracy worse than
-50 metres. Old missing turns cannot be recovered and lines are not road-snapped directions.
-Open **Logging → Metrics → Travel history** to review a **Day** or **Week** on an
-offline route overview or optional street map. Phone travel uploads and PC location receipt
-have separate opt-ins, independent of steps. You can import encrypted `.phlocations` files,
-choose retention and delete selected periods. [Location history setup](PERSONAL_HUB_LOCATION_HISTORY.md)
-explains shared-folder delivery, permissions and gaps; real-phone battery/accuracy checks
-remain necessary.
+The Android companion can record travel when you explicitly start it and grant location
+access. Companion **0.12.0 (33)** offers **Adaptive sampling (less often while stationary)**.
+Detailed sampling uses five seconds when selected, otherwise ten. After two minutes of
+stationary precise GPS, requests slow to 60 seconds with an armed significant-motion
+sensor or 30 seconds without one. Motion/displacement restores detailed sampling;
+departure detection can wait for the next fix. Turn adaptive sampling off for fixed
+intervals. Weak GPS and approximate network fallback retain their original uncertainty;
+recent precise GPS takes priority. Settings apply immediately.
 
-Travel history defaults to **Smoothed GPS** to reduce wiggles and isolated spikes. Choose
+**Recording health** shows the last saved time/age, provider/accuracy, samples used/remaining,
+database size, phone free space, dropped samples and last successful travel folder upload.
+Publication confirms a folder write, not PC import. Local retention is 90 days with a
+2,000,000-point cap; old untransferred history still expires. Low disk/full storage stops
+recording safely. Legacy shared-folder uploads still allow 50,000 total records, and larger
+history is refused with an explicit message rather than truncated. Export before deleting
+phone copies. Install over the existing companion and start recording after updating;
+Android can still delay updates and manual restart after reboot remains necessary.
+
+Companion **0.13.1 (35)** fixes a reproduced memory failure when uploading with a large
+encrypted travel archive in the shared folder. Install over the existing app, reopen
+it, restart travel recording if needed and retry **Upload selected history to shared
+folder**. It verifies the written bytes before reporting success and gives separate
+messages for protection, profile, folder access and size failures. Phone originals and
+sharing choices remain intact. For history beyond legacy limits, upgrade all participating
+devices before explicitly activating incremental sync; the APK alone does not migrate them.
+See [large travel uploads](PERSONAL_HUB_LOCATION_HISTORY.md) for private staging and limits.
+
+Open **Logging → Metrics → Travel history** for daily/weekly review. **Smoothed GPS**
+and Day Replay use precise GPS for lines and show approximate observations as separate
+gray points. Their provider and uncertainty remain visible; original samples stay in
+**Recorded GPS** and the exact table. Phone and PC travel sharing retain their separate opt-ins. Old missing travel
+cannot be recovered. See [Location history setup](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+In **Logging → Daily overview → Day Replay**, choose the date and replay timezone
+(**Asia/Taipei** for a Taipei day), then use **First location fix**, Play or the time slider.
+The marker follows revealed GPS observations and labels stale positions as gaps. The
+offline map keeps a fixed viewport. **Export day replay as GIF…** saves a private animation
+of the day timeline, selected statistics and recorded route. It works offline and
+keeps gaps open; anyone with the GIF can see the selected history. Export runs in a background
+worker and unfinished output is cancelled when the view becomes private or changes.
+
+Travel history defaults to **Smoothed GPS** to reduce wiggles and isolated spikes.
+The approximate GPS-preferred connected distance excludes network detours.
+The exact sample table retains every observation. Choose
 **Recorded GPS** to compare original fixes. **Snap to roads and paths…** asks to download
 OpenStreetMap road data for a rounded area from Overpass; matching stays on the PC and no
 individual fixes/timestamps are sent. The resulting **Roads and paths (estimated)** view
@@ -773,7 +896,7 @@ minutes apart. Unsuccessful matches keep the one-minute GPS gaps; longer gaps an
 fixes stay unmatched. It supports local periods up to 5,000 fixes and 100 km²; use Day for smaller
 ranges. Changing the range or hiding/masking the page clears the estimate. GeoJSON exports
 the selected display and labels estimates. Recorded history remains intact. Restart Hub
-to load these desktop changes; the existing companion 0.8.6 is compatible.
+to load these desktop changes; install companion 0.10.3 for the future recording fix.
 
 
 ## Background recording indicators — November 15, 2026
@@ -815,7 +938,8 @@ heartbeat while recording continues; WAIT, OFF and ! still explain recording int
 
 In **Settings → Manage devices**, select a PC or received source, edit its local name,
 and **Save device settings**. Peer snapshot imports can be stopped or resumed; removing
-a peer keeps its existing history. For metric sources, choose a summary metric or preview
+a peer keeps its existing history. **Hide from this list** tidies old or duplicate
+entries without changing history or imports. For metric sources, choose a summary metric or preview
 **Remove source and history**, which revokes receipt access and deletes received source
 history after confirmation. Phone originals and backups remain. See
 [device management](PERSONAL_HUB_DEVICE_SYNC.md#manage-devices-on-this-pc) for details.

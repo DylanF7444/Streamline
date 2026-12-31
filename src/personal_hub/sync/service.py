@@ -13,6 +13,8 @@ from typing import Final
 from uuid import uuid4
 
 from personal_hub.logging.contracts import ActivityEntry
+from personal_hub.metrics.contracts import Measurement
+from personal_hub.phone_usage import PhoneUsage
 from personal_hub.storage.repositories import SettingsRepository
 from personal_hub.sync.contracts import (
     SYNC_SNAPSHOT_FORMAT,
@@ -25,6 +27,7 @@ from personal_hub.sync.contracts import (
     SyncTombstone,
 )
 from personal_hub.sync.crypto import (
+    PROVIDER_RELAY_BUNDLE_MAX_BYTES,
     SYNC_BUNDLE_MAX_BYTES,
     SyncBundleError,
     SyncPassphraseError,
@@ -34,7 +37,12 @@ from personal_hub.sync.crypto import (
     encrypt_snapshot,
     validate_sync_passphrase,
 )
-from personal_hub.sync.history import HISTORY_COLLECTIONS, normalize_legacy_phone_identities
+from personal_hub.sync.history import (
+    HISTORY_COLLECTIONS,
+    HistoryPayload,
+    identity,
+    normalize_legacy_phone_identities,
+)
 from personal_hub.sync.relay_contracts import (
     RELAY_CATEGORIES,
     ProviderRelaySnapshot,
@@ -58,6 +66,8 @@ _RELAY_CATEGORIES_KEY: Final[str] = "sync.provider_relay_categories"
 _RELAY_LAST_SYNC_KEY: Final[str] = "sync.provider_relay_last_sync_at"
 _RELAY_ITEM_COUNT_KEY: Final[str] = "sync.provider_relay_item_count"
 _RELAY_DEVICE_ID_KEY: Final[str] = "sync.provider_relay_device_id"
+_RELAY_ACTION_KEY: Final[str] = "sync.provider_relay_action"
+_RELAY_FILE_NAME: Final[str] = "provider.relay"
 _SAFE_ERROR: Final[str] = "Sync could not be completed safely."
 _RELAY_FILE_RE: Final[re.Pattern[str]] = re.compile(r"collector-([a-f0-9]{32})\.relay\Z")
 
@@ -84,6 +94,70 @@ def _profile_ids(snapshots: Iterable[SyncSnapshot]) -> set[str]:
     return {snapshot.profile_id for snapshot in snapshots if snapshot.profile_id is not None}
 
 
+def _phone_decorations(snapshots):
+    """App metadata has its own clock; it must not depend on one daily row winning."""
+    decorations = {}
+    for snapshot in snapshots:
+        for record in snapshot.records:
+            if record.collection != "phone_usage" or not any(
+                record.payload.get(field) is not None for field in ("icon_rgba", "app_label")
+            ):
+                continue
+            wrapper = HistoryPayload.model_validate(record.payload)
+            value = PhoneUsage.model_validate(wrapper.data)
+            if (
+                not wrapper.source_id
+                or wrapper.origin != wrapper.source_id
+                or identity("phone_usage", (wrapper.source_id, str(value.record_id)))
+                != record.record_id
+            ):
+                raise ValueError("shared phone decoration identity mismatch")
+            fields = decorations.setdefault((wrapper.source_id, value.app), {})
+            for field in ("icon_rgba", "app_label"):
+                supplied = getattr(wrapper, field)
+                if supplied is None:
+                    continue
+                candidate = (record.updated_at, supplied, snapshot.device_id)
+                if field not in fields or candidate > fields[field]:
+                    fields[field] = candidate
+    return decorations
+
+
+def _retain_phone_decorations(records, decorations):
+    # Match native source/record ordering so unchanged export/merge cycles stay stable.
+    if not decorations:
+        return
+    phone_records = []
+    for item in records.items():
+        if item[0][0] != "phone_usage":
+            continue
+        if not isinstance(item[1][0].payload.get("data"), dict):
+            raise ValueError("shared phone usage requires record data")
+        phone_records.append(item)
+    decorated = set()
+    for key, (record, source) in sorted(
+        phone_records,
+        key=lambda item: (
+            str(item[1][0].payload.get("source_id", "")),
+            str(item[1][0].payload.get("data", {}).get("record_id", "")),
+            item[0],
+        ),
+    ):
+        app = record.payload["data"].get("app")
+        app_key = (record.payload.get("source_id"), app)
+        fields = decorations.get(app_key, {})
+        if not fields:
+            continue
+        payload = {k: v for k, v in record.payload.items() if k not in {"icon_rgba", "app_label"}}
+        clock = record.updated_at
+        if app_key not in decorated:
+            decorated.add(app_key)
+            for field, (stamp, value, _) in fields.items():
+                payload[field] = value
+                clock = max(clock, stamp)
+        records[key] = (record.model_copy(update={"payload": payload, "updated_at": clock}), source)
+
+
 def merge_snapshots(
     snapshots: Iterable[SyncSnapshot],
     *,
@@ -104,6 +178,7 @@ def merge_snapshots(
     profiles = _profile_ids(selected)
     if profiles.difference({profile_id}):
         raise SyncError("The selected sync folder belongs to another Personal Hub profile.")
+    phone_decorations = _phone_decorations(selected)
 
     records: dict[tuple[str, str], tuple[SyncRecord, str]] = {}
     tombstones: dict[tuple[str, str], tuple[SyncTombstone, str]] = {}
@@ -142,7 +217,13 @@ def merge_snapshots(
                     revision == old_revision
                     and record.payload["data"] != old_record.payload["data"]
                 ):
-                    raise ValueError("shared history revision conflict")
+                    # Phone and PC serializers may spell the same UTC instant
+                    # with Z or +00:00. Compare validated values before rejecting.
+                    model = Measurement if record.collection == "measurements" else PhoneUsage
+                    if model.model_validate(record.payload["data"]) != model.model_validate(
+                        old_record.payload["data"]
+                    ):
+                        raise ValueError("shared history revision conflict")
                 if revision != old_revision:
                     if revision > old_revision:
                         records[key] = (record, source)
@@ -187,6 +268,8 @@ def merge_snapshots(
         elif record is not None:
             del tombstones[key]
 
+    # Only surviving usage rows receive metadata. Deleted usage/sources never return.
+    _retain_phone_decorations(records, phone_decorations)
     timestamp = _utc(generated_at or datetime.now(UTC))
     for identifier, correction in corrections.items():
         selected_record = records.get(("activity", identifier))
@@ -538,8 +621,13 @@ class SyncService:
             normalized.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             raise SyncConfigurationError("Sync folder could not be created.") from error
-        if self.settings_repository.get(_SYNC_ENDPOINT_KEY) != os.fspath(normalized):
+        previous_endpoint = self.settings_repository.get(_SYNC_ENDPOINT_KEY)
+        if previous_endpoint != os.fspath(normalized):
             self.settings_repository.delete(_SYNC_DEVICE_SNAPSHOTS_KEY)
+            if previous_endpoint is not None:
+                # A role selection authorizes handover only in its selected
+                # folder, not a different profile chosen before the next sync.
+                self.settings_repository.delete(_RELAY_ACTION_KEY)
         self.settings_repository.set(_SYNC_ENDPOINT_KEY, os.fspath(normalized))
         self.settings_repository.set(_SYNC_ENABLED_KEY, bool(enabled))
         self.settings_repository.delete(_SYNC_LAST_ERROR_KEY)
@@ -568,9 +656,75 @@ class SyncService:
     def set_provider_relay_role(self, role: SyncRole) -> SyncStatus:
         if role not in {"local", "collector", "consumer"}:
             raise SyncConfigurationError("Provider relay device role is invalid.")
+        previous = self.provider_relay_role()
+        if role == previous:
+            return self.status(inspect_folder=False)
+        # Defer folder access to the sync worker, where pause/lock and protection
+        # checks apply. Persist intent so an offline change survives a restart.
+        if role == "collector":
+            self.settings_repository.set(_RELAY_ACTION_KEY, "claim")
+            if self.settings_repository.get("sync.v2.enabled", False) is True:
+                self.settings_repository.set(
+                    "sync.v2.relay.intent_base",
+                    self.settings_repository.get("sync.v2.relay.observed_tips", []),
+                )
+        elif previous == "collector":
+            self.settings_repository.set(_RELAY_ACTION_KEY, "release")
         self.settings_repository.set(_RELAY_ROLE_KEY, role)
+        for key in (_RELAY_DEVICE_ID_KEY, _RELAY_LAST_SYNC_KEY, _RELAY_ITEM_COUNT_KEY):
+            self.settings_repository.delete(key)
         self.settings_repository.delete(_SYNC_LAST_ERROR_KEY)
-        return self.status()
+        return self.status(inspect_folder=False)
+
+    def reconcile_provider_relay(
+        self, profile_id: str, passphrase: str | None, *, allowed=lambda: True
+    ) -> SyncRole:
+        """Release our old publication or follow an explicitly selected successor."""
+        self._check_relay_allowed(allowed)
+        if self.settings_repository.get("sync.v2.enabled", False) is True:
+            from personal_hub.sync.v2.relay import ProviderRelay
+
+            return ProviderRelay(self, passphrase, profile_id, allowed=allowed).reconcile()
+        role = self.provider_relay_role()
+        action = self.settings_repository.get(_RELAY_ACTION_KEY)
+        if role == "local" and action != "release":
+            return role
+        endpoint = self.endpoint()
+        if endpoint is None:
+            raise SyncConfigurationError("Configure a shared sync folder before transferring.")
+        directory = self._provider_relay_directory(endpoint, create=False)
+        if action == "release":
+            for path in (
+                directory / _RELAY_FILE_NAME,
+                directory / f"collector-{self._device_id()}.relay",
+            ):
+                self._check_relay_allowed(allowed)
+                if not path.exists() and not path.is_symlink():
+                    continue
+                snapshot = self._read_provider_relay_path(path, passphrase, profile_id)
+                if snapshot.collector_device_id == self._device_id():
+                    self._retire_provider_relay(path, snapshot, passphrase, allowed=allowed)
+            self._check_relay_allowed(allowed)
+            self.settings_repository.delete(_RELAY_ACTION_KEY)
+        elif role == "collector" and action != "claim":
+            snapshot = self.read_provider_relay(passphrase, profile_id=profile_id, allowed=allowed)
+            if snapshot is not None and snapshot.collector_device_id != self._device_id():
+                self._check_relay_allowed(allowed)
+                self.set_provider_relay_role("consumer")
+                return self.reconcile_provider_relay(profile_id, passphrase, allowed=allowed)
+        return self.provider_relay_role()
+
+    def resolve_provider_relay_here(self):
+        """Explicit local intent based on every competing generation already seen."""
+        if self.settings_repository.get("sync.v2.enabled", False) is not True:
+            raise SyncConfigurationError("Upgrade this profile before generation handover.")
+        tips = self.settings_repository.get("sync.v2.relay.observed_tips", [])
+        if not isinstance(tips, list) or not tips:
+            raise SyncConfigurationError("Sync first to inspect provider collector generations.")
+        self.settings_repository.set("sync.v2.relay.intent_base", tips)
+        self.settings_repository.set(_RELAY_ACTION_KEY, "claim")
+        self.settings_repository.set(_RELAY_ROLE_KEY, "collector")
+        return self.status(inspect_folder=False)
 
     def provider_relay_categories(self) -> tuple[RelayCategory, ...]:
         value = self.settings_repository.get(_RELAY_CATEGORIES_KEY)
@@ -591,7 +745,10 @@ class SyncService:
         self,
         snapshot: ProviderRelaySnapshot,
         passphrase: str | None,
+        *,
+        allowed=lambda: True,
     ) -> ProviderRelaySnapshot:
+        self._check_relay_allowed(allowed)
         endpoint = self.endpoint()
         enabled = self.settings_repository.get(_SYNC_ENABLED_KEY, False) is True
         if not enabled or endpoint is None:
@@ -601,16 +758,41 @@ class SyncService:
             raise SyncConfigurationError(
                 "Provider relay snapshot has the wrong collector identity."
             )
+        if self.settings_repository.get("sync.v2.enabled", False) is True:
+            from personal_hub.sync.v2.relay import ProviderRelay
+
+            return ProviderRelay(self, passphrase, snapshot.profile_id, allowed=allowed).publish(
+                snapshot
+            )
+        self._check_relay_allowed(allowed)
         directory = self._provider_relay_directory(endpoint, create=True)
-        path = directory / f"collector-{device_id}.relay"
-        candidates = self._provider_relay_candidates(directory)
-        if any(candidate != path for candidate in candidates):
+        path = directory / _RELAY_FILE_NAME
+        previous = (
+            self._read_provider_relay_path(path, passphrase, snapshot.profile_id)
+            if path.exists() or path.is_symlink()
+            else None
+        )
+        legacy = []
+        for candidate in self._provider_relay_candidates(directory):
+            self._check_relay_allowed(allowed)
+            legacy.append(
+                (
+                    candidate,
+                    self._read_provider_relay_path(candidate, passphrase, snapshot.profile_id),
+                )
+            )
+        claim = self.settings_repository.get(_RELAY_ACTION_KEY) == "claim"
+        owners = {item.collector_device_id for _, item in legacy}
+        if previous is not None:
+            owners = {previous.collector_device_id}
+        if owners - {device_id} and not claim:
             raise SyncConfigurationError(
-                "The shared folder already has a different provider collector."
+                "Another device is the provider collector. Sync again to follow it."
             )
         bundle = encrypt_provider_relay(snapshot, passphrase)
-        if len(bundle) > SYNC_BUNDLE_MAX_BYTES:
+        if len(bundle) > PROVIDER_RELAY_BUNDLE_MAX_BYTES:
             raise SyncBundleError("Encrypted provider relay snapshot is too large.")
+        self._check_relay_allowed(allowed)
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=f".collector-{device_id}.",
             suffix=".tmp",
@@ -622,38 +804,97 @@ class SyncService:
                 stream.write(bundle)
                 stream.flush()
                 os.fsync(stream.fileno())
+            self._check_relay_allowed(allowed)
+            current = (
+                self._read_provider_relay_path(path, passphrase, snapshot.profile_id)
+                if path.exists() or path.is_symlink()
+                else None
+            )
+            if current != previous:
+                raise SyncConfigurationError(
+                    "The provider collector changed during sync. Retry sync."
+                )
             os.replace(temporary, path)
         except BaseException:
             temporary.unlink(missing_ok=True)
             raise
+        # The claim has succeeded even if legacy cleanup is interrupted. Keeping
+        # it pending would let this device reclaim a later successor's slot.
+        self.settings_repository.delete(_RELAY_ACTION_KEY)
+        # Publish first: an interrupted migration still leaves a complete active
+        # snapshot. Readers prefer that stable slot over legacy per-device files.
+        for candidate, old in legacy:
+            self._retire_provider_relay(candidate, old, passphrase, allowed=allowed)
+        self._check_relay_allowed(allowed)
         return snapshot
 
-    def read_provider_relay(self, passphrase: str | None) -> ProviderRelaySnapshot | None:
+    def read_provider_relay(
+        self, passphrase: str | None, *, profile_id: str | None = None, allowed=lambda: True
+    ) -> ProviderRelaySnapshot | None:
+        self._check_relay_allowed(allowed)
         endpoint = self.endpoint()
         enabled = self.settings_repository.get(_SYNC_ENABLED_KEY, False) is True
         if not enabled or endpoint is None:
             raise SyncConfigurationError("Configure a shared sync folder before receiving.")
+        if self.settings_repository.get("sync.v2.enabled", False) is True:
+            from personal_hub.sync.v2.relay import ProviderRelay
+
+            profile = profile_id or self.settings_repository.get(_SYNC_PROFILE_ID_KEY)
+            return ProviderRelay(self, passphrase, profile, allowed=allowed).read()
         directory = self._provider_relay_directory(endpoint, create=False)
+        path = directory / _RELAY_FILE_NAME
+        if path.exists() or path.is_symlink():
+            snapshot = self._read_provider_relay_path(path, passphrase, profile_id)
+            self._check_relay_allowed(allowed)
+            return snapshot
         candidates = self._provider_relay_candidates(directory)
         if not candidates:
             return None
         if len(candidates) != 1:
             raise SyncConfigurationError("The shared folder has more than one provider collector.")
-        path = candidates[0]
+        snapshot = self._read_provider_relay_path(candidates[0], passphrase, profile_id)
+        self._check_relay_allowed(allowed)
+        return snapshot
+
+    @staticmethod
+    def _check_relay_allowed(allowed) -> None:
+        if not allowed():
+            raise SyncError("Synchronization is paused.")
+
+    @staticmethod
+    def _read_provider_relay_path(
+        path: Path, passphrase: str | None, profile_id: str | None
+    ) -> ProviderRelaySnapshot:
         if path.is_symlink() or not path.is_file():
             raise SyncBundleError("Provider relay folder contains an invalid collector shard.")
         try:
             with path.open("rb") as stream:
-                bundle = stream.read(SYNC_BUNDLE_MAX_BYTES + 1)
+                bundle = stream.read(PROVIDER_RELAY_BUNDLE_MAX_BYTES + 1)
         except OSError as error:
             raise SyncConfigurationError("Provider relay shard could not be read.") from error
-        if len(bundle) > SYNC_BUNDLE_MAX_BYTES:
+        if len(bundle) > PROVIDER_RELAY_BUNDLE_MAX_BYTES:
             raise SyncBundleError("Provider relay shard is too large.")
         snapshot = decrypt_provider_relay(bundle, passphrase)
         match = _RELAY_FILE_RE.fullmatch(path.name)
-        if match is None or snapshot.collector_device_id != match.group(1):
+        if path.name != _RELAY_FILE_NAME and (
+            match is None or snapshot.collector_device_id != match.group(1)
+        ):
             raise SyncBundleError("Provider relay shard identity is invalid.")
+        if profile_id is not None and snapshot.profile_id != profile_id:
+            raise SyncBundleError("The provider relay belongs to another Personal Hub profile.")
         return snapshot
+
+    def _retire_provider_relay(
+        self, path: Path, snapshot: ProviderRelaySnapshot, passphrase: str | None, *, allowed
+    ) -> None:
+        self._check_relay_allowed(allowed)
+        if self._read_provider_relay_path(path, passphrase, snapshot.profile_id) != snapshot:
+            raise SyncConfigurationError("The provider collector changed during sync. Retry sync.")
+        retired = path.parent / f"collector-{snapshot.collector_device_id}.retired"
+        if retired.is_symlink() or (retired.exists() and not retired.is_file()):
+            raise SyncBundleError("Provider relay archive path is invalid.")
+        self._check_relay_allowed(allowed)
+        os.replace(path, retired)
 
     @staticmethod
     def _provider_relay_directory(endpoint: Path, *, create: bool) -> Path:
@@ -665,11 +906,13 @@ class SyncService:
         if not directory.exists():
             return []
         try:
-            return sorted(
-                path
-                for path in directory.iterdir()
-                if _RELAY_FILE_RE.fullmatch(path.name) is not None
-            )
+            candidates = []
+            for path in directory.iterdir():
+                if _RELAY_FILE_RE.fullmatch(path.name) is not None:
+                    candidates.append(path)
+                    if len(candidates) > 1_000:
+                        raise SyncBundleError("Provider relay folder contains too many collectors.")
+            return sorted(candidates)
         except OSError as error:
             raise SyncConfigurationError("Provider relay folder could not be listed.") from error
 

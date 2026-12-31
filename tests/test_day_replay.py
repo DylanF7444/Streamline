@@ -1,6 +1,8 @@
 """Offline replay precision, complete aggregates, source boundaries and lifecycle."""
 
+import json
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -17,7 +19,8 @@ from personal_hub.metrics.files import (
     export_snapshots,
     parse_file,
 )
-from personal_hub.phone_usage import PhoneUsage, PhoneUsageBatch
+from personal_hub.phone_usage import PhoneUsage, PhoneUsageBatch, PhoneUsageInterval
+from personal_hub.playback.contracts import PlaybackInterval
 from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.screen_time.repository import bounds
 
@@ -58,6 +61,30 @@ def enroll(hub, source="phone"):
 def ingest(hub, report, source="phone"):
     return hub.metrics_repository.ingest(
         MeasurementBatch(format="personal-hub-metrics-v2", source_id=source, records=(report,))
+    )
+
+
+def test_sensor_fixture_replays_observed_counts_without_interpolating_batches(hub):
+    fixture = json.loads(
+        (Path(__file__).parents[1] / "contracts/sensor-steps.fixture.json").read_text()
+    )
+    report = Measurement.model_validate(fixture["report"])
+    enroll(hub)
+    ingest(hub, report)
+    ingest(hub, report)
+    projection = hub.day_replay(report.reporting_date)
+    steps = next(p for p in projection.providers if p.definition.aggregation == "elapsed_buckets")
+    start = report.step_buckets[0].start
+    assert [
+        steps.through(start + timedelta(seconds=s)) for s in (0, 10, 39, 40, 69, 70, 489, 490)
+    ] == [0, 0, 0, 12, 12, 20, 20, 50]
+    assert steps.definition.coverage == "Incomplete"  # 40 legacy steps have no timing.
+    assert next(v.value for v in projection.day_values if v.source_id == "steps") == 90
+    assert len(steps.items(100)) == 3
+    assert steps.items(100)[-1].end - steps.items(100)[-1].start == timedelta(minutes=7)
+    assert (
+        hub.metrics_repository.summary("steps", report.reporting_date, report.reporting_date).value
+        == 90
     )
 
 
@@ -345,6 +372,28 @@ def test_routes_reveal_only_reached_samples_and_preserve_sources_sessions_gaps(h
     assert not hub.day_replay(date(2026, 11, 1)).routes
 
 
+def test_replay_timezone_override_does_not_change_app_or_source_timezone(hub):
+    enroll(hub)
+    start = datetime(2026, 12, 26, 1, tzinfo=UTC)
+    hub.location_repository.clock = lambda: start + timedelta(hours=1)
+    hub.location_repository.configure("phone", enabled=True)
+    record = LocationSample(
+        record_id=uuid4(),
+        session_id=uuid4(),
+        recorded_at=start,
+        latitude=25.04,
+        longitude=121.53,
+        accuracy_m=8,
+        timezone="America/Chicago",
+    )
+    hub.location_repository.ingest(LocationBatch(source_id="phone", records=(record,)))
+    view = hub.day_replay(date(2026, 12, 26), timezone="Asia/Taipei")
+    assert view.lower == datetime(2026, 12, 25, 16, tzinfo=UTC)
+    assert view.routes[0].records == (record,)
+    assert not hub.day_replay(date(2026, 12, 26)).routes
+    assert hub.settings.default_timezone == "America/Chicago"
+
+
 def test_filters_coverage_permissions_and_extensible_stat_contract(hub):
     before = hub.settings_repository.get("sync.history.metrics", False)
     projection = hub.day_replay(date(2026, 11, 1), visible_sources=("steps",))
@@ -453,3 +502,165 @@ def test_scheduled_layer_clips_real_calendar_intervals_and_is_optional(hub):
     assert event.start == projection.lower and event.end == start + timedelta(hours=2)
     assert event.precision == "Scheduled"
     assert not hub.day_replay(projection.day, visible_sources=()).items
+
+
+def test_full_day_lanes_and_cursor_details_are_independent_of_detail_page(hub):
+    day = date(2026, 11, 1)
+    lower, upper = bounds(day, day, "America/Chicago")
+    local = hub.sync_service.device_id()
+    for index in range(220):
+        start = lower + timedelta(minutes=index * 2)
+        hub.screen_time_repository.save(
+            ScreenTimeSession(
+                app=f"editor-{index}.exe", start=start, end=start + timedelta(minutes=1)
+            )
+        )
+    late = lower + timedelta(minutes=438)
+    hub.browser_time_repository.save(
+        BrowserTimeSession(
+            browser="chrome", domain="example.com", start=late, end=late + timedelta(minutes=1)
+        )
+    )
+    hub.playback_repository.save(
+        PlaybackInterval(
+            device_id=local,
+            platform="windows",
+            app="player.exe",
+            title="Synthetic interview",
+            artist="Test speaker",
+            start=late,
+            end=late + timedelta(minutes=1),
+            media_kind="video",
+        )
+    )
+    projection = hub.day_replay(day, limit=1)
+    assert len(projection.items) == 1 and len(projection.timed_items) == 222
+    assert not projection.timeline_partial
+    active = projection.active_at(late + timedelta(seconds=30))
+    assert {r.label for r in active} == {
+        "editor-219.exe",
+        "example.com",
+        "Synthetic interview · Test speaker",
+    }
+    assert {r.device_id for r in active} == {local}
+    assert not projection.active_at(late + timedelta(minutes=1))
+    usage = dict(projection.usage_through(late + timedelta(seconds=30)))
+    assert usage[("app_usage", local, "editor-219.exe")] == 30
+    assert usage[("site_usage", local, "example.com")] == 30
+    frozen = projection.export_snapshot()
+    assert frozen.stats_through(upper) == projection.stats_through(upper)
+    # Export snapshots do not change while native history is later deleted.
+    hub.screen_time_repository.delete_range(day, day, "America/Chicago")
+    assert frozen.stats_through(upper) != projection.stats_through(upper)
+    assert not hub.day_replay(day, visible_sources=()).timed_items
+
+
+def test_phone_replay_exact_intervals_keep_daily_remainder_and_source_date(hub):
+    enroll(hub)
+    hub.phone_usage_repository.configure("phone", True)
+    start = datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
+    value = PhoneUsage(
+        record_id=uuid4(),
+        day=date(2026, 11, 1),
+        timezone="America/New_York",
+        app="org.reader",
+        duration_millis=7_200_000,
+        revision=1,
+        intervals=(PhoneUsageInterval(start=start, end=start + timedelta(hours=1)),),
+    )
+    legacy = value.model_copy(update={"record_id": uuid4(), "app": "org.legacy", "intervals": ()})
+    hub.phone_usage_repository.ingest(PhoneUsageBatch(source_id="phone", records=(value, legacy)))
+    # UTC clipping follows the selected display day even when the source date differs.
+    view = hub.day_replay(
+        date(2026, 10, 31), timezone="America/Denver", visible_sources=("phone_usage",)
+    )
+    (item,) = view.timed_items
+    assert item.start == start and item.end == view.upper
+    assert item.device_id == "phone" and item.label == "org.reader"
+    assert not view.day_values
+    assert view.stats_through(view.upper)[0][1] == 1800
+    assert view.active_at(view.upper - timedelta(seconds=1)) == (item,)
+    full = hub.day_replay(value.day, timezone="America/New_York", visible_sources=("phone_usage",))
+    assert len(full.day_values) == 2 and len(full.timed_items) == 1
+    assert full.stats_through(full.upper)[0][1] == 3600
+    assert full.usage_through(full.upper)[0][1] == 3600
+    assert full.device_label("phone") == "phone"
+    hub.phone_usage_repository.delete(value.day, value.day, source_id="phone", apply=True)
+    assert not hub.day_replay(value.day, visible_sources=("phone_usage",)).timed_items
+
+
+def test_timeline_cap_is_fair_and_refuses_incomplete_export(hub):
+    from personal_hub.logging.replay import ReplayItem
+
+    day = date(2026, 11, 1)
+    lower, _ = bounds(day, day, "America/Chicago")
+    definition = StatDefinition(
+        "many",
+        "Steps",
+        "count",
+        "many",
+        "Test source",
+        "phone",
+        "buckets",
+        "elapsed_buckets",
+        "Test consent",
+        "Recorded",
+    )
+    records = tuple(
+        ReplayItem(
+            str(i),
+            "steps",
+            "many",
+            "Test source",
+            "phone",
+            "1 step",
+            lower,
+            lower + timedelta(seconds=i + 1),
+            "Source bucket",
+            "Metrics",
+            str(i),
+        )
+        for i in range(10_001)
+    )
+    provider = BucketStatProvider(definition, records, tuple((r.end, 1) for r in records))
+    view = hub.day_replay(day, visible_sources=("many",), extra_providers=(provider,))
+    assert len(view.timed_items) == 10_000 and view.timeline_partial
+    assert view.stats_through(view.upper)[0][1] == 10_001
+    with pytest.raises(ValueError, match="truncated"):
+        view.export_snapshot()
+
+
+def test_replay_lanes_and_totals_preserve_peer_identity_aliases_and_deletion(hub):
+    from personal_hub.devices import rename_device
+    from personal_hub.storage.database import HubHistorySyncRow
+    from personal_hub.sync.history import identity
+
+    peer = "a" * 32
+    day = date(2026, 11, 1)
+    lower, upper = bounds(day, day, "America/Chicago")
+    records = tuple(
+        ScreenTimeSession(app="editor.exe", start=lower, end=lower + timedelta(hours=1))
+        for _ in range(3)
+    )
+    for record in records:
+        hub.screen_time_repository.save(record)
+    with hub.database.session() as session:
+        for record in records[1:]:
+            meta = session.get(
+                HubHistorySyncRow, ("app_usage", identity("app_usage", [str(record.session_id)]))
+            )
+            meta.origin = peer
+        meta.deleted = True
+    rename_device(hub.settings_repository, peer, "Laptop")
+    view = hub.day_replay(day, visible_sources=("app_usage",))
+    assert len(view.timed_items) == 2
+    assert {r.device_id for r in view.active_at(lower)} == {peer, hub.sync_service.device_id()}
+    assert view.device_label(peer) == "Laptop"
+    assert {d.device_id: v for d, v in view.stats_through(upper)} == {
+        peer: 3600,
+        hub.sync_service.device_id(): 3600,
+    }
+    rename_device(hub.settings_repository, hub.sync_service.device_id(), "Laptop")
+    aliases = hub.day_replay(day, visible_sources=("app_usage",))
+    assert len({name for _, name in aliases.device_names}) == 2
+    assert all("Laptop · ID " in name for _, name in aliases.device_names)

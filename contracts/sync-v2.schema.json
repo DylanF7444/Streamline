@@ -1,0 +1,1493 @@
+{
+  "description": "Version 2 wire contracts; native validation and explicit migration are also required.",
+  "batch": {
+    "$defs": {
+      "Operation": {
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "device_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "incarnation_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Incarnation Id",
+            "type": "string"
+          },
+          "collection": {
+            "enum": [
+              "settings",
+              "task_lists",
+              "tasks",
+              "calendar_imports",
+              "calendar_events",
+              "feed_subscriptions",
+              "watches",
+              "activity",
+              "reflections",
+              "metric_definitions",
+              "metric_sources",
+              "measurements",
+              "locations",
+              "app_usage",
+              "site_usage",
+              "phone_usage",
+              "media_usage",
+              "places",
+              "visits",
+              "usage_events"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "upsert",
+              "delete",
+              "restore"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "record_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Payload"
+          },
+          "source_revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Revision"
+          },
+          "parents": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/RecordVersion"
+            },
+            "maxItems": 32,
+            "title": "Parents",
+            "type": "array"
+          },
+          "family_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Family Id"
+          }
+        },
+        "required": [
+          "profile_id",
+          "device_id",
+          "incarnation_id",
+          "collection",
+          "sequence",
+          "kind",
+          "record_id",
+          "updated_at"
+        ],
+        "title": "Operation",
+        "type": "object"
+      },
+      "RecordVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "incarnation_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Incarnation Id",
+            "type": "string"
+          },
+          "sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device_id",
+          "incarnation_id",
+          "sequence"
+        ],
+        "title": "RecordVersion",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Device Id",
+        "type": "string"
+      },
+      "incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Incarnation Id",
+        "type": "string"
+      },
+      "collection": {
+        "enum": [
+          "settings",
+          "task_lists",
+          "tasks",
+          "calendar_imports",
+          "calendar_events",
+          "feed_subscriptions",
+          "watches",
+          "activity",
+          "reflections",
+          "metric_definitions",
+          "metric_sources",
+          "measurements",
+          "locations",
+          "app_usage",
+          "site_usage",
+          "phone_usage",
+          "media_usage",
+          "places",
+          "visits",
+          "usage_events"
+        ],
+        "title": "Collection",
+        "type": "string"
+      },
+      "format": {
+        "const": "personal-hub-sync-operations-v2",
+        "default": "personal-hub-sync-operations-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "operations": {
+        "items": {
+          "$ref": "#/$defs/Operation"
+        },
+        "maxItems": 512,
+        "minItems": 1,
+        "title": "Operations",
+        "type": "array"
+      }
+    },
+    "required": [
+      "profile_id",
+      "device_id",
+      "incarnation_id",
+      "collection",
+      "operations"
+    ],
+    "title": "OperationBatch",
+    "type": "object"
+  },
+  "commit": {
+    "$defs": {
+      "BatchReference": {
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "first_sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "First Sequence",
+            "type": "integer"
+          },
+          "last_sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Last Sequence",
+            "type": "integer"
+          },
+          "operation_count": {
+            "maximum": 512,
+            "minimum": 1,
+            "title": "Operation Count",
+            "type": "integer"
+          },
+          "byte_count": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_id",
+          "first_sequence",
+          "last_sequence",
+          "operation_count",
+          "byte_count",
+          "sha256"
+        ],
+        "title": "BatchReference",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Device Id",
+        "type": "string"
+      },
+      "incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Incarnation Id",
+        "type": "string"
+      },
+      "collection": {
+        "enum": [
+          "settings",
+          "task_lists",
+          "tasks",
+          "calendar_imports",
+          "calendar_events",
+          "feed_subscriptions",
+          "watches",
+          "activity",
+          "reflections",
+          "metric_definitions",
+          "metric_sources",
+          "measurements",
+          "locations",
+          "app_usage",
+          "site_usage",
+          "phone_usage",
+          "media_usage",
+          "places",
+          "visits",
+          "usage_events"
+        ],
+        "title": "Collection",
+        "type": "string"
+      },
+      "format": {
+        "const": "personal-hub-sync-commit-v2",
+        "default": "personal-hub-sync-commit-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "previous_commit_id": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Previous Commit Id"
+      },
+      "previous_sequence": {
+        "default": 0,
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "title": "Previous Sequence",
+        "type": "integer"
+      },
+      "batches": {
+        "items": {
+          "$ref": "#/$defs/BatchReference"
+        },
+        "maxItems": 256,
+        "minItems": 1,
+        "title": "Batches",
+        "type": "array"
+      }
+    },
+    "required": [
+      "profile_id",
+      "device_id",
+      "incarnation_id",
+      "collection",
+      "batches"
+    ],
+    "title": "PublicationCommit",
+    "type": "object"
+  },
+  "cursor": {
+    "additionalProperties": false,
+    "properties": {
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Device Id",
+        "type": "string"
+      },
+      "incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Incarnation Id",
+        "type": "string"
+      },
+      "collection": {
+        "enum": [
+          "settings",
+          "task_lists",
+          "tasks",
+          "calendar_imports",
+          "calendar_events",
+          "feed_subscriptions",
+          "watches",
+          "activity",
+          "reflections",
+          "metric_definitions",
+          "metric_sources",
+          "measurements",
+          "locations",
+          "app_usage",
+          "site_usage",
+          "phone_usage",
+          "media_usage",
+          "places",
+          "visits",
+          "usage_events"
+        ],
+        "title": "Collection",
+        "type": "string"
+      },
+      "last_sequence": {
+        "default": 0,
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "title": "Last Sequence",
+        "type": "integer"
+      },
+      "commit_id": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Commit Id"
+      }
+    },
+    "required": [
+      "profile_id",
+      "device_id",
+      "incarnation_id",
+      "collection"
+    ],
+    "title": "ReceiveCursor",
+    "type": "object"
+  },
+  "family": {
+    "$defs": {
+      "FamilyMember": {
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "device_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "incarnation_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Incarnation Id",
+            "type": "string"
+          },
+          "collection": {
+            "enum": [
+              "settings",
+              "task_lists",
+              "tasks",
+              "calendar_imports",
+              "calendar_events",
+              "feed_subscriptions",
+              "watches",
+              "activity",
+              "reflections",
+              "metric_definitions",
+              "metric_sources",
+              "measurements",
+              "locations",
+              "app_usage",
+              "site_usage",
+              "phone_usage",
+              "media_usage",
+              "places",
+              "visits",
+              "usage_events"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "first_sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "First Sequence",
+            "type": "integer"
+          },
+          "last_sequence": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "title": "Last Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "profile_id",
+          "device_id",
+          "incarnation_id",
+          "collection",
+          "first_sequence",
+          "last_sequence"
+        ],
+        "title": "FamilyMember",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-family-v2",
+        "default": "personal-hub-sync-family-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "family_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Family Id",
+        "type": "string"
+      },
+      "members": {
+        "items": {
+          "$ref": "#/$defs/FamilyMember"
+        },
+        "maxItems": 20,
+        "minItems": 1,
+        "title": "Members",
+        "type": "array"
+      }
+    },
+    "required": [
+      "family_id",
+      "members"
+    ],
+    "title": "AtomicFamily",
+    "type": "object"
+  },
+  "registration": {
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-writer-v2",
+        "default": "personal-hub-sync-writer-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Device Id",
+        "type": "string"
+      },
+      "incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Incarnation Id",
+        "type": "string"
+      },
+      "receives": {
+        "items": {
+          "enum": [
+            "settings",
+            "task_lists",
+            "tasks",
+            "calendar_imports",
+            "calendar_events",
+            "feed_subscriptions",
+            "watches",
+            "activity",
+            "reflections",
+            "metric_definitions",
+            "metric_sources",
+            "measurements",
+            "locations",
+            "app_usage",
+            "site_usage",
+            "phone_usage",
+            "media_usage",
+            "places",
+            "visits",
+            "usage_events"
+          ],
+          "type": "string"
+        },
+        "maxItems": 19,
+        "title": "Receives",
+        "type": "array"
+      }
+    },
+    "required": [
+      "profile_id",
+      "device_id",
+      "incarnation_id",
+      "receives"
+    ],
+    "title": "WriterRegistration",
+    "type": "object"
+  },
+  "next": {
+    "additionalProperties": false,
+    "properties": {
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Device Id",
+        "type": "string"
+      },
+      "incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Incarnation Id",
+        "type": "string"
+      },
+      "collection": {
+        "enum": [
+          "settings",
+          "task_lists",
+          "tasks",
+          "calendar_imports",
+          "calendar_events",
+          "feed_subscriptions",
+          "watches",
+          "activity",
+          "reflections",
+          "metric_definitions",
+          "metric_sources",
+          "measurements",
+          "locations",
+          "app_usage",
+          "site_usage",
+          "phone_usage",
+          "media_usage",
+          "places",
+          "visits",
+          "usage_events"
+        ],
+        "title": "Collection",
+        "type": "string"
+      },
+      "format": {
+        "const": "personal-hub-sync-next-v2",
+        "default": "personal-hub-sync-next-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "previous_commit_id": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Previous Commit Id"
+      },
+      "previous_sequence": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "title": "Previous Sequence",
+        "type": "integer"
+      },
+      "commit_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Commit Id",
+        "type": "string"
+      },
+      "last_sequence": {
+        "maximum": 9007199254740991,
+        "minimum": 1,
+        "title": "Last Sequence",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "profile_id",
+      "device_id",
+      "incarnation_id",
+      "collection",
+      "previous_commit_id",
+      "previous_sequence",
+      "commit_id",
+      "last_sequence"
+    ],
+    "title": "NextCommit",
+    "type": "object"
+  },
+  "ack": {
+    "$defs": {
+      "ReceiveCursor": {
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "device_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "incarnation_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Incarnation Id",
+            "type": "string"
+          },
+          "collection": {
+            "enum": [
+              "settings",
+              "task_lists",
+              "tasks",
+              "calendar_imports",
+              "calendar_events",
+              "feed_subscriptions",
+              "watches",
+              "activity",
+              "reflections",
+              "metric_definitions",
+              "metric_sources",
+              "measurements",
+              "locations",
+              "app_usage",
+              "site_usage",
+              "phone_usage",
+              "media_usage",
+              "places",
+              "visits",
+              "usage_events"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "last_sequence": {
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Last Sequence",
+            "type": "integer"
+          },
+          "commit_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Commit Id"
+          }
+        },
+        "required": [
+          "profile_id",
+          "device_id",
+          "incarnation_id",
+          "collection"
+        ],
+        "title": "ReceiveCursor",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-applied-v2",
+        "default": "personal-hub-sync-applied-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "receiver_device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Receiver Device Id",
+        "type": "string"
+      },
+      "receiver_incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Receiver Incarnation Id",
+        "type": "string"
+      },
+      "cursor": {
+        "$ref": "#/$defs/ReceiveCursor"
+      }
+    },
+    "required": [
+      "receiver_device_id",
+      "receiver_incarnation_id",
+      "cursor"
+    ],
+    "title": "AppliedAcknowledgement",
+    "type": "object"
+  },
+  "recovery_catalog": {
+    "$defs": {
+      "CatalogEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "byte_count": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "registry",
+              "objects"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "settings",
+                  "task_lists",
+                  "tasks",
+                  "calendar_imports",
+                  "calendar_events",
+                  "feed_subscriptions",
+                  "watches",
+                  "activity",
+                  "reflections",
+                  "metric_definitions",
+                  "metric_sources",
+                  "measurements",
+                  "locations",
+                  "app_usage",
+                  "site_usage",
+                  "phone_usage",
+                  "media_usage",
+                  "places",
+                  "visits",
+                  "usage_events"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Collection"
+          },
+          "archive_checkpoint_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Archive Checkpoint Id"
+          }
+        },
+        "required": [
+          "object_id",
+          "byte_count",
+          "sha256",
+          "kind"
+        ],
+        "title": "CatalogEntry",
+        "type": "object"
+      },
+      "CatalogRange": {
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "byte_count": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "first_key": {
+            "pattern": "^(registry|objects):[a-f0-9]{32}$",
+            "title": "First Key",
+            "type": "string"
+          },
+          "last_key": {
+            "pattern": "^(registry|objects):[a-f0-9]{32}$",
+            "title": "Last Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_id",
+          "byte_count",
+          "sha256",
+          "first_key",
+          "last_key"
+        ],
+        "title": "CatalogRange",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-recovery-catalog-v2",
+        "default": "personal-hub-sync-recovery-catalog-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "items": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/CatalogEntry"
+        },
+        "maxItems": 256,
+        "title": "Items",
+        "type": "array"
+      },
+      "children": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/CatalogRange"
+        },
+        "maxItems": 128,
+        "title": "Children",
+        "type": "array"
+      }
+    },
+    "title": "CatalogPage",
+    "type": "object"
+  },
+  "recovery_coverage": {
+    "$defs": {
+      "ReceiveCursor": {
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "device_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "incarnation_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Incarnation Id",
+            "type": "string"
+          },
+          "collection": {
+            "enum": [
+              "settings",
+              "task_lists",
+              "tasks",
+              "calendar_imports",
+              "calendar_events",
+              "feed_subscriptions",
+              "watches",
+              "activity",
+              "reflections",
+              "metric_definitions",
+              "metric_sources",
+              "measurements",
+              "locations",
+              "app_usage",
+              "site_usage",
+              "phone_usage",
+              "media_usage",
+              "places",
+              "visits",
+              "usage_events"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "last_sequence": {
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Last Sequence",
+            "type": "integer"
+          },
+          "commit_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Commit Id"
+          }
+        },
+        "required": [
+          "profile_id",
+          "device_id",
+          "incarnation_id",
+          "collection"
+        ],
+        "title": "ReceiveCursor",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-recovery-coverage-v2",
+        "default": "personal-hub-sync-recovery-coverage-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "cursors": {
+        "items": {
+          "$ref": "#/$defs/ReceiveCursor"
+        },
+        "maxItems": 256,
+        "minItems": 1,
+        "title": "Cursors",
+        "type": "array"
+      }
+    },
+    "required": [
+      "cursors"
+    ],
+    "title": "CoveragePage",
+    "type": "object"
+  },
+  "recovery": {
+    "$defs": {
+      "CatalogRange": {
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "byte_count": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "first_key": {
+            "pattern": "^(registry|objects):[a-f0-9]{32}$",
+            "title": "First Key",
+            "type": "string"
+          },
+          "last_key": {
+            "pattern": "^(registry|objects):[a-f0-9]{32}$",
+            "title": "Last Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_id",
+          "byte_count",
+          "sha256",
+          "first_key",
+          "last_key"
+        ],
+        "title": "CatalogRange",
+        "type": "object"
+      },
+      "ObjectReference": {
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "byte_count": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_id",
+          "byte_count",
+          "sha256"
+        ],
+        "title": "ObjectReference",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-recovery-v2",
+        "default": "personal-hub-sync-recovery-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "checkpoint_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Checkpoint Id",
+        "type": "string"
+      },
+      "previous_checkpoint_id": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Previous Checkpoint Id"
+      },
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "replica_device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Replica Device Id",
+        "type": "string"
+      },
+      "replica_incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Replica Incarnation Id",
+        "type": "string"
+      },
+      "catalog": {
+        "$ref": "#/$defs/CatalogRange"
+      },
+      "coverage": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/ObjectReference"
+        },
+        "maxItems": 8,
+        "title": "Coverage",
+        "type": "array"
+      },
+      "registrations": {
+        "default": [],
+        "items": {
+          "pattern": "^[a-f0-9]{32}$",
+          "type": "string"
+        },
+        "maxItems": 64,
+        "title": "Registrations",
+        "type": "array"
+      },
+      "collections": {
+        "items": {
+          "enum": [
+            "settings",
+            "task_lists",
+            "tasks",
+            "calendar_imports",
+            "calendar_events",
+            "feed_subscriptions",
+            "watches",
+            "activity",
+            "reflections",
+            "metric_definitions",
+            "metric_sources",
+            "measurements",
+            "locations",
+            "app_usage",
+            "site_usage",
+            "phone_usage",
+            "media_usage",
+            "places",
+            "visits",
+            "usage_events"
+          ],
+          "type": "string"
+        },
+        "maxItems": 20,
+        "title": "Collections",
+        "type": "array"
+      },
+      "object_count": {
+        "maximum": 1048576,
+        "minimum": 1,
+        "title": "Object Count",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "checkpoint_id",
+      "profile_id",
+      "replica_device_id",
+      "replica_incarnation_id",
+      "catalog",
+      "collections",
+      "object_count"
+    ],
+    "title": "RecoveryManifest",
+    "type": "object"
+  },
+  "recovery_next": {
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-recovery-next-v2",
+        "default": "personal-hub-sync-recovery-next-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "replica_device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Replica Device Id",
+        "type": "string"
+      },
+      "replica_incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Replica Incarnation Id",
+        "type": "string"
+      },
+      "previous_checkpoint_id": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Previous Checkpoint Id"
+      },
+      "checkpoint_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Checkpoint Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "profile_id",
+      "replica_device_id",
+      "replica_incarnation_id",
+      "checkpoint_id"
+    ],
+    "title": "RecoveryAnnouncement",
+    "type": "object"
+  },
+  "retirement": {
+    "$defs": {
+      "ObjectReference": {
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Object Id",
+            "type": "string"
+          },
+          "byte_count": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "title": "Byte Count",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_id",
+          "byte_count",
+          "sha256"
+        ],
+        "title": "ObjectReference",
+        "type": "object"
+      },
+      "ReceiveCursor": {
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "device_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "incarnation_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Incarnation Id",
+            "type": "string"
+          },
+          "collection": {
+            "enum": [
+              "settings",
+              "task_lists",
+              "tasks",
+              "calendar_imports",
+              "calendar_events",
+              "feed_subscriptions",
+              "watches",
+              "activity",
+              "reflections",
+              "metric_definitions",
+              "metric_sources",
+              "measurements",
+              "locations",
+              "app_usage",
+              "site_usage",
+              "phone_usage",
+              "media_usage",
+              "places",
+              "visits",
+              "usage_events"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "last_sequence": {
+            "default": 0,
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Last Sequence",
+            "type": "integer"
+          },
+          "commit_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Commit Id"
+          }
+        },
+        "required": [
+          "profile_id",
+          "device_id",
+          "incarnation_id",
+          "collection"
+        ],
+        "title": "ReceiveCursor",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "format": {
+        "const": "personal-hub-sync-retirement-v2",
+        "default": "personal-hub-sync-retirement-v2",
+        "title": "Format",
+        "type": "string"
+      },
+      "retirement_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Retirement Id",
+        "type": "string"
+      },
+      "profile_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "title": "Profile Id",
+        "type": "string"
+      },
+      "requested_by_device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Requested By Device Id",
+        "type": "string"
+      },
+      "requested_by_incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Requested By Incarnation Id",
+        "type": "string"
+      },
+      "target_device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Target Device Id",
+        "type": "string"
+      },
+      "target_incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Target Incarnation Id",
+        "type": "string"
+      },
+      "replica_device_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Replica Device Id",
+        "type": "string"
+      },
+      "replica_incarnation_id": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Replica Incarnation Id",
+        "type": "string"
+      },
+      "checkpoint": {
+        "$ref": "#/$defs/ObjectReference"
+      },
+      "covered": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/ReceiveCursor"
+        },
+        "maxItems": 20,
+        "title": "Covered",
+        "type": "array"
+      },
+      "requested_at": {
+        "format": "date-time",
+        "title": "Requested At",
+        "type": "string"
+      }
+    },
+    "required": [
+      "retirement_id",
+      "profile_id",
+      "requested_by_device_id",
+      "requested_by_incarnation_id",
+      "target_device_id",
+      "target_incarnation_id",
+      "replica_device_id",
+      "replica_incarnation_id",
+      "checkpoint",
+      "requested_at"
+    ],
+    "title": "WriterRetirement",
+    "type": "object"
+  }
+}

@@ -9,6 +9,7 @@ async function detectBrowser(preference) {
 }
 let port = null, timer = null, allowed = false, revision = 0, connectionRevision = 0;
 let lastResponse = 0, activeDomain = null, pending = [];
+let activePageUrl = null; // Browser-local lookup only; never sent or persisted.
 let popupVisible = false;
 let faviconRequest = null;
 
@@ -17,21 +18,22 @@ function clearFavicon() {
   faviconRequest = null;
 }
 function requestFavicon(value, sentDomain) {
-  if (!allowed || !activeDomain || sentDomain !== activeDomain ||
+  if (!allowed || !activeDomain || !activePageUrl || sentDomain !== activeDomain ||
       value?.domain !== activeDomain || !/^[a-f0-9]{32}$/.test(value?.lease || "")) {
     clearFavicon();
     return;
   }
-  if (faviconRequest?.domain === value.domain && faviconRequest.lease === value.lease) return;
+  if (faviconRequest?.domain === value.domain && faviconRequest.lease === value.lease &&
+      faviconRequest.pageUrl === activePageUrl) return;
   clearFavicon();
-  faviconRequest = {domain: value.domain, lease: value.lease, attemptedAt: 0};
+  faviconRequest = {domain: value.domain, pageUrl: activePageUrl, lease: value.lease, attemptedAt: 0};
 }
-async function cachedFaviconPixels(domain, signal) {
+async function cachedFaviconPixels(pageUrl, signal) {
   let bitmap;
   try {
     // Only Chromium's local favicon cache is read. Never fetch tab.favIconUrl.
     const url = new URL(chrome.runtime.getURL("/_favicon/"));
-    url.searchParams.set("pageUrl", `https://${domain}/`);
+    url.searchParams.set("pageUrl", pageUrl);
     url.searchParams.set("size", "32");
     url.searchParams.set("fallbackToHost", "1");
     url.searchParams.set("allowGoogleServerFallback", "0");
@@ -64,13 +66,13 @@ async function captureFavicon(request, connection) {
   request.controller = new AbortController();
   const timeout = setTimeout(() => request.controller.abort(), 1500);
   try {
-    const pixels = await cachedFaviconPixels(request.domain, request.controller.signal);
+    const pixels = await cachedFaviconPixels(request.pageUrl, request.controller.signal);
     if (!pixels?.some((value, index) => index % 4 === 3 && value > 0)) return;
     // The extension API ignores the WebUI's empty-default flag. Compare with its
     // generic icon for a fixed reserved hostname; both lookups stay browser-local.
-    const fallback = await cachedFaviconPixels("favicon.invalid", request.controller.signal);
+    const fallback = await cachedFaviconPixels("https://favicon.invalid/", request.controller.signal);
     if (!fallback || pixels.every((value, index) => value === fallback[index])) return;
-    if (!request.controller.signal.aborted && faviconRequest === request && port === connection && allowed && activeDomain === request.domain) {
+    if (!request.controller.signal.aborted && faviconRequest === request && port === connection && allowed && activeDomain === request.domain && activePageUrl === request.pageUrl) {
       request.pixels = btoa(String.fromCharCode(...pixels));
     }
   } catch { /* Missing permission/cache/API keeps the local monogram. */ }
@@ -190,7 +192,7 @@ function domainOf(raw) {
 }
 async function snapshot() {
   const stamp = ++revision;
-  let domain = null;
+  let domain = null, pageUrl = null;
   if (!port) return;
   if (Date.now() - lastResponse > 12000) {
     stop();
@@ -208,7 +210,10 @@ async function snapshot() {
       }
       if (tabWindow && !tabWindow.incognito && tabWindow.type === "normal") {
         const [tab] = await chrome.tabs.query({active: true, windowId: tabWindow.id});
-        if (tab && !tab.incognito) domain = domainOf(tab.url);
+        if (tab && !tab.incognito) {
+          domain = domainOf(tab.url);
+          if (domain && tab.url.length <= 8192) pageUrl = tab.url;
+        }
       }
     } catch { domain = null; }
   }
@@ -218,7 +223,9 @@ async function snapshot() {
     usage = null;
     indicate(domain ? "waiting" : "ineligible");
   }
+  if (pageUrl !== activePageUrl) clearFavicon();
   activeDomain = domain;
+  activePageUrl = pageUrl;
   if (pending.length >= 32) {
     stop();
     indicate("error", "Hub helper is not keeping up; reconnecting shortly");
@@ -240,6 +247,7 @@ function stop() {
   allowed = false;
   clearFavicon();
   activeDomain = null;
+  activePageUrl = null;
   usage = null;
   pending = [];
   if (timer) clearInterval(timer);

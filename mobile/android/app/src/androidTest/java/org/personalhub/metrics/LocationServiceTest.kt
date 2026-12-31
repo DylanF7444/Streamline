@@ -33,7 +33,7 @@ class LocationServiceTest {
     private fun waitFor(condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 10000
         while (!condition() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
-        assertTrue("Location lifecycle condition did not become ready", condition())
+        assertTrue("Location lifecycle condition did not become ready: ${LocationService.status.value}", condition())
     }
 
     @Suppress("DEPRECATION")
@@ -50,6 +50,9 @@ class LocationServiceTest {
                 .edit()
                 .putString("timezone", "UTC")
                 .putBoolean("location_transfer", false)
+                .putBoolean("location_adaptive", false)
+                .putBoolean("location_detailed", false)
+                .putBoolean("location_network_fallback", false)
                 .commit()
             try {
                 manager.addTestProvider(
@@ -69,7 +72,12 @@ class LocationServiceTest {
                     scenario.onActivity {
                         it.startForegroundService(Intent(it, LocationService::class.java))
                     }
-                    waitFor { prefs.getBoolean("location_requested", false) }
+                    // The saved request flag is committed before Android provider
+                    // registration. Inject only after the listener is registered.
+                    waitFor {
+                        prefs.getBoolean("location_requested", false) &&
+                            LocationService.status.value.startsWith("Recording travel every")
+                    }
                     val fix =
                         Location(LocationManager.GPS_PROVIDER).apply {
                             latitude = 41.88
@@ -85,6 +93,10 @@ class LocationServiceTest {
                     val saved = LocationDatabase.get(context).locations().page(0)
                     assertTrue(saved.isNotEmpty())
                     assertTrue(org.json.JSONObject(saved.first().payload).getBoolean("mocked"))
+                    prefs.edit().putBoolean("location_detailed", true).commit()
+                    waitFor { LocationService.status.value.contains("every 5 seconds") }
+                    prefs.edit().putBoolean("location_adaptive", true).commit()
+                    waitFor { LocationService.status.value.contains("moving / checking movement") }
                     prefs.edit().putBoolean("location_requested", false).commit()
                     context.stopService(Intent(context, LocationService::class.java))
                     waitFor { LocationService.status.value == "Travel recording paused" }

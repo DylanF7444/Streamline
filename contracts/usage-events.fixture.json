@@ -1,0 +1,108 @@
+{
+  "description": "Synthetic phone unlock and app-switch hour shared by the Python and Kotlin tests.",
+  "input": {
+    "source": "phone-7f3a",
+    "generation": "2f0c7c52",
+    "hour_millis": 1798639200000,
+    "unlocks": [
+      61005,
+      1800000
+    ],
+    "switches": [
+      {
+        "at": 65250,
+        "app": "org.example.reader"
+      },
+      {
+        "at": 1812000,
+        "app": "org.example.maps"
+      }
+    ]
+  },
+  "collection": "usage_events",
+  "identity": "0fc0513afd09582bde67da445222ec00f36ef3328b8f77ca95722401906dbbba",
+  "payload": {
+    "origin": "phone-7f3a",
+    "source_id": null,
+    "data": {
+      "record_id": "abfaff9c-39b1-32d8-b262-6bb7166d4787",
+      "device_id": "phone-7f3a",
+      "platform": "android",
+      "hour": "2026-12-30T14:00:00Z",
+      "unlocks": [
+        61005,
+        1800000
+      ],
+      "switches": [
+        {
+          "at": 65250,
+          "app": "org.example.reader"
+        },
+        {
+          "at": 1812000,
+          "app": "org.example.maps"
+        }
+      ],
+      "revision": 4
+    },
+    "restored_at": null
+  },
+  "invalid_data": [
+    {
+      "revision": 3
+    },
+    {
+      "unlocks": [
+        1800000,
+        61005
+      ]
+    },
+    {
+      "unlocks": [
+        3600000,
+        3600001
+      ]
+    },
+    {
+      "unlocks": [],
+      "switches": [],
+      "revision": 0
+    },
+    {
+      "hour": "2026-12-30T14:30:00Z"
+    },
+    {
+      "platform": "ios"
+    },
+    {
+      "device_id": ""
+    },
+    {
+      "title": "private"
+    },
+    {
+      "switches": [
+        {
+          "at": 1,
+          "app": "C:\\private\\app.exe"
+        },
+        {
+          "at": 2,
+          "app": "b"
+        }
+      ]
+    },
+    {
+      "switches": [
+        {
+          "at": 1,
+          "app": ""
+        },
+        {
+          "at": 2,
+          "app": "b"
+        }
+      ]
+    }
+  ]
+}

@@ -63,9 +63,17 @@ window.startMap = position => {
         map.addLayer({id: "travel-lines", type: "line", source: "travel",
             filter: ["==", ["geometry-type"], "LineString"],
             paint: {"line-color": travelColor, "line-width": 4, "line-opacity": 0.9}});
+        map.addLayer({id: "travel-uncertainty", type: "circle", source: "travel",
+            filter: ["all", ["==", ["geometry-type"], "Point"],
+                ["==", ["get", "current"], true], ["==", ["get", "approximate"], true]],
+            paint: {"circle-color": "#64748b", "circle-opacity": 0.15,
+                "circle-stroke-color": "#64748b", "circle-stroke-width": 1,
+                "circle-radius": ["interpolate", ["exponential", 2], ["zoom"],
+                    0, ["get", "uncertainty_zoom0"],
+                    20, ["*", 1048576, ["get", "uncertainty_zoom0"]]]}});
         map.addLayer({id: "travel-points", type: "circle", source: "travel",
             filter: ["==", ["geometry-type"], "Point"],
-            paint: {"circle-color": travelColor, "circle-radius": ["case", ["boolean", ["get", "current"], false], 9, 5],
+            paint: {"circle-color": ["case", ["boolean", ["get", "approximate"], false], "#64748b", travelColor], "circle-radius": ["case", ["boolean", ["get", "current"], false], 9, 5],
                 "circle-stroke-color": "#fff", "circle-stroke-width": 1}});
         window.setTravel(travel, fitTravel);
         hub.mapStatus(true);

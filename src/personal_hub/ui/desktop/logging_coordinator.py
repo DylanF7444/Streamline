@@ -41,7 +41,6 @@ class LoggingCoordinator:
 
     def _build_settings(self):
         # Settings is already a scrolling page; keep history controls together.
-        settings_page = self.window.page_widgets["Settings"]
         panel = QWidget()
         panel.setAccessibleName("Logging privacy and history")
         layout = QVBoxLayout(panel)
@@ -93,8 +92,7 @@ class LoggingCoordinator:
         self.previewed = None
         self.preview_time = None
         # _build_page provides a scroll area with the actual vertical layout.
-        target = settings_page.widget() if hasattr(settings_page, "widget") else settings_page
-        target.layout().addWidget(panel)
+        self.window.add_settings_panel("privacy", panel)
 
     def _invalidate_preview(self, *_):
         self.previewed = None
@@ -136,9 +134,10 @@ class LoggingCoordinator:
         self.refresh_home() if self.refresh_home else self.refresh()
 
     def destination_changed(self, destination):
-        self.controller.settings_repository.set(
-            "workspace_modes", self.window.workspace_mode_preferences()
-        )
+        preferences = self.window.workspace_mode_preferences()
+        settings = self.controller.settings_repository
+        if settings.get("workspace_modes", None) != preferences:
+            settings.set("workspace_modes", preferences)
         if destination in self.view.pages:
             self.refresh(destination=destination)
 
@@ -231,7 +230,9 @@ class LoggingCoordinator:
                 )
                 self.render_usage(self.view.daily)
                 self.render_listening(self.view.daily, self.view.daily.day, self.view.daily.day)
-                self.render_replay()
+                # Day Replay is the costly projection; navigation to Summary builds it.
+                if self.window.active_destination == "Summary":
+                    self.render_replay()
                 self.view.statuses[name].setText("")
                 return
             options = self.view.filters[name].options(
@@ -266,6 +267,7 @@ class LoggingCoordinator:
                 self.view.daily.day,
                 visible_sources=panel.sources(),
                 limit=panel.limit,
+                timezone=panel.timezone.currentData(),
             )
         )
 

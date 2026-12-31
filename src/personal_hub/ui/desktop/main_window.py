@@ -91,6 +91,7 @@ from personal_hub.ui.desktop.workspace_navigation import (
     WorkspaceNavigationEditor,
     WorkspaceNavigationEntry,
 )
+from personal_hub.ui.desktop.workspace_shell import ModeSwitch, organize_settings
 
 APPLICATION_NAME: Final = "Personal Hub"
 HOME_DESTINATION: Final = "Home"
@@ -112,6 +113,7 @@ NAVIGATION_DESTINATIONS: Final[tuple[str, ...]] = (
     "Screen time",
     "Weekly review",
     "Listening history",
+    "News",
 )
 NAVIGATION_LABELS: Final[tuple[str, ...]] = tuple(
     "Daily overview" if name == "Summary" else name for name in NAVIGATION_DESTINATIONS
@@ -134,8 +136,16 @@ _NAVIGATION_OBJECT_NAMES: Final[dict[str, str]] = {
     "Screen time": "screenTimeButton",
     "Weekly review": "weeklyReviewButton",
     "Listening history": "listeningHistoryButton",
+    "News": "newsButton",
 }
-_WORKSPACE_DESTINATIONS: Final[tuple[str, ...]] = NAVIGATION_DESTINATIONS[:5]
+_WORKSPACE_DESTINATIONS: Final[tuple[str, ...]] = (
+    HOME_DESTINATION,
+    "Tasks",
+    "Calendar",
+    "Watchlists",
+    "News",
+    "Inbox",
+)
 _MANAGEMENT_DESTINATIONS: Final[tuple[str, ...]] = ("Sources", "Settings")
 _LOGGING_DESTINATIONS: Final[tuple[str, ...]] = (
     "Summary",
@@ -3680,6 +3690,7 @@ class PersonalHubMainWindow(QMainWindow):
     restore_requested = Signal()
     export_requested = Signal()
     storage_usage_refresh_requested = Signal()
+    storage_optimization_requested = Signal()
     sync_configure_requested = Signal(str)
     sync_folder_browse_requested = Signal()
     sync_requested = Signal(str)
@@ -3744,6 +3755,7 @@ class PersonalHubMainWindow(QMainWindow):
         self._quitting = False
         self._locked = False
         self._privacy_masked = False
+        self._display_preferences_applied = False
         self._local_device_id = ""
         self._network_refresh_paused = False
         self._text_scale = max(1.0, min(float(text_scale), 1.75))
@@ -3916,6 +3928,8 @@ class PersonalHubMainWindow(QMainWindow):
                 page = self._build_tasks_page()
             elif destination == "Watchlists":
                 page = self._build_watchlists_page()
+            elif destination == "News":
+                page = self._build_news_page()
             elif destination == "Inbox":
                 page = self._build_inbox_page()
             elif destination == "Sources":
@@ -3949,6 +3963,27 @@ class PersonalHubMainWindow(QMainWindow):
         ) = self._build_attention_notification_panel()
         self.persistent_clock_display = self._build_persistent_clock_display(content)
         content_layout.addWidget(self.persistent_clock_display)
+        self.workspace_chrome = QFrame(content)
+        self.workspace_chrome.setObjectName("workspaceChrome")
+        self.chrome_layout = QGridLayout(self.workspace_chrome)
+        self.chrome_layout.setContentsMargins(22, 8, 22, 8)
+        self.chrome_breadcrumb = QLabel("Tracking / Home")
+        self.chrome_breadcrumb.setObjectName("pageSubtitle")
+        self.chrome_breadcrumb.setTextFormat(Qt.TextFormat.PlainText)
+        self.chrome_breadcrumb.setWordWrap(True)
+        self.chrome_layout.addWidget(self.chrome_breadcrumb, 0, 0)
+        self.chrome_layout.setColumnStretch(0, 1)
+        self.header_network_button = QPushButton("Pause network")
+        self.header_network_button.setAccessibleName("Pause or resume network refresh")
+        self.header_network_button.clicked.connect(
+            lambda: self.set_network_refresh_paused(not self._network_refresh_paused)
+        )
+        self.chrome_layout.addWidget(self.header_network_button, 0, 1)
+        self.header_privacy_button = QPushButton("Hide content")
+        self.header_privacy_button.setAccessibleName("Hide or show sensitive content")
+        self.header_privacy_button.clicked.connect(self._toggle_header_privacy)
+        self.chrome_layout.addWidget(self.header_privacy_button, 0, 2)
+        content_layout.addWidget(self.workspace_chrome)
         self.attention_notice_panel = self.attention_notification_panel
         self.attention_notice_title = self.attention_notification_title
         self.attention_notice_body = self.attention_notification_body
@@ -3974,6 +4009,7 @@ class PersonalHubMainWindow(QMainWindow):
         self.statusBar().setSizeGripEnabled(False)
 
         self.privacy_overlay = self._build_privacy_overlay(self.pages)
+        self._build_workspace_shortcuts()
         self._update_chrome_icons()
         self._set_responsive_mode(self.width() < self.RESPONSIVE_BREAKPOINT)
         self._set_active_destination(TODAY_DESTINATION, emit=False)
@@ -4078,7 +4114,8 @@ class PersonalHubMainWindow(QMainWindow):
         self.mode_selector.setToolTip(mode_help)
         self.mode_selector.addItems(["Tracking", "Logging"])
         self.mode_selector.currentTextChanged.connect(self.set_workspace_mode)
-        layout.addWidget(self.mode_selector)
+        self.mode_switch = ModeSwitch(self.mode_selector, navigation)
+        layout.addWidget(self.mode_switch)
         self.mode_description_label = QLabel("Plan and review what needs attention.")
         self.mode_description_label.setObjectName("pageSubtitle")
         self.mode_description_label.setAccessibleName("Current workspace mode purpose")
@@ -4332,12 +4369,17 @@ class PersonalHubMainWindow(QMainWindow):
             button.setChecked(entry.route_id == self._active_destination)
 
         self.workspace_navigation_layout.addStretch(1)
+        if hasattr(self, "travel_shortcut"):
+            self.workspace_navigation_layout.insertWidget(
+                self.workspace_navigation_layout.count() - 1, self.travel_shortcut
+            )
+            self.travel_shortcut.setVisible(self._workspace_mode == "Logging")
         focus_buttons = [
             self.navigation_buttons[entry.route_id]
             for entry in entries
             if not self.navigation_buttons[entry.route_id].isHidden()
         ] + [self._static_navigation_buttons[name] for name in _MANAGEMENT_DESTINATIONS]
-        previous_control = self.mode_selector
+        previous_control = self.mode_switch.buttons[self._workspace_mode]
         for button in focus_buttons:
             self.setTabOrder(previous_control, button)
             previous_control = button
@@ -6012,6 +6054,7 @@ class PersonalHubMainWindow(QMainWindow):
         self.calendar_view_stack.setCurrentWidget(self.calendar_views[self._calendar_mode_value])
         self._sync_calendar_event_details()
         self._render_mini_calendar()
+        self._calendar_rendered_for = (self._workspace_calendar_filter, date.today())
 
     def _update_calendar_period_label(self) -> None:
         if self._calendar_mode_value == "month":
@@ -6053,7 +6096,10 @@ class PersonalHubMainWindow(QMainWindow):
         if changed and hasattr(self, "calendar_view_transition"):
             self.calendar_view_transition.start()
         self._update_calendar_period_label()
-        self.calendar_mode_changed.emit(normalized)
+        if changed:
+            # Restoring the saved mode must not save it again: the setting is
+            # shared, so a redundant write would schedule another sync.
+            self.calendar_mode_changed.emit(normalized)
         return True
 
     def show_calendar_month(self) -> bool:
@@ -7664,6 +7710,18 @@ class PersonalHubMainWindow(QMainWindow):
             self._render_task_list()
 
     def _build_watchlists_page(self) -> QWidget:
+        page, layout = self._new_page("watchlistsPage", "Watches page", scrollable=True)
+        self.watchlists_page = page
+        self._watchlists_layout = layout
+        _, self.watchlists_title, _ = self._add_page_header(
+            layout, "Watchlists", "Monitor page, price and restock changes. Review alerts in Inbox."
+        )
+        self._workspace_page_title_labels["Watchlists"] = self.watchlists_title
+        self._build_web_watch_panel(layout)
+        layout.addStretch(1)
+        return page
+
+    def _build_news_page(self) -> QWidget:
         """Build the native News/Watchlists presentation surface.
 
         Feed collection is intentionally absent here.  This page only renders
@@ -7672,20 +7730,18 @@ class PersonalHubMainWindow(QMainWindow):
         """
 
         page, layout = self._new_page(
-            "watchlistsPage",
-            "Watchlists and news page",
+            "newsPage",
+            "News and feeds page",
             scrollable=True,
         )
-        self.watchlists_page = page
         self.news_page = page
-        self._watchlists_layout = layout
-        _eyebrow, self.watchlists_title, _subtitle = self._add_page_header(
+        self._news_layout = layout
+        _eyebrow, self.news_title, _subtitle = self._add_page_header(
             layout,
-            "Watchlists",
-            "Add a watch for page, price, or restock changes. Manage news feeds below; alerts appear in Inbox.",
+            "News",
+            "Read selected RSS and Atom feeds. Manage subscriptions separately from reading.",
         )
-        self._workspace_page_title_labels["Watchlists"] = self.watchlists_title
-        self._build_web_watch_panel(layout)
+        self._workspace_page_title_labels["News"] = self.news_title
 
         toolbar = QFrame()
         toolbar.setObjectName("newsToolbar")
@@ -7713,6 +7769,10 @@ class PersonalHubMainWindow(QMainWindow):
         self.news_refresh_button.setAutoDefault(False)
         self.news_refresh_button.clicked.connect(self._request_refresh)
         toolbar_layout.addWidget(self.news_refresh_button)
+        self.news_manage_button = QPushButton("Manage feeds")
+        self.news_manage_button.setCheckable(True)
+        self.news_manage_button.setAccessibleName("Show or hide feed management")
+        toolbar_layout.addWidget(self.news_manage_button)
         layout.addWidget(toolbar)
 
         filters = QFrame()
@@ -7912,6 +7972,16 @@ class PersonalHubMainWindow(QMainWindow):
         self.news_subscription_remove_buttons: dict[str, QPushButton] = {}
         self.news_subscription_enable_checkboxes: dict[str, QCheckBox] = {}
         layout.addWidget(subscriptions_panel)
+        self.news_management = QWidget()
+        self.news_management.setAccessibleName("Feed management")
+        management_layout = QVBoxLayout(self.news_management)
+        management_layout.setContentsMargins(0, 0, 0, 0)
+        for widget in (editor, subscriptions_panel):
+            layout.removeWidget(widget)
+            management_layout.addWidget(widget)
+        layout.addWidget(self.news_management)
+        self.news_management.hide()
+        self.news_manage_button.toggled.connect(self.news_management.setVisible)
 
         self.news_entries_status_label = QLabel("No feed entries yet.")
         self.news_entries_status_label.setObjectName("newsEntriesStatusLabel")
@@ -7927,7 +7997,20 @@ class PersonalHubMainWindow(QMainWindow):
         self.news_entries_list.setMinimumHeight(180)
         self.news_entries_list.itemDoubleClicked.connect(self._open_news_list_item)
         self.news_entries_list.itemActivated.connect(self._open_news_list_item)
-        layout.addWidget(self.news_entries_list, 1)
+        self.news_reader_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.news_reader_splitter.setChildrenCollapsible(False)
+        self.news_reader_splitter.addWidget(self.news_entries_list)
+        self.news_reader = ReadableText()
+        self.news_reader.setObjectName("newsReader")
+        self.news_reader.setReadOnly(True)
+        self.news_reader.setAccessibleName("Selected feed entry summary")
+        self.news_reader.setPlaceholderText("Select an entry to read its saved summary.")
+        self.news_reader.setMinimumHeight(180)
+        self.news_reader_splitter.addWidget(self.news_reader)
+        self.news_reader_splitter.setStretchFactor(0, 3)
+        self.news_reader_splitter.setStretchFactor(1, 2)
+        self.news_entries_list.currentItemChanged.connect(self._preview_news_entry)
+        layout.addWidget(self.news_reader_splitter, 1)
         self.news_list = self.news_entries_list
         self.feed_entries_list = self.news_entries_list
         self.news_entry_rows: dict[str, QFrame] = {}
@@ -8108,13 +8191,18 @@ class PersonalHubMainWindow(QMainWindow):
         self.watch_list.itemActivated.connect(
             lambda item: self.edit_watch(item.data(Qt.ItemDataRole.UserRole))
         )
-        grid.addWidget(self.watch_list)
+        self.watch_content_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.watch_content_splitter.setChildrenCollapsible(False)
+        self.watch_content_splitter.addWidget(self.watch_list)
+        self.watch_content_splitter.addWidget(self.watch_editor_panel)
+        self.watch_content_splitter.setStretchFactor(0, 3)
+        self.watch_content_splitter.setStretchFactor(1, 2)
+        grid.addWidget(self.watch_content_splitter)
         self.watch_alerts_label = QLabel("No watch alerts.")
         self.watch_alerts_label.setObjectName("watchAlertsLabel")
         self.watch_alerts_label.setTextFormat(Qt.TextFormat.PlainText)
         self.watch_alerts_label.setWordWrap(True)
         grid.addWidget(self.watch_alerts_label)
-        grid.addWidget(self.watch_editor_panel)
         self.watch_editor_panel.hide()
         layout.addWidget(panel)
         self.web_watch_panel = panel
@@ -8123,6 +8211,10 @@ class PersonalHubMainWindow(QMainWindow):
         visible = visible and not (self._privacy_masked or self._locked)
         self.watch_editor_panel.setVisible(visible)
         if visible:
+            if self._compact_navigation:
+                self.watch_editor_panel.setMinimumHeight(
+                    self.watch_editor_panel.sizeHint().height()
+                )
             self.watch_name_input.setFocus()
 
     def _update_watch_field_visibility(self, *_args: object) -> None:
@@ -8626,6 +8718,9 @@ class PersonalHubMainWindow(QMainWindow):
     request_subscription_enabled = request_feed_subscription_enabled
 
     def edit_feed_subscription(self, subscription_id: object) -> FeedSubscriptionView | None:
+        if self._privacy_masked or self._locked:
+            return None
+        self.news_manage_button.setChecked(True)
         identifier = _safe_text(subscription_id, limit=_MAX_ID_LENGTH)
         subscription = next(
             (item for item in self._news_subscriptions if item.subscription_id == identifier), None
@@ -8840,6 +8935,8 @@ class PersonalHubMainWindow(QMainWindow):
         return row
 
     def _render_news_entries(self) -> None:
+        current = self.news_entries_list.currentItem()
+        selected_id = current.data(Qt.ItemDataRole.UserRole) if current else None
         self.news_entries_list.clear()
         self.news_entry_rows.clear()
         self.news_entry_read_buttons.clear()
@@ -8877,6 +8974,23 @@ class PersonalHubMainWindow(QMainWindow):
             self.news_entries_list.addItem(item)
             self.news_entries_list.setItemWidget(item, row)
             self.news_entry_rows[entry.entry_id] = row
+            if entry.entry_id == selected_id:
+                self.news_entries_list.setCurrentItem(item)
+
+    def _preview_news_entry(self, current=None, _previous=None) -> None:
+        self.news_reader.clear()
+        if current is None or self._privacy_masked or self._locked:
+            return
+        identifier = current.data(Qt.ItemDataRole.UserRole)
+        entry = next((entry for entry in self._news_entries if entry.entry_id == identifier), None)
+        if entry is not None:
+            self.news_reader.setPlainText(
+                "\n\n".join(
+                    _safe_text(value, limit=4000)
+                    for value in (entry.title, entry.source_name, entry.summary_text)
+                    if value
+                )
+            )
 
     def _news_filter_changed(self, *, include: bool, value: str) -> None:
         terms = self._news_keyword_values(value)
@@ -9480,16 +9594,26 @@ class PersonalHubMainWindow(QMainWindow):
         self.sources_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.sources_list.setMinimumHeight(160)
         self.sources_list.currentItemChanged.connect(self._source_selection_changed)
-        layout.addWidget(self.sources_list, 1)
+        self.sources_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.sources_splitter.setChildrenCollapsible(False)
+        self.sources_splitter.addWidget(self.sources_list)
+        source_inspector = QFrame()
+        source_inspector.setObjectName("sourceInspector")
+        inspector_layout = QVBoxLayout(source_inspector)
+        inspector_layout.setContentsMargins(16, 16, 16, 16)
+        self.sources_splitter.addWidget(source_inspector)
+        self.sources_splitter.setStretchFactor(0, 3)
+        self.sources_splitter.setStretchFactor(1, 2)
+        layout.addWidget(self.sources_splitter, 1)
         self.source_guidance_label = QLabel("Select a source to see its status and next step.")
         self.source_guidance_label.setTextFormat(Qt.TextFormat.PlainText)
         self.source_guidance_label.setWordWrap(True)
         self.source_guidance_label.setAccessibleName("Selected source next step")
-        layout.addWidget(self.source_guidance_label)
+        inspector_layout.addWidget(self.source_guidance_label)
         self.source_resume_button = QPushButton("Resume network refresh")
         self.source_resume_button.setAccessibleName("Resume network refresh for this session")
         self.source_resume_button.clicked.connect(lambda: self.set_network_refresh_paused(False))
-        layout.addWidget(self.source_resume_button)
+        inspector_layout.addWidget(self.source_resume_button)
         actions = QGridLayout()
         self.source_actions_layout = actions
         self.source_configure_button = QPushButton("Connect / Configure")
@@ -9525,7 +9649,8 @@ class PersonalHubMainWindow(QMainWindow):
             lambda: self._emit_selected_source(self.source_disconnect_requested)
         )
         actions.addWidget(self.source_disconnect_button, 2, 0)
-        layout.addLayout(actions)
+        inspector_layout.addLayout(actions)
+        inspector_layout.addStretch(1)
         self._source_selection_changed()
         return page
 
@@ -9720,6 +9845,15 @@ class PersonalHubMainWindow(QMainWindow):
             lambda _checked=False: self.storage_usage_refresh_requested.emit()
         )
         settings_actions.addWidget(self.settings_storage_refresh_button)
+        self.settings_storage_optimize_button = QPushButton("Optimize local storage")
+        self.settings_storage_optimize_button.setAccessibleName("Optimize local storage")
+        self.settings_storage_optimize_button.setToolTip(
+            "Compress verified backups and reclaim unused database space. History is retained."
+        )
+        self.settings_storage_optimize_button.clicked.connect(
+            self.storage_optimization_requested.emit
+        )
+        settings_actions.addWidget(self.settings_storage_optimize_button)
         backup_heading = QLabel("Backups and export")
         backup_heading.setObjectName("sectionTitle")
         backup_heading.setTextFormat(Qt.TextFormat.PlainText)
@@ -9759,6 +9893,8 @@ class PersonalHubMainWindow(QMainWindow):
         sync_description = QLabel(
             "Choose one provider collector to refresh connected sources and publish "
             "snapshots. Consumer devices read the latest snapshot without provider access. "
+            "Selecting a new collector transfers publishing on its next sync; the former "
+            "collector follows it when it next syncs. "
             "Credentials, message bodies, and private calendar feed URLs stay local."
         )
         sync_description.setObjectName("pageSubtitle")
@@ -9877,7 +10013,56 @@ class PersonalHubMainWindow(QMainWindow):
         layout.addStretch(1)
         self._render_settings_view(self._settings_view, apply_preferences=False)
         self._render_diagnostics_view(self._diagnostics_view)
+        self.settings_workspace = organize_settings(self, layout, editor, settings_card, sync_card)
         return page
+
+    def add_settings_panel(self, section: str, widget: QWidget) -> None:
+        """Host coordinator-owned controls without changing their privacy authority."""
+        self.settings_workspace.add_panel(section, widget)
+
+    def show_settings_section(self, section: str) -> bool:
+        if not self._set_active_destination("Settings"):
+            return False
+        return self.settings_workspace.select(section)
+
+    def _build_workspace_shortcuts(self) -> None:
+        self.management_shortcuts = {}
+        for title, section in (("Devices", "devices"), ("Sync", "sync")):
+            button = QPushButton(title)
+            button.setProperty("hubNavigation", True)
+            button.setAccessibleName(f"Open {title.lower()} settings")
+            button.setIcon(hub_icon("Sources" if section == "devices" else "Settings"))
+            button.clicked.connect(
+                lambda _checked=False, key=section: self.show_settings_section(key)
+            )
+            self.navigation_layout.insertWidget(self.navigation_layout.count() - 1, button)
+            self.management_shortcuts[title] = button
+        self.settings_workspace.changed.connect(self._update_section_shortcuts)
+        self.travel_shortcut = QPushButton("Travel history")
+        self.travel_shortcut.setProperty("hubNavigation", True)
+        self.travel_shortcut.setAccessibleName("Open Travel history in Metrics")
+        self.travel_shortcut.setIcon(hub_icon("Places"))
+        self.travel_shortcut.clicked.connect(self._open_travel_shortcut)
+        self._render_workspace_navigation()
+
+    def _update_section_shortcuts(self, _section: str = "") -> None:
+        for title, button in self.management_shortcuts.items():
+            selected = self._active_destination == "Settings" and (
+                self.settings_workspace.selector.currentData() == title.lower()
+            )
+            button.setCheckable(True)
+            button.setChecked(selected)
+
+    def _open_travel_shortcut(self) -> None:
+        if self._set_active_destination("Metrics"):
+            self.metrics_page.tabs.setCurrentWidget(self.metrics_page.travel)
+
+    def _toggle_header_privacy(self) -> None:
+        if self._locked:
+            return
+        masked = not self._privacy_masked
+        self.set_privacy_masked(masked)
+        self.settings_save_requested.emit({"privacy_masking": masked})
 
     def _build_privacy_overlay(self, parent: QWidget) -> QFrame:
         overlay = QFrame(parent)
@@ -9908,6 +10093,20 @@ class PersonalHubMainWindow(QMainWindow):
         self.today_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _set_responsive_mode(self, compact: bool) -> None:
+        for name in ("news_reader_splitter", "sources_splitter", "watch_content_splitter"):
+            if hasattr(self, name):
+                getattr(self, name).setOrientation(
+                    Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
+                )
+        if hasattr(self, "chrome_layout"):
+            for widget in (self.header_network_button, self.header_privacy_button):
+                self.chrome_layout.removeWidget(widget)
+            self.chrome_layout.addWidget(
+                self.header_network_button, 1 if compact else 0, 0 if compact else 1
+            )
+            self.chrome_layout.addWidget(
+                self.header_privacy_button, 1 if compact else 0, 1 if compact else 2
+            )
         compact = bool(compact)
         self._compact_navigation = compact
         self.logging_workspace.set_compact(compact)
@@ -10109,7 +10308,12 @@ class PersonalHubMainWindow(QMainWindow):
         )
         self.pages.setCurrentWidget(self.page_widgets[target_destination])
         self.places_page.set_state(active=target_destination == "Places")
-        if target_destination == "Calendar":
+        if target_destination == "Calendar" and getattr(self, "_calendar_rendered_for", None) != (
+            self._workspace_calendar_filter,
+            date.today(),
+        ):
+            # Every calendar data change renders immediately; navigation only
+            # needs a rebuild for another saved calendar view or a new day.
             self._render_calendar_sources()
             self._render_calendar_views()
         elif target_destination == "Tasks":
@@ -10196,6 +10400,18 @@ class PersonalHubMainWindow(QMainWindow):
         if self._locked:
             modes.append("locked")
         self.status_label.setText(" · ".join(modes))
+        if hasattr(self, "chrome_breadcrumb"):
+            self.chrome_breadcrumb.setText(f"{self._workspace_mode} / {destination_label}")
+            self.header_network_button.setText(
+                "Resume network" if self._network_refresh_paused else "Pause network"
+            )
+            self.header_privacy_button.setText(
+                "Show content" if self._privacy_masked else "Hide content"
+            )
+            self.header_privacy_button.setEnabled(not self._locked)
+            self.mode_switch.set_mode(self._workspace_mode)
+        if hasattr(self, "management_shortcuts"):
+            self._update_section_shortcuts()
 
     def _update_workspace_page_title(self, route_id: str) -> None:
         entry = self._workspace_navigation_entries.get(route_id)
@@ -11131,8 +11347,14 @@ class PersonalHubMainWindow(QMainWindow):
                     self.settings_text_scale_combo.setCurrentIndex(scale_index)
         if apply_preferences:
             self.set_close_to_tray(view.close_to_tray)
-            self._set_network_refresh_paused(view.network_refresh_paused)
-            self.set_privacy_masked(view.privacy_masking)
+            # Settings are re-rendered after each sync. Re-applying an unchanged
+            # pause or mask would rebuild every page and clear review filters.
+            first = not self._display_preferences_applied
+            if first or view.network_refresh_paused != self._network_refresh_paused:
+                self._set_network_refresh_paused(view.network_refresh_paused)
+            if first or view.privacy_masking != self._privacy_masked:
+                self.set_privacy_masked(view.privacy_masking)
+            self._display_preferences_applied = True
             self.apply_accessibility_preferences(
                 text_scale=view.text_scale,
                 high_contrast=view.high_contrast,
@@ -11412,6 +11634,10 @@ class PersonalHubMainWindow(QMainWindow):
 
     def _render_news_from_state(self) -> None:
         if hasattr(self, "news_entries_list"):
+            if self._privacy_masked or self._locked:
+                self.news_manage_button.setChecked(False)
+                self.cancel_feed_subscription_edit()
+            self.news_manage_button.setEnabled(not (self._privacy_masked or self._locked))
             self._render_news_sources()
             self._render_news_entries()
             self._render_news_today_section()
@@ -11503,9 +11729,15 @@ class PersonalHubMainWindow(QMainWindow):
             surface_color=self._appearance["ui_surface_color"],
         )
         foreground = "#ffffff" if self._high_contrast else contrast_text(colors["surface_color"])
-        selected = "#ffffff" if self._high_contrast else contrast_text(colors["accent_color"])
+        selected = foreground
         for route_id, button in self.navigation_buttons.items():
             button.setIcon(hub_icon(route_id, foreground, selected))
+        for title, button in getattr(self, "management_shortcuts", {}).items():
+            button.setIcon(
+                hub_icon("Sources" if title == "Devices" else "Settings", foreground, selected)
+            )
+        if hasattr(self, "travel_shortcut"):
+            self.travel_shortcut.setIcon(hub_icon("Places", foreground, selected))
         for attribute, icon in (
             ("home_add_task_button", "add"),
             ("home_log_progress_button", "Activity"),

@@ -19,6 +19,7 @@ def fake_foreground_usage(monkeypatch):
     from personal_hub.screen_time.collector import Observation, WindowsObserver
 
     monkeypatch.setattr(WindowsObserver, "sample", lambda self: Observation(None))
+    monkeypatch.setattr(WindowsObserver, "watch", lambda self, changed: None)
     from personal_hub.playback.collector import WindowsMediaObserver
 
     async def no_media(self):

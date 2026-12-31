@@ -52,6 +52,9 @@ fun FolderSyncControls(
         mutableStateOf(SyncInterval.minutes(prefs.getInt("sync_interval_minutes", 15)))
     }
     var confirmDisconnect by remember { mutableStateOf(false) }
+    var confirmRejoin by remember { mutableStateOf(false) }
+    var incremental by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_sync_v2", false)) }
+    var receiveRevision by remember { mutableStateOf(0) }
     var lastSuccess by remember(refreshKey) {
         mutableLongStateOf(prefs.getLong("folder_sync_last_success", 0L))
     }
@@ -60,7 +63,7 @@ fun FolderSyncControls(
     }
 
     HorizontalDivider()
-    Text("Direct shared-folder upload", style = MaterialTheme.typography.titleLarge)
+    Text("Shared-folder sync", style = MaterialTheme.typography.titleLarge)
     Text(
         "The phone can publish its own encrypted shard to the same shared folder used by both PCs. The phone does not need to connect to a PC first. Choose the exact shared sync folder configured in Windows; each PC must also enable the matching Device sync category.",
     )
@@ -68,21 +71,25 @@ fun FolderSyncControls(
     ToggleRow(shareSteps, available, "Share phone step history") {
         shareSteps = it
         prefs.edit().putBoolean("folder_share_steps", it).apply()
+        if (!it) action { withContext(Dispatchers.IO) { SyncV2Sources.disable(context, "steps") } }
     }
-    ToggleRow(shareUsage, available, "Share phone app usage") {
+    ToggleRow(shareUsage, available, "Share phone app usage, unlocks and app switches") {
         shareUsage = it
         prefs.edit().putBoolean("folder_share_usage", it).apply()
+        if (!it) action { withContext(Dispatchers.IO) { SyncV2Sources.disable(context, "usage") } }
     }
     ToggleRow(shareTravel, available, "Share phone travel history") {
         shareTravel = it
         prefs.edit().putBoolean("folder_share_travel", it).apply()
+        if (!it) action { withContext(Dispatchers.IO) { SyncV2Sources.disable(context, "travel") } }
     }
     ToggleRow(sharePlayback, available, "Share listening history") {
         sharePlayback = it
         prefs.edit().putBoolean("folder_share_playback", it).apply()
+        if (!it) action { withContext(Dispatchers.IO) { SyncV2Sources.disable(context, "playback") } }
     }
     Text(
-        "Collection and folder sharing are separate. Steps keep their source identity; phone app usage retains the latest 30 days; travel retains the latest 90 days. The phone keeps its local history after upload.",
+        "Collection and folder sharing are separate. Steps keep their source identity; phone app usage, unlocks and app switches retain the latest 30 days; travel retains the latest 90 days. The phone keeps its local history after upload.",
     )
     if (!configured) {
         OutlinedTextField(
@@ -112,6 +119,40 @@ fun FolderSyncControls(
         }
     } else {
         Text("Shared folder and protection saved in this phone's private Android Keystore storage.")
+        ToggleRow(incremental, available && !incremental, "Incremental sync (all participating devices must upgrade)") {
+            incremental = it
+            prefs.edit().putBoolean("folder_sync_v2", it).putString("folder_sync_generation", java.util.UUID.randomUUID().toString()).apply()
+        }
+        if (incremental) {
+            Text("Uses a separate version 2 folder. Upgrade the PC and run its incremental sync first. Older PCs retain their old files and must reconcile when upgraded. FolderSync delivers this local folder separately on its own schedule.")
+            Text("Receive shared history on this phone", style = MaterialTheme.typography.titleMedium)
+            for ((key, title) in listOf("steps" to "Receive shared measurements", "usage" to "Receive shared phone app usage", "travel" to "Receive shared travel", "playback" to "Receive shared listening history")) {
+                var receive by remember(refreshKey, key) { mutableStateOf(prefs.getBoolean("folder_receive_$key", false)) }
+                ToggleRow(receive, available, title) { receive = it; prefs.edit().putBoolean("folder_receive_$key", it).apply(); receiveRevision++ }
+            }
+            Text("Received history is a separate read-only view. Receiving never starts phone collection, grants source permissions or deletes phone originals. Tasks, calendar editing and other unsupported collections are not acknowledged by this companion.")
+            SharedHistoryControls(context, refreshKey + receiveRevision, action)
+            Text("Private replication journal limit", style = MaterialTheme.typography.titleMedium)
+            var storageLimit by remember(refreshKey) { mutableStateOf(prefs.getInt("folder_sync_storage_mib", 8192)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (mib in listOf(1024, 4096, 8192, 16384)) FilterChip(selected = storageLimit == mib, enabled = available,
+                    label = { Text("${mib / 1024} GiB") }, onClick = { storageLimit = mib; prefs.edit().putInt("folder_sync_storage_mib", mib).apply() })
+            }
+            Text("Native pre-outbox buffers stop at 2 million records or 2 GiB per store and retain queued data. Later observations remain in the recorder under its normal retention until reseeding can resume. Old-folder queues stay in private quarantine. Earlier versions can remain in private journals and encrypted recovery files after logical deletion; clearing recorder history leaves those replication copies and delivered PC copies intact.")
+            Text("Checkpoint recovery", style = MaterialTheme.typography.titleMedium)
+            Text("For a retired or restored writer, prepare a private checkpoint candidate, then review its status before activation. Recovery requires receive approval for currently shared categories. It leaves recorder originals in place and retains old unsent operations and queues privately; they are never carried into the new writer automatically. Automatic upload is off after activation.")
+            for ((operation, title) in listOf("prepare" to "Prepare fresh checkpoint recovery", "resume" to "Resume private checkpoint copying")) {
+                OutlinedButton(enabled = available, onClick = {
+                    action {
+                        val result = withContext(Dispatchers.IO) { PhoneFolderSync.recover(context, operation) }
+                        withContext(Dispatchers.Main) { lastStatus = result; message(result) }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text(title) }
+            }
+            OutlinedButton(enabled = available, onClick = { confirmRejoin = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Use verified checkpoint; keep old versions private…")
+            }
+        }
         OutlinedButton(
             enabled = available,
             onClick = {
@@ -126,7 +167,7 @@ fun FolderSyncControls(
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Upload selected phone data now")
+            Text(if(incremental) "Sync next catch-up slice" else "Upload selected phone data now")
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Automatic folder upload", Modifier.weight(1f))
@@ -160,25 +201,38 @@ fun FolderSyncControls(
         if (lastSuccess > 0) {
             Text(
                 "Last successful folder upload: " +
-                    Instant.ofEpochMilli(lastSuccess).atZone(ZoneId.systemDefault())
+                    Instant.ofEpochMilli(lastSuccess).atZone(AppTimezone.zone(context))
                         .format(DateTimeFormatter.ofPattern("MMM d, h:mm a")),
             )
         }
         lastStatus?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         TextButton(enabled = available, onClick = { confirmDisconnect = true }) {
-            Text("Remove phone shard and disconnect")
+            Text(if(incremental) "Disconnect incremental sync" else "Remove phone shard and disconnect")
         }
     }
     Text(
         "Phone folder upload uses the Windows shared-folder passphrase, not the APK update folder. Windows providers, credentials, collection permissions and unrelated phone data are never included. Turning a category off does not delete copies already imported by a PC.",
     )
+    if (confirmRejoin) {
+        AlertDialog(onDismissRequest = { confirmRejoin = false }, title = { Text("Activate the verified checkpoint?") },
+            text = { Text("Use the privately verified checkpoint under a new writer incarnation? Recorder originals and old journals/queues remain private. Old unsent versions will require explicit reconciliation and will not be republished automatically. Automatic folder upload will be off.") },
+            confirmButton = { TextButton(onClick = {
+                confirmRejoin = false
+                action {
+                    val result = withContext(Dispatchers.IO) { PhoneFolderSync.recover(context, "activate") }
+                    withContext(Dispatchers.Main) { automatic = prefs.getBoolean("folder_sync_automatic", false); lastStatus = result; message(result) }
+                }
+            }) { Text("Use checkpoint") } },
+            dismissButton = { TextButton(onClick = { confirmRejoin = false }) { Text("Cancel") } })
+    }
     if (confirmDisconnect) {
         AlertDialog(
             onDismissRequest = { confirmDisconnect = false },
             title = { Text("Remove phone folder upload?") },
             text = {
                 Text(
-                    "This removes only the phone's encrypted shard from the selected folder and clears its saved folder access and passphrase. It does not delete phone originals, copies already imported by either PC, or the cloud provider's version history.",
+                    if(incremental) "This clears this phone's saved folder access and passphrase. Published immutable history remains available for peer recovery. Phone originals and copies received by PCs remain intact."
+                    else "This removes only the phone's encrypted shard from the selected folder and clears its saved folder access and passphrase. It does not delete phone originals, copies already imported by either PC, or the cloud provider's version history.",
                 )
             },
             confirmButton = {

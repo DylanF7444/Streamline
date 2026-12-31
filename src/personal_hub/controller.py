@@ -18,11 +18,13 @@ from contextlib import suppress
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from pathlib import Path
-from threading import Lock
+from threading import Lock, current_thread
 from typing import Any, Protocol, cast
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
+
+from pydantic import ValidationError
 
 from personal_hub import __version__
 from personal_hub.browser_time.repository import BrowserTimeRepository
@@ -122,6 +124,7 @@ from personal_hub.storage.repositories import (
     SettingsRepository,
     SourceRepository,
 )
+from personal_hub.storage.usage import StorageOptimizationResult, measure_local_storage
 from personal_hub.sync import (
     SyncBundleError,
     SyncError,
@@ -308,7 +311,9 @@ class HubController:
         self.screen_time_repository = ScreenTimeRepository(selected_database)
         self.screen_time_runtime = None
         from personal_hub.playback.repository import PlaybackRepository
+        from personal_hub.screen_time.events import UsageEventRepository
 
+        self.usage_event_repository = UsageEventRepository(selected_database)
         self.playback_repository = PlaybackRepository(selected_database)
         self.playback_runtime = None
         self.browser_time_repository = BrowserTimeRepository(selected_database)
@@ -545,6 +550,11 @@ class HubController:
         if not _same_path(updated.database_path, self.database.path):
             raise ValueError("Hub controller settings cannot change the active database path")
         self.settings_repository.save_settings(updated)
+        self._apply_runtime_settings(updated)
+        return updated
+
+    def _apply_runtime_settings(self, updated: HubSettings) -> None:
+        """Refresh in-memory policy after its native settings transaction commits."""
         self._settings = updated
         self.ical_feed_manager.set_allow_http(updated.allow_insecure_feed_http)
         if isinstance(self.feed_service.fetcher, FeedFetcher):
@@ -574,7 +584,6 @@ class HubController:
                 DurableReminderClaimStore(self.notification_repository),
                 timezone=updated.default_timezone,
             )
-        return updated
 
     save_settings = update_settings
 
@@ -869,7 +878,15 @@ class HubController:
             key: label for key, (label, _) in getattr(self, "_replay_stat_factories", {}).items()
         }
 
-    def day_replay(self, day: date, *, visible_sources=None, limit: int = 200, extra_providers=()):
+    def day_replay(
+        self,
+        day: date,
+        *,
+        visible_sources=None,
+        limit: int = 200,
+        extra_providers=(),
+        timezone=None,
+    ):
         from personal_hub.logging.replay import build_day_replay
 
         self._ensure_open()
@@ -878,7 +895,7 @@ class HubController:
         registered = []
         for source_id, (_, factory) in getattr(self, "_replay_stat_factories", {}).items():
             if visible_sources is None or source_id in visible_sources:
-                created = tuple(factory(day, self.settings.default_timezone))
+                created = tuple(factory(day, timezone or self.settings.default_timezone))
                 if any(provider.definition.source_id != source_id for provider in created):
                     raise ValueError("replay provider must retain its registered source identity")
                 registered.extend(created)
@@ -888,6 +905,7 @@ class HubController:
             visible_sources=visible_sources,
             limit=limit,
             extra_providers=(*registered, *extra_providers),
+            timezone=timezone,
         )
 
     def weekly_review(self, day: date, *, limit: int = 200):
@@ -2379,21 +2397,29 @@ class HubController:
                 now=timestamp,
             )
             for result in results.values():
-                self.audit_repository.add(
-                    AuditEvent(
-                        event_type="message.refresh",
-                        source_type=result.provider,
-                        source_id=result.source_id,
-                        outcome=("succeeded" if result.state in {"ready", "empty"} else "failed"),
-                        occurred_at=result.checked_at,
-                        metadata={
-                            "state": result.state,
-                            "item_count": (
-                                0 if result.snapshot is None else len(result.snapshot.summaries)
-                            ),
-                        },
-                    )
+                event = AuditEvent(
+                    event_type="message.refresh",
+                    source_type=result.provider,
+                    source_id=result.source_id,
+                    outcome=(
+                        "skipped"
+                        if result.state == "paused"
+                        else "succeeded"
+                        if result.state in {"ready", "empty"}
+                        else "failed"
+                    ),
+                    occurred_at=result.checked_at,
+                    metadata={
+                        "state": result.state,
+                        "item_count": (
+                            0 if result.snapshot is None else len(result.snapshot.summaries)
+                        ),
+                    },
                 )
+                if result.state == "paused" and not force:
+                    self.audit_repository.append_coalesced(event)
+                else:
+                    self.audit_repository.add(event)
             return results
         finally:
             if task is not None:
@@ -2661,12 +2687,17 @@ class HubController:
         """Select this device as local-only, provider collector, or snapshot consumer."""
 
         self._ensure_open()
-        self.sync_service.set_provider_relay_role(role)
-        if role == "consumer":
-            self._restore_provider_relay_cache()
-        else:
-            self._clear_provider_relay_calendar_sources()
-        return self.sync_service.status()
+        if not self._sync_guard.acquire(blocking=False):
+            raise SyncError("A sync is already running. Wait for it to finish.")
+        try:
+            previous = self.sync_service.provider_relay_role()
+            self.sync_service.set_provider_relay_role(role)
+            if previous != role:
+                self.provider_relay_repository.clear()
+                self._clear_provider_relay_calendar_sources()
+            return self.sync_service.status(inspect_folder=False)
+        finally:
+            self._sync_guard.release()
 
     def set_provider_relay_categories(self, categories: Iterable[str]) -> SyncStatus:
         self._ensure_open()
@@ -2688,6 +2719,14 @@ class HubController:
         """Configure a user-selected shared folder without storing a passphrase."""
 
         self._ensure_open()
+        from personal_hub.sync.service import FileSyncEngine
+
+        if self.settings_repository.get(
+            "sync.v2.enabled", False
+        ) is True and self.sync_service.endpoint() != FileSyncEngine._normalize_endpoint(endpoint):
+            raise SyncError(
+                "The incremental profile needs an explicit migration before changing its folder."
+            )
         status = self.sync_service.configure(endpoint, enabled=enabled)
         self.audit_repository.add(
             AuditEvent(
@@ -2704,7 +2743,91 @@ class HubController:
     def set_sync_passphrase_required(self, required: bool) -> SyncStatus:
         """Save the device-local, explicit choice of shared-file protection."""
         self._ensure_open()
+        if (
+            self.settings_repository.get("sync.v2.enabled", False) is True
+            and required != self.sync_service.passphrase_required()
+        ):
+            raise SyncError(
+                "The incremental profile needs an explicit migration before changing protection."
+            )
         return self.sync_service.set_passphrase_required(required)
+
+    def upgrade_incremental_sync(self, passphrase: str = "", *, allowed=lambda: True) -> SyncResult:
+        """Reconcile legacy state once, back up, then isolate the new wire format."""
+        from personal_hub.sync.v2.runtime import activate, allowed_now
+
+        if not self._sync_guard.acquire(blocking=False):
+            raise SyncError("Wait for the active sync to finish.")
+        try:
+            if not allowed_now(self, allowed):
+                raise SyncError("Resume network refresh and unlock Hub before upgrading sync.")
+            if self.settings_repository.get("sync.v2.enabled", False) is not True:
+                from personal_hub.sync.v2.legacy import (
+                    existing_incremental_profile,
+                    needs_paged_migration,
+                    reconcile,
+                )
+
+                protection = passphrase if self.sync_service.passphrase_required() else None
+                existing_incremental_profile(self, protection, allowed=allowed)
+                if needs_paged_migration(self):
+                    reconcile(self, protection, allowed=allowed)
+                else:
+                    self._sync_now(passphrase, allowed=allowed)
+                    self.settings_repository.delete("sync.v2.legacy_staged")
+                activate(
+                    self,
+                    passphrase if self.sync_service.passphrase_required() else None,
+                    allowed=allowed,
+                )
+            return self._sync_now(passphrase, allowed=allowed)
+        finally:
+            self._sync_guard.release()
+
+    def save_sync_recovery_checkpoint(
+        self, passphrase: str = "", *, allowed=lambda: True, fresh=False
+    ) -> str:
+        if not self._sync_guard.acquire(blocking=False):
+            raise SyncError("Wait for the active sync to finish.")
+        try:
+            if self.settings_repository.get("sync.v2.enabled", False) is not True:
+                raise SyncError("Upgrade to incremental sync first.")
+            from personal_hub.sync.v2.recovery_runtime import run
+
+            return run(
+                self,
+                passphrase if self.sync_service.passphrase_required() else None,
+                allowed=allowed,
+                fresh=fresh,
+            )
+        finally:
+            self._sync_guard.release()
+
+    def retire_sync_writer(self, device_id, incarnation_id, passphrase="", *, allowed=lambda: True):
+        """Explicit profile-wide retirement, separate from local import preferences."""
+        if not self._sync_guard.acquire(blocking=False):
+            raise SyncError("Wait for the active sync to finish.")
+        try:
+            from personal_hub.sync.v2.envelope import ObjectCodec
+            from personal_hub.sync.v2.membership import prepare_retirement
+            from personal_hub.sync.v2.runtime import allowed_now, writer_identity
+
+            if self.settings_repository.get("sync.v2.enabled", False) is not True:
+                raise SyncError("Upgrade to incremental sync first.")
+            identity = writer_identity(self)
+            codec = ObjectCodec(passphrase if self.sync_service.passphrase_required() else None)
+            prepare_retirement(
+                self,
+                identity,
+                codec,
+                device_id,
+                incarnation_id,
+                allowed=lambda: allowed_now(self, allowed),
+            )
+            self._sync_now(passphrase, allowed=allowed)
+            return "Retirement is saved. Its checkpoint-backed fence will apply as folder delivery reaches each device. Existing history and private queues remain intact."
+        finally:
+            self._sync_guard.release()
 
     def disable_sync(self) -> SyncStatus:
         """Disable future sync runs while leaving the shared shard untouched."""
@@ -2729,13 +2852,14 @@ class HubController:
         *,
         now: datetime | None = None,
         allowed=lambda: True,
+        automatic: bool = False,
     ) -> SyncResult:
         if not self._sync_guard.acquire(blocking=False):
             raise SyncError("A sync is already running. Wait for it to finish.")
         try:
             if not allowed():
                 raise SyncError("Synchronization is paused.")
-            return self._sync_now(passphrase, now=now, allowed=allowed)
+            return self._sync_now(passphrase, now=now, allowed=allowed, automatic=automatic)
         finally:
             self._sync_guard.release()
 
@@ -2745,6 +2869,7 @@ class HubController:
         *,
         now: datetime | None = None,
         allowed=lambda: True,
+        automatic: bool = False,
     ) -> SyncResult:
         """Sync Hub-owned state and the selected provider snapshots.
 
@@ -2759,37 +2884,57 @@ class HubController:
         try:
             if self.sync_service.passphrase_required() and not isinstance(passphrase, str):
                 raise SyncBundleError("Sync passphrase is required.")
-            with self.metrics_repository.lock, self.database.operation_lock:
-                local = self._build_sync_snapshot(now=timestamp)
-            result = self.sync_service.synchronize(
-                local,
-                sync_passphrase,
-                apply=lambda merged: self._apply_sync_rebased(
-                    merged, original=local, allowed=allowed
-                ),
-                now=timestamp,
-                allowed=allowed,
-            )
+            if self.settings_repository.get("sync.v2.enabled", False) is True:
+                from personal_hub.sync.v2.runtime import run
+
+                result = run(self, sync_passphrase, now=timestamp, allowed=allowed)
+            else:
+                with self.metrics_repository.lock, self.database.operation_lock:
+                    local = self._build_sync_snapshot(now=timestamp)
+                result = self.sync_service.synchronize(
+                    local,
+                    sync_passphrase,
+                    apply=lambda merged: self._apply_sync_rebased(
+                        merged, original=local, allowed=allowed
+                    ),
+                    now=timestamp,
+                    allowed=allowed,
+                )
         except SyncError:
             raise
         except SyncBundleError as error:
             self.sync_service.record_error(str(error))
             raise SyncError(str(error)) from error
         except (TypeError, ValueError, KeyError, RuntimeError) as error:
-            self.sync_service.record_error("Synchronized data failed Hub validation safely.")
-            raise SyncError("Synchronized data failed Hub validation safely.") from error
+            message = "Synchronized data failed Hub validation safely."
+            if isinstance(error, ValidationError) and any(
+                item["type"] == "sync_snapshot_size_limit" for item in error.errors()
+            ):
+                message = "Shared history exceeds the 64 MiB sync limit. No history was discarded."
+            self.sync_service.record_error(message)
+            raise SyncError(message) from error
         relay_item_count = 0
         if not allowed():
             raise SyncError("Synchronization is paused.")
-        role = self.sync_service.provider_relay_role()
-        if role in {"collector", "consumer"}:
+        previous_role = self.sync_service.provider_relay_role()
+        try:
             try:
+                role = self.sync_service.reconcile_provider_relay(
+                    result.profile_id, sync_passphrase, allowed=allowed
+                )
+            finally:
+                if self.sync_service.provider_relay_role() != previous_role:
+                    self.provider_relay_repository.clear()
+                    self._clear_provider_relay_calendar_sources()
+            if role in {"collector", "consumer"}:
                 if role == "collector":
                     relay = self._build_provider_relay_snapshot(
                         profile_id=result.profile_id,
                         now=result.completed_at,
                     )
-                    self.sync_service.publish_provider_relay(relay, sync_passphrase)
+                    relay = self.sync_service.publish_provider_relay(
+                        relay, sync_passphrase, allowed=allowed
+                    )
                     relay_item_count = self._provider_relay_item_count(relay)
                     self._cache_provider_relay_calendar_data(relay)
                     self.sync_service.record_provider_relay_sync(
@@ -2798,7 +2943,9 @@ class HubController:
                         collector_device_id=self.sync_service.device_id(),
                     )
                 else:
-                    relay = self.sync_service.read_provider_relay(sync_passphrase)
+                    relay = self.sync_service.read_provider_relay(
+                        sync_passphrase, profile_id=result.profile_id, allowed=allowed
+                    )
                     if relay is not None:
                         if relay.profile_id != result.profile_id:
                             raise SyncError(
@@ -2823,30 +2970,35 @@ class HubController:
                                 item_count=relay_item_count,
                                 collector_device_id=relay.collector_device_id,
                             )
-            except (SyncError, SyncBundleError) as error:
-                self.sync_service.record_provider_relay_error(str(error))
-            except (OSError, TypeError, ValueError, KeyError, RuntimeError) as error:
-                self.sync_service.record_provider_relay_error(
-                    "The provider relay could not be applied safely."
-                )
+        except (SyncError, SyncBundleError) as error:
+            self.sync_service.record_provider_relay_error(str(error))
+        except (OSError, TypeError, ValueError, KeyError, RuntimeError) as error:
+            self.sync_service.record_provider_relay_error(
+                "The provider relay could not be applied safely."
+            )
+            if self.settings_repository.get("sync.v2.enabled", False) is not True:
                 raise SyncError("The provider relay could not be applied safely.") from error
         result = result.model_copy(update={"relay_item_count": relay_item_count})
-        self.audit_repository.add(
-            AuditEvent(
-                event_type="sync.completed",
-                source_type="encrypted_shared_folder",
-                source_id=None,
-                outcome="succeeded",
-                occurred_at=result.completed_at,
-                metadata={
-                    "record_count": result.record_count,
-                    "tombstone_count": result.tombstone_count,
-                    "conflict_count": result.conflict_count,
-                    "remote_device_count": result.remote_device_count,
-                    "relay_item_count": relay_item_count,
-                },
-            )
+        event = AuditEvent(
+            event_type="sync.completed",
+            source_type="encrypted_shared_folder",
+            source_id=None,
+            outcome="succeeded",
+            occurred_at=result.completed_at,
+            metadata={
+                "record_count": result.record_count,
+                "tombstone_count": result.tombstone_count,
+                "conflict_count": result.conflict_count,
+                "remote_device_count": result.remote_device_count,
+                "relay_item_count": relay_item_count,
+            },
         )
+        if automatic and not result.conflict_count:
+            self.audit_repository.append_coalesced(
+                event, metadata_keys=("remote_device_count", "conflict_count")
+            )
+        else:
+            self.audit_repository.add(event)
         return result
 
     def _build_provider_relay_snapshot(
@@ -3306,7 +3458,9 @@ class HubController:
             self._apply_sync_snapshot(rebased, current=latest)
             return rebased
 
-    def _apply_sync_snapshot(self, merged: SyncSnapshot, *, current: SyncSnapshot) -> None:
+    def _apply_sync_snapshot(
+        self, merged: SyncSnapshot, *, current: SyncSnapshot, incremental: bool = False
+    ) -> None:
         """Validate and apply a merged snapshot through Hub-owned repositories."""
 
         from personal_hub.sync.history import HISTORY_COLLECTIONS
@@ -3439,8 +3593,11 @@ class HubController:
             else:  # pragma: no cover - SyncSnapshot already constrains collections.
                 raise ValueError("sync collection is not supported")
 
-        if set(calendar_events).difference(calendar_imports):
-            raise ValueError("sync calendar event has no import batch")
+        for identifier in set(calendar_events).difference(calendar_imports):
+            parent = self.calendar_import_repository.get(identifier) if incremental else None
+            if parent is None:
+                raise ValueError("sync calendar event has no import batch")
+            calendar_imports[identifier] = parent
         identities = [(item.series_id, item.occurrence_index) for item in task_occurrences.values()]
         if len(identities) != len(set(identities)):
             raise ValueError("sync contains duplicate recurrence occurrences")
@@ -3463,7 +3620,7 @@ class HubController:
             }
             return tuple(
                 record_id
-                for item_collection, record_id in current_keys
+                for item_collection, record_id in (tombstone_keys if incremental else current_keys)
                 if item_collection == collection
                 and record_id not in active
                 and (collection, record_id) in tombstone_keys
@@ -3472,7 +3629,7 @@ class HubController:
         for key in deleted("settings"):
             if key in _SYNCABLE_DYNAMIC_SETTINGS:
                 self.settings_repository.delete(key)
-        if revised_settings != self._settings:
+        if revised_settings != self._settings and not incremental:
             self.update_settings(revised_settings)
             if self.container is not None and hasattr(self.container, "settings"):
                 self.container.settings = revised_settings
@@ -3501,39 +3658,64 @@ class HubController:
                 stamp_origin_device=False,
             )
         if deleted("tasks") or any(not unchanged("tasks", identifier) for identifier in tasks):
-            self.task_repository.rebuild_recurrence_links()
+            self.task_repository.rebuild_recurrence_links(
+                task_ids=tuple(tasks) + deleted("tasks") if incremental else None
+            )
 
         for identifier in deleted("calendar_imports"):
             self.calendar_import_repository.delete_import(identifier)
+        if incremental:
+            from sqlalchemy import delete
+
+            from personal_hub.storage.database import HubImportedCalendarEventRow
+
+            with self.database.session() as session:
+                for identifier in deleted("calendar_events"):
+                    session.execute(
+                        delete(HubImportedCalendarEventRow).where(
+                            HubImportedCalendarEventRow.event_id == identifier
+                        )
+                    )
         for calendar_import in calendar_imports.values():
             self.calendar_import_repository.replace_import(
                 name=calendar_import.name,
                 source_format=calendar_import.source_format,
                 events=tuple(calendar_events.get(str(calendar_import.import_id), ())),
                 import_id=calendar_import.import_id,
-                remove_missing=True,
+                remove_missing=not incremental,
                 now=calendar_import.updated_at,
                 origin_device_id=calendar_import.origin_device_id,
                 stamp_origin_device=False,
             )
 
         for identifier in deleted("feed_subscriptions"):
-            self.delete_feed_subscription(identifier)
+            if incremental:
+                self.feed_subscription_repository.delete(identifier)
+            else:
+                self.delete_feed_subscription(identifier)
         for subscription, updated_at in feed_subscriptions.values():
             current_subscription = self.feed_subscription_repository.get(
                 subscription.subscription_id
             )
-            if current_subscription is not None and (
-                str(current_subscription.feed_url) != str(subscription.feed_url)
-                or current_subscription.allow_http != subscription.allow_http
+            if (
+                not incremental
+                and current_subscription is not None
+                and (
+                    str(current_subscription.feed_url) != str(subscription.feed_url)
+                    or current_subscription.allow_http != subscription.allow_http
+                )
             ):
                 with suppress(KeyError):
                     self.feed_service.unregister(subscription.subscription_id)
             self.feed_subscription_repository.add_at(subscription, updated_at=updated_at)
-            self.feed_service.upsert(subscription)
+            if not incremental:
+                self.feed_service.upsert(subscription)
 
         for identifier in deleted("watches"):
-            self.delete_watch(identifier)
+            if incremental:
+                self.watch_repository.delete(identifier)
+            else:
+                self.delete_watch(identifier)
         for watch in watches.values():
             current_watch = self.watch_repository.get(watch.watch_id)
             should_reset = current_watch is not None and any(
@@ -3573,7 +3755,8 @@ class HubController:
                 if current_records.get((item[0].collection, item[0].record_id)) != item[0]
             ],
         )
-        self._restore_feed_service(reset=True)
+        if not incremental:
+            self._restore_feed_service(reset=True)
 
     # ------------------------------------------------------------------
     # Metadata-only observability.
@@ -3610,6 +3793,42 @@ class HubController:
 
     backup = backup_database
     create_backup = backup_database
+
+    def optimize_storage(self, *, allowed=lambda: True) -> StorageOptimizationResult:
+        """Archive static backups and compact SQLite, retaining every history record."""
+        self._ensure_open()
+        if not self._sync_guard.acquire(blocking=False):
+            raise ValueError("Wait for shared-folder sync before optimizing storage.")
+        try:
+            before = measure_local_storage(self.settings.data_dir, self.database.path).total_bytes
+            archived = retained = 0
+            backups = self.settings.backups_dir
+            if not backups.resolve().is_relative_to(self.settings.data_dir.resolve()):
+                raise ValueError("Backup folder must remain inside the Personal Hub data folder")
+            if backups.exists():
+                for path in sorted(backups.iterdir()):
+                    if not allowed():
+                        raise ValueError("Storage optimization stopped safely")
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    if path.suffix.casefold() not in {".db", ".sqlite", ".sqlite3"}:
+                        continue
+                    try:
+                        self.database.archive_backup(path)
+                    except (OSError, RuntimeError, ValueError):
+                        # Preserve an invalid, busy or changed backup for manual review.
+                        retained += 1
+                    else:
+                        archived += 1
+            # Match sync and UI timer lock ordering; local writers resume after VACUUM.
+            if not allowed():
+                raise ValueError("Storage optimization stopped safely")
+            with self.metrics_repository.lock:
+                self.database.compact()
+            after = measure_local_storage(self.settings.data_dir, self.database.path).total_bytes
+            return StorageOptimizationResult(before, after, archived, retained)
+        finally:
+            self._sync_guard.release()
 
     def list_places(self) -> tuple[Place, ...]:
         self._ensure_open()
@@ -3698,6 +3917,9 @@ class HubController:
             "visits": [item.model_dump(mode="json") for item in self.list_visits()],
             "screen_time": [
                 item.model_dump(mode="json") for item in self.screen_time_repository.all()
+            ],
+            "usage_events": [
+                item.model_dump(mode="json") for item in self.usage_event_repository.all()
             ],
             "browser_time": [
                 item.model_dump(mode="json") for item in self.browser_time_repository.all()
@@ -3810,6 +4032,7 @@ class HubController:
         source: Path | str,
         *,
         destination: Path | str | None = None,
+        check_before_install=None,
     ) -> Path:
         self._ensure_open()
         if self._sync_guard.locked():
@@ -3819,7 +4042,10 @@ class HubController:
             self.playback_runtime.configure(
                 self.playback_runtime.settings.model_copy(update={"enabled": False})
             )
-        if getattr(self, "sync_automation", None):
+        if (
+            getattr(self, "sync_automation", None)
+            and self.sync_automation.thread is not current_thread()
+        ):
             self.sync_automation.close()
         if self.metrics_cloud_relay:
             self.metrics_cloud_relay.close()
@@ -3829,11 +4055,17 @@ class HubController:
             self.browser_time_runtime.pause()
         if self.screen_time_runtime:
             self.screen_time_runtime.pause()
-        restored = restore_database(self.database, source, destination=destination)
+        restored = restore_database(
+            self.database,
+            source,
+            destination=destination,
+            check_before_install=check_before_install,
+        )
         if _same_path(restored, self.database.path):
             from personal_hub.browser_time.favicons import FaviconStore
 
             FaviconStore(self.settings.data_dir).clear()
+            self.phone_usage_repository.icons.clear()
             from personal_hub.tasks.focus import FocusRepository
 
             FocusRepository(self.database).recover()
@@ -4169,10 +4401,10 @@ def _set_service_network_paused_getter(
 
 def _default_backup_path(settings: HubSettings) -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    destination = settings.backups_dir / f"personal_hub-{stamp}.sqlite"
+    destination = settings.backups_dir / f"personal_hub-{stamp}.sqlite.gz"
     suffix = 1
     while destination.exists():
-        destination = settings.backups_dir / f"personal_hub-{stamp}-{suffix}.sqlite"
+        destination = settings.backups_dir / f"personal_hub-{stamp}-{suffix}.sqlite.gz"
         suffix += 1
     return destination
 

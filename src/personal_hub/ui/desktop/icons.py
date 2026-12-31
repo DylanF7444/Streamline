@@ -67,6 +67,11 @@ class _LineIcon(QIconEngine):
             line((11, 7), (21, 7))
             line((3, 16), (5, 18), (8, 14))
             line((11, 16), (21, 16))
+        elif self.name == "News":
+            painter.drawRoundedRect(QRectF(4, 3, 16, 18), 2, 2)
+            line((8, 7), (16, 7))
+            line((8, 12), (16, 12))
+            line((8, 17), (13, 17))
         elif self.name == "Watchlists":
             painter.drawEllipse(QRectF(3, 3, 18, 18))
             painter.drawEllipse(QRectF(7, 7, 10, 10))

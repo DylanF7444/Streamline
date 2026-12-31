@@ -1,0 +1,26 @@
+{
+  "baseline_total": 40,
+  "samples": [
+    {"counter": 1000, "elapsed_seconds": 3600, "at": "2026-12-28T09:00:00Z"},
+    {"counter": 1005, "elapsed_seconds": 3610, "at": "2026-12-28T09:00:10Z"},
+    {"counter": 1012, "elapsed_seconds": 3640, "at": "2026-12-28T09:00:40Z"},
+    {"counter": 1020, "elapsed_seconds": 3670, "at": "2026-12-28T09:01:10Z"},
+    {"counter": 1050, "elapsed_seconds": 4090, "at": "2026-12-28T09:08:10Z"}
+  ],
+  "report": {
+    "record_id": "steps:UTC:2026-12-28",
+    "metric_id": "steps",
+    "revision": 5,
+    "value": 90,
+    "unit": "count",
+    "start": "2026-12-28T00:00:00Z",
+    "end": "2026-12-29T00:00:00Z",
+    "timezone": "UTC",
+    "reporting_date": "2026-12-28",
+    "step_buckets": [
+      {"start": "2026-12-28T09:00:00Z", "end": "2026-12-28T09:00:40Z", "count": 12},
+      {"start": "2026-12-28T09:00:40Z", "end": "2026-12-28T09:01:10Z", "count": 8},
+      {"start": "2026-12-28T09:01:10Z", "end": "2026-12-28T09:08:10Z", "count": 30}
+    ]
+  }
+}

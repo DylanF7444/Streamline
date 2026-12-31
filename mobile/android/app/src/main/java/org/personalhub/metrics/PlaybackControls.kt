@@ -19,11 +19,11 @@ fun PlaybackControls(context: Context, available: Boolean, action: (suspend () -
     var enabled by remember { mutableStateOf(PlaybackHistory.enabled(context)) }
     var granted by remember { mutableStateOf(PlaybackHistory.granted(context)) }
     var status by remember { mutableStateOf(PlaybackListener.state) }
-    var day by remember { mutableStateOf(LocalDate.now()) }
+    val zone = rememberAppTimezone(context)
+    var day by remember(zone) { mutableStateOf(LocalDate.now(zone)) }
     var offset by remember(day) { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf(false) }
     var exclusions by remember { mutableStateOf(PlaybackHistory.prefs(context).getString("playback_excluded", "") ?: "") }
-    val zone = ZoneId.systemDefault()
     val lower = day.atStartOfDay(zone).toInstant().toEpochMilli()
     val upper = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
     val dao = remember { PlaybackDatabase.get(context).playback() }
@@ -63,8 +63,8 @@ fun PlaybackControls(context: Context, available: Boolean, action: (suspend () -
     Text("${day.format(DateTimeFormatter.ISO_DATE)} • ${usageDuration(total ?: 0)} observed playing • $zone")
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         TextButton(onClick={day=day.minusDays(1)}) {Text("Previous day")}
-        TextButton(onClick={day=LocalDate.now()}) {Text("Today")}
-        TextButton(enabled=day<LocalDate.now(),onClick={day=day.plusDays(1)}) {Text("Next day")}
+        TextButton(onClick={day=LocalDate.now(zone)}) {Text("Today")}
+        TextButton(enabled=day<LocalDate.now(zone),onClick={day=day.plusDays(1)}) {Text("Next day")}
     }
     if (rows.isEmpty()) Text("No observed playback in this period.")
     rows.forEach { row ->
@@ -76,5 +76,5 @@ fun PlaybackControls(context: Context, available: Boolean, action: (suspend () -
     }
     Text("Phone history keeps 30 days, up to 20,000 intervals. Sharing is separate: Settings → Direct shared-folder upload → Share listening history. Other devices keep their own copies.")
     OutlinedButton(enabled=available,onClick={deleting=true}) {Text("Delete phone listening history…")}
-    if (deleting) AlertDialog(onDismissRequest={deleting=false}, title={Text("Delete listening history?")}, text={Text("Pause collection, turn off sharing and delete this phone's playback history? Previously delivered copies remain on your PCs; delete them there too.")}, confirmButton={TextButton(onClick={deleting=false;action{PlaybackHistory.clear(context);enabled=false;message("Phone listening history deleted; recording and sharing are off.")}}){Text("Delete")}}, dismissButton={TextButton(onClick={deleting=false}){Text("Cancel")}})
+    if (deleting) AlertDialog(onDismissRequest={deleting=false}, title={Text("Delete listening history?")}, text={Text("Pause collection, turn off sharing and clear recorder playback history? Private replication copies, old-folder quarantine and previously delivered PC copies remain.")}, confirmButton={TextButton(onClick={deleting=false;action{PlaybackHistory.clear(context);enabled=false;message("Playback recorder cleared; recording and sharing are off. Replication copies can remain.")}}){Text("Delete")}}, dismissButton={TextButton(onClick={deleting=false}){Text("Cancel")}})
 }

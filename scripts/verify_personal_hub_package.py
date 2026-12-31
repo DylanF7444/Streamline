@@ -20,7 +20,6 @@ FORBIDDEN_PREFIXES = (
     "mypy",
     "onnxruntime",
     "openwakeword",
-    "PIL",
     "playwright",
     "pre_commit",
     "psycopg2",

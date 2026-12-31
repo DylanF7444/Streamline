@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from PySide6.QtCore import QDate
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QMessageBox
 from test_screen_time_ui import ui as screen_ui  # noqa: F401
 
@@ -17,7 +18,7 @@ PIXELS = bytes([255, 80, 40, 255]) * 1024
 ENCODED = base64.b64encode(PIXELS).decode("ascii")
 
 
-def test_website_rows_replace_initials_and_reuse_disk_icons(screen_ui, monkeypatch):  # noqa: F811
+def test_website_rows_replace_initials_and_reuse_disk_icons(screen_ui, monkeypatch, tmp_path):  # noqa: F811
     hub, window, page = screen_ui
     start = datetime(2026, 12, 16, 12, tzinfo=UTC)
     hub.browser_time_repository.save(
@@ -35,9 +36,29 @@ def test_website_rows_replace_initials_and_reuse_disk_icons(screen_ui, monkeypat
     icon = page.browser.sites.item(0, 0).icon()
     assert icon.cacheKey() != fallback
     assert icon.pixmap(32, 32).toImage().pixelColor(0, 0).getRgb() == (255, 80, 40, 255)
+    rendered = page.browser.sites.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+    assert bytes(rendered.constBits()).count(bytes([255, 80, 40, 255])) >= 100
+    page.browser.sites.grab().save(str(tmp_path / "website-icons.png"))
     cache = UsageIconCache()
     cache.site_store = page.browser.runtime.icons
     assert cache.website_icon("example.com").pixmap(32, 32).toImage().pixelColor(0, 0).red() == 255
+    page.workspace.open_history(page.browser)
+    assert (
+        page.browser.sessions.item(0, 3).icon().pixmap(32, 32).toImage().pixelColor(0, 0).red()
+        == 255
+    )
+    page.workspace.back()
+    page.workspace.tabs.setCurrentIndex(2)
+    assert (
+        page.workspace.timeline_table.item(0, 4)
+        .icon()
+        .pixmap(32, 32)
+        .toImage()
+        .pixelColor(0, 0)
+        .red()
+        == 255
+    )
+    page.workspace.tabs.setCurrentIndex(1)
     window.set_privacy_masked(True)
     assert page.browser.sites.rowCount() == 0
     assert not page.icon_cache._sites

@@ -21,7 +21,7 @@ def _window(qtbot):
     qtbot.addWidget(window)
     window.show()
     qtbot.waitUntil(window.isVisible, timeout=2_000)
-    window.show_destination("Watchlists")
+    window.show_destination("News")
     return window
 
 

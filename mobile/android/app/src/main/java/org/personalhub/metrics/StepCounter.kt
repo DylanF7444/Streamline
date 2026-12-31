@@ -6,6 +6,7 @@ import androidx.room.PrimaryKey
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.sync.withLock
 
 /** A cumulative hardware counter is a baseline, never a daily total. */
 @Entity(tableName = "counter_checkpoint")
@@ -14,6 +15,8 @@ data class CounterCheckpoint(
     val counter: Long,
     val boot: Int,
     val elapsedNanos: Long,
+    val observedAt: String? = null,
+    val timezone: String? = null,
 )
 
 object CounterMath {
@@ -58,11 +61,10 @@ object StepProfile {
         sample: CounterCheckpoint,
         at: Instant,
         freshStart: Boolean = false,
-    ) {
-        val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
-        val zone = ZoneId.of(prefs.getString("timezone", "UTC"))
+    ) = AppTimezone.mutex.withLock {
+        val zone = AppTimezone.zone(context)
         QueueDatabase.phone(context)
             .readings()
-            .recordCounter(sample, at.atZone(zone).toLocalDate(), zone, freshStart)
+            .recordCounter(sample, at.atZone(zone).toLocalDate(), zone, freshStart, at)
     }
 }

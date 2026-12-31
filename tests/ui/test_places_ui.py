@@ -131,6 +131,8 @@ def test_renderer_lazy_online_navigation_pause_privacy_and_view_persistence(ui, 
         sys.modules, "personal_hub.ui.desktop.map_browser", SimpleNamespace(MapBrowser=FakeBrowser)
     )
     coordinator.set_network_paused(False)
+    hub.sync_service.set_provider_relay_role("consumer")
+    assert hub.network_requests_paused
     view = window.places_page
     assert view.browser is None
     window.show_destination("Places")

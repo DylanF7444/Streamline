@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 desktop = [
+  "Pillow>=12,<13",
   "PySide6>=6.8,<7",
   "winrt-Windows.Media.Control==4!10.0.28000.3231; sys_platform == 'win32'",
   "winrt-Windows.Media==4!10.0.28000.3231; sys_platform == 'win32'",
@@ -30,7 +31,7 @@ test = [
   "pytest-asyncio>=0.24,<1",
   "pytest-cov>=6,<8",
 ]
-ui-test = ["PySide6>=6.8,<7", "pytest-qt>=4.4,<5"]
+ui-test = ["PySide6>=6.8,<7", "pytest-qt>=4.4,<5", "Pillow>=12,<13"]
 dev = ["ruff>=0.12,<1", "pre-commit>=4,<5"]
 build = ["packaging>=24,<27", "pyinstaller>=6.11,<7"]
 

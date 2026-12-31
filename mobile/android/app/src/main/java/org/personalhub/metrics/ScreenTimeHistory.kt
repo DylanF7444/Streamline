@@ -60,8 +60,8 @@ abstract class ScreenTimeDao {
     open suspend fun timedPage(offset: Int): List<Pair<AppUsage, List<AppUsageInterval>>> =
         page(offset).map { it to intervals(it.day, it.app).filter { span -> span.zone == it.timezone } }
 
-    @Query("SELECT * FROM usage_intervals WHERE end > :start AND start < :end ORDER BY start, app LIMIT :limit")
-    abstract fun timelineWindow(start: Long, end: Long, limit: Int): Flow<List<AppUsageInterval>>
+    @Query("SELECT * FROM usage_intervals WHERE end > :start AND start < :end AND app NOT IN (:hidden) ORDER BY start, app LIMIT :limit")
+    abstract fun timelineWindow(start: Long, end: Long, limit: Int, hidden: Set<String>): Flow<List<AppUsageInterval>>
 
     @Query("SELECT * FROM usage_intervals WHERE day = :day ORDER BY start, app LIMIT :limit")
     abstract fun timeline(day: String, limit: Int = 201): Flow<List<AppUsageInterval>>
@@ -139,6 +139,7 @@ abstract class ScreenTimeDatabase : RoomDatabase() {
                                 "personal-hub-screen-time.db",
                             )
                             .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                            .addCallback(SyncV2NativeCapture.callback("usage"))
                             .build()
                             .also { instance = it }
                 }
@@ -149,9 +150,14 @@ interface ScreenTimeAccess {
     fun granted(): Boolean
 
     fun events(start: Long, end: Long): List<UsageSignal>
+
+    /** Home and system screens that are never the destination of an app switch. */
+    fun ignored(): Set<String> = emptySet()
 }
 
 class AndroidScreenTimeAccess(private val context: Context) : ScreenTimeAccess {
+    override fun ignored() = PassedOverScreens.find(context)
+
     @Suppress("DEPRECATION")
     override fun granted(): Boolean {
         val ops = context.getSystemService(AppOpsManager::class.java)
@@ -214,14 +220,17 @@ class ScreenTimeHistory(
     private val context: Context,
     private val access: ScreenTimeAccess = AndroidScreenTimeAccess(context),
     private val database: ScreenTimeDatabase = ScreenTimeDatabase.get(context),
+    eventDatabase: UsageEventDatabase = UsageEventDatabase.get(context),
 ) {
     private val dao = database.usage()
+    private val usageEvents = UsageEventHistory(context, eventDatabase)
 
     suspend fun enable(now: Long = System.currentTimeMillis()) =
         mutex.withLock {
             check(access.granted()) { "Allow Usage access in Android Settings first" }
-            val old = dao.state() ?: UsageState()
-            if (!old.enabled)
+            val old = dao.state() ?: UsageState(zone = AppTimezone.zone(context).id)
+            if (!old.enabled) {
+                usageEvents.enable(now)
                 dao.state(
                     old.copy(
                         enabled = true,
@@ -232,13 +241,14 @@ class ScreenTimeHistory(
                         unlocked = true,
                     )
                 )
+            }
         }
 
     /** Changes the timezone used for future day boundaries while retaining all saved totals. */
     suspend fun changeTimezone(timezone: String, now: Long = System.currentTimeMillis()): Boolean {
         val nextZone = ZoneId.of(timezone).id
         return mutex.withLock {
-            val old = dao.state() ?: UsageState()
+            val old = dao.state() ?: UsageState(zone = AppTimezone.zone(context).id)
             if (old.enabled) collectLocked(now)
             val current = dao.state() ?: old
             if (current.zone == nextZone) return@withLock false
@@ -260,7 +270,7 @@ class ScreenTimeHistory(
             } finally {
                 withContext(NonCancellable) {
                     dao.state(
-                        (dao.state() ?: UsageState()).copy(
+                        (dao.state() ?: UsageState(zone = AppTimezone.zone(context).id)).copy(
                             enabled = false,
                             cursorAt = now,
                             app = null,
@@ -273,21 +283,27 @@ class ScreenTimeHistory(
 
     suspend fun clear(now: Long = System.currentTimeMillis()) =
         mutex.withLock {
+            val generation = java.util.UUID.randomUUID().toString()
             check(context.getSharedPreferences("metrics", Context.MODE_PRIVATE).edit()
                 .putBoolean("screen_time_transfer", false)
-                .putString("screen_time_generation", java.util.UUID.randomUUID().toString()).commit())
+                .putString("screen_time_generation", generation).commit())
             ScreenTimeTransfer.clearDelivery(context)
+            usageEvents.clear()
             database.withTransaction {
+                SyncV2NativeCapture.rotateUsageGeneration(database.openHelper.writableDatabase, generation)
                 dao.clear()
                 dao.clearIntervals()
-                dao.state(UsageState(cursorAt = now))
+                dao.state(UsageState(cursorAt = now, zone = AppTimezone.zone(context).id))
             }
         }
 
     private suspend fun collectLocked(end: Long) {
         val old = dao.state() ?: return
         val zone = ZoneId.of(old.zone)
-        val oldest = Instant.ofEpochMilli(end).atZone(zone).toLocalDate().minusDays(29).toString()
+        val oldestDay = Instant.ofEpochMilli(end).atZone(zone).toLocalDate().minusDays(29)
+        val oldest = oldestDay.toString()
+        val oldestEvent = oldestDay.atStartOfDay(zone).toInstant().toEpochMilli()
+        usageEvents.prune(oldestEvent)
         for (savedZone in (dao.timezones() + old.zone).distinct()) {
             val zoneOldest =
                 Instant.ofEpochMilli(end)
@@ -311,7 +327,9 @@ class ScreenTimeHistory(
         val cursor =
             if (stale) UsageCursor(start)
             else UsageCursor(start, old.app, old.activity, old.interactive, old.unlocked)
-        val result = ScreenTimeMath.accumulate(cursor, access.events(start, end), end, zone)
+        val signals = access.events(start, end)
+        usageEvents.collect(signals, cursor, start, end, oldestEvent, access.ignored())
+        val result = ScreenTimeMath.accumulate(cursor, signals, end, zone)
         database.withTransaction {
             for (span in result.intervals) {
                 if (span.day < oldest) continue

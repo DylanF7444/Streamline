@@ -13,14 +13,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -90,7 +88,7 @@ class MainActivity : ComponentActivity() {
                     grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
             )
                 startTravel()
-            else status = "Location permission was not granted. Travel recording stays off."
+            else status = "Location permission is required for travel recording."
         }
     private val motionPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -182,48 +180,41 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             var phone by remember { mutableStateOf(StepProfile.phone(this)) }
-            var showSetup by remember { mutableStateOf(false) }
+            var section by rememberSaveable { mutableStateOf("Today") }
+            val showSetup = section == "Settings"
             val dao = remember(phone) { StepProfile.database(this).readings() }
             val recent by remember(dao) { dao.recent() }.collectAsState(initial = emptyList())
             val pending by remember(dao) { dao.observePending() }.collectAsState(initial = 0)
             val counting by StepService.state.collectAsState()
-            var today by remember { mutableStateOf(reportingToday()) }
-            LaunchedEffect(Unit) {
+            val appZone = rememberAppTimezone(this)
+            var today by remember(appZone) { mutableStateOf(LocalDate.now(appZone)) }
+            LaunchedEffect(appZone) {
                 while (isActive) {
                     today = reportingToday()
                     delay(30_000)
                 }
             }
-            val todayCount =
-                recent
-                    .firstOrNull {
-                        JSONObject(it.payload).getString("reporting_date") == today.toString()
-                    }
-                    ?.let { JSONObject(it.payload).getLong("value") }
+            val todayRows = recent.filter {
+                val record = JSONObject(it.payload)
+                record.getString("reporting_date") == today.toString() &&
+                    record.getString("timezone") == appZone.id
+            }
+            val todayCount = todayRows.takeIf { it.isNotEmpty() }
+                ?.sumOf { JSONObject(it.payload).getLong("value") }
             val available = !busy && !exporting
-            MaterialTheme(
-                colorScheme =
-                    darkColorScheme(
-                        primary = Color(0xFF85E0BB),
-                        background = Color(0xFF101816),
-                        surface = Color(0xFF1B2723),
-                    ),
-            ) {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(
-                        Modifier.fillMaxSize()
-                            .systemBarsPadding()
-                            .imePadding()
-                            .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+            HubCompanionTheme {
+                CompanionWorkspace(selected = section, onSelect = { section = it }) {
                         Text(
                             "Personal Hub Companion",
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = MaterialTheme.typography.titleLarge,
                         )
-                        Text(today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")))
+                        Text(today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (section == "Today") "Steps" else section,
+                            style = MaterialTheme.typography.headlineMedium)
+                        Text(status, color = MaterialTheme.colorScheme.primary)
                         run {
+                            if (section == "Today") {
                             Card(Modifier.fillMaxWidth()) {
                                 Column(
                                     Modifier.padding(24.dp),
@@ -282,6 +273,9 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     "Carry your phone while walking. Counts start when you enable tracking; earlier steps are not reconstructed.",
                                 )
+                                Text(
+                                    "Daily replay uses observed step intervals grouped by minute. Delayed sensor batches keep their full interval; individual step times are unavailable.",
+                                )
                                 if (Build.VERSION.SDK_INT >= 33)
                                     TextButton(
                                         enabled = available,
@@ -323,7 +317,6 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 "Phone originals are kept after shared-folder upload.",
                             )
-                            Text(status, color = MaterialTheme.colorScheme.primary)
                             Text("Recent days", style = MaterialTheme.typography.titleLarge)
                             if (recent.isEmpty()) Text("Your recorded days will appear here.")
                             recent.forEach { reading ->
@@ -332,21 +325,26 @@ class MainActivity : ComponentActivity() {
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Text(data.getString("reporting_date"))
+                                    Text("${data.getString("reporting_date")} • ${data.getString("timezone")}")
                                     Text(
                                         "${NumberFormat.getIntegerInstance().format(data.getLong("value"))} steps",
                                     )
                                 }
                             }
-                            HorizontalDivider()
+                            }
+                            if (section == "Screen time") {
                             ScreenTimeControls(
                                 this@MainActivity,
                                 available,
                                 action = { block -> action(block) },
                                 message = { status = it },
                             )
+                            }
+                            if (section == "Listening") {
                             PlaybackControls(this@MainActivity, available,
                                 action = { block -> action(block) }, message = { status = it })
+                            }
+                            if (section == "Travel") {
                             LocationControls(
                                 this@MainActivity,
                                 available,
@@ -355,9 +353,8 @@ class MainActivity : ComponentActivity() {
                                         checkSelfPermission(
                                             Manifest.permission.ACCESS_FINE_LOCATION,
                                         ) == PackageManager.PERMISSION_GRANTED ||
-                                            checkSelfPermission(
-                                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                                            ) == PackageManager.PERMISSION_GRANTED
+                                        checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                                            PackageManager.PERMISSION_GRANTED
                                     )
                                         startTravel()
                                     else
@@ -379,13 +376,18 @@ class MainActivity : ComponentActivity() {
                                 },
                                 message = { status = it },
                             )
-                            TextButton(enabled = available, onClick = { showSetup = !showSetup }) {
+                            }
+                            if (section != "Settings") {
+                            TextButton(enabled = available, onClick = { section = "Settings" }) {
                                 Text(
                                     if (showSetup) "Hide connection and source settings"
                                     else "Connect to Personal Hub / Settings",
                                 )
                             }
+                            }
                             if (showSetup) {
+                                AppTimezoneControls(this@MainActivity, available,
+                                    action = { block -> action(block) }, message = { status = it })
                                 Text("Step source", style = MaterialTheme.typography.titleLarge)
                                 listOf(
                                         true to "This phone's step sensor",
@@ -417,7 +419,6 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     "Personal Hub uses one primary source for summaries. Phone and Health Connect totals are kept separate to avoid duplicates.",
                                 )
-                                Text("Reporting timezone: ${prefs.getString("timezone", "UTC")}")
                                 if (!phone) {
                                     Text(
                                         if (
@@ -506,7 +507,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                    }
                 }
             }
         }

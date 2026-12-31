@@ -49,16 +49,13 @@ fun ScreenTimeControls(
     val access = remember { AndroidScreenTimeAccess(context) }
     val state by remember { dao.observeState() }.collectAsState(initial = null)
     var granted by remember { mutableStateOf(access.granted()) }
-    val zone = ZoneId.of(state?.zone ?: ZoneId.systemDefault().id)
+    val zone = rememberAppTimezone(context)
     var today by remember { mutableStateOf(LocalDate.now(zone)) }
     var selected by remember { mutableStateOf<LocalDate?>(null) }
     val day = selected ?: today
     val rows by remember(day) { dao.day(day.toString()) }.collectAsState(initial = emptyList())
     var expanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var showTimezoneDialog by remember { mutableStateOf(false) }
-    var timezoneInput by remember { mutableStateOf(ZoneId.systemDefault().id) }
-    var timezoneError by remember { mutableStateOf<String?>(null) }
     DisposableEffect(context) {
         val lifecycle = (context as ComponentActivity).lifecycle
         val observer = LifecycleEventObserver { _, event ->
@@ -76,7 +73,7 @@ fun ScreenTimeControls(
     HorizontalDivider()
     Text("Screen time", style = MaterialTheme.typography.titleLarge)
     Text(
-        "Track time spent in foreground apps on this phone. Usage access, recording and sending to your PC are separate permissions."
+        "Track time spent in foreground apps, phone unlocks and app switches on this phone. Usage access, recording and sending to your PC are separate permissions."
     )
     Text(
         when {
@@ -141,19 +138,9 @@ fun ScreenTimeControls(
     TextButton(onClick = { expanded = !expanded }) {
         Text(if (expanded) "Hide screen time history" else "Review screen time and privacy")
     }
-    Text("To share daily app usage, enable Share phone app usage under Settings → Direct shared-folder upload. Each PC receives it through its shared-folder usage category.")
+    Text("To share app usage, unlocks and app switches, enable Share phone app usage under Settings → Direct shared-folder upload. Each PC receives it through its shared-folder usage category.")
     if (expanded) {
-        Text("Reporting timezone: ${zone.id}")
-        OutlinedButton(
-            enabled = available,
-            onClick = {
-                timezoneInput = ZoneId.systemDefault().id
-                timezoneError = null
-                showTimezoneDialog = true
-            },
-        ) {
-            Text("Change reporting timezone")
-        }
+        Text("App timezone: ${zone.id} (change in Settings)")
         Text("Saved totals keep their original reporting timezone. New collection uses the selected timezone.")
         Text(
             day.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy")),
@@ -192,6 +179,7 @@ fun ScreenTimeControls(
                     }
                 }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PhoneAppIcon(context, row.app, label)
                 Column(Modifier.weight(1f)) {
                     Text(label)
                     if (label != row.app) Text(row.app, style = MaterialTheme.typography.bodySmall)
@@ -200,7 +188,8 @@ fun ScreenTimeControls(
                 Text(usageDuration(row.durationMillis))
             }
         }
-        ScreenTimeTimeline(context, day, zone, rows.sumOf { it.durationMillis })
+        UsageEventReview(context, day, zone)
+        ScreenTimeTimeline(context, day, zone, rows)
         state
             ?.takeIf { it.savedAt > 0 }
             ?.let {
@@ -222,80 +211,22 @@ fun ScreenTimeControls(
             Text("Refresh screen time")
         }
         Text(
-            "Only the most recently resumed app counts. Screen-off and lock periods stop counting. Split-screen, picture-in-picture and missing Android events can differ from Digital Wellbeing. Updates run about every 15 minutes in the background and every 30 seconds while open; Android may delay them."
+            "Only the most recently resumed app counts. Screen-off and lock periods stop counting. Split-screen, picture-in-picture and missing Android events can differ from Digital Wellbeing. An app switch is landing in a different app; Home, system screens and reopening the same app do not count. Updates run about every 15 minutes in the background and every 30 seconds while open; Android may delay them."
         )
         Text(
-            "Keeps 30 days of app sessions and daily app totals with their saved reporting timezones. New usage is grouped in ${zone.id}. No screen contents, typed text, website URLs or notification text are read. Sending is separately opt-in; delivered PC copies follow Windows deletion controls. Pause skips usage until you enable again. To revoke permission, use Android Settings → Usage access."
+            "Keeps 30 days of app sessions, unlock times, app-switch times and daily app totals with their saved reporting timezones. New usage is grouped in ${zone.id}. No screen contents, typed text, website URLs or notification text are read. Sending is separately opt-in; delivered PC copies follow Windows deletion controls. Pause skips usage until you enable again. To revoke permission, use Android Settings → Usage access."
         )
         OutlinedButton(enabled = available, onClick = { confirmDelete = true }) {
             Text("Delete phone screen time history")
         }
     }
-    if (showTimezoneDialog)
-        AlertDialog(
-            onDismissRequest = { showTimezoneDialog = false },
-            title = { Text("Change reporting timezone") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Saved totals keep their original dates and timezone. The current app interval is saved before new collection uses this timezone."
-                    )
-                    OutlinedTextField(
-                        value = timezoneInput,
-                        onValueChange = {
-                            timezoneInput = it
-                            timezoneError = null
-                        },
-                        label = { Text("IANA timezone ID") },
-                        singleLine = true,
-                        isError = timezoneError != null,
-                        supportingText = timezoneError?.let { error -> { Text(error) } },
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            timezoneInput = ZoneId.systemDefault().id
-                            timezoneError = null
-                        },
-                    ) {
-                        Text("Use this phone's timezone")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = available,
-                    onClick = {
-                        val nextZone =
-                            runCatching { ZoneId.of(timezoneInput.trim()).id }.getOrNull()
-                        if (nextZone == null) {
-                            timezoneError = "Enter a valid timezone ID, such as America/Chicago."
-                        } else {
-                            showTimezoneDialog = false
-                            action {
-                                val changed = history.changeTimezone(nextZone)
-                                message(
-                                    if (changed)
-                                        "Reporting timezone changed to $nextZone. Saved totals were preserved."
-                                    else "Reporting timezone is already $nextZone."
-                                )
-                            }
-                        }
-                    },
-                ) {
-                    Text("Apply timezone")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimezoneDialog = false }) { Text("Cancel") }
-            },
-        )
     if (confirmDelete)
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete phone screen time?") },
             text = {
                 Text(
-                    "This pauses screen time and permanently deletes the app sessions and totals saved by Personal Hub on this phone. Android's own usage history is unchanged. Enabling again starts fresh."
+                    "This pauses screen time and deletes recorder sessions, totals, unlocks and app switches. Private replication copies and delivered PC copies remain. Android's own usage history is unchanged. Enabling again starts fresh."
                 )
             },
             confirmButton = {
@@ -304,7 +235,7 @@ fun ScreenTimeControls(
                         confirmDelete = false
                         action {
                             history.clear()
-                            message("Phone screen time history deleted. Recording is paused.")
+                            message("Recorder screen time cleared and paused. Replication copies can remain.")
                         }
                     }
                 ) {

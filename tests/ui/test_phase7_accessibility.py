@@ -35,7 +35,7 @@ def test_minimum_window_and_maximum_supported_text_scale_keep_all_destinations_a
     assert window.reduced_motion
     assert set(window.navigation_buttons) == set(NAVIGATION_DESTINATIONS)
     for mode, workspace_pages in (
-        ("Tracking", {"Home", "Calendar", "Tasks", "Watchlists", "Inbox"}),
+        ("Tracking", {"Home", "Calendar", "Tasks", "Watchlists", "News", "Inbox"}),
         (
             "Logging",
             {
@@ -98,6 +98,8 @@ def test_settings_and_watchlists_scroll_without_compressing_text_fields(qtbot) -
         window.show_destination(destination)
         if destination == "Watchlists":
             window.watch_add_button.click()
+        else:
+            window.show_settings_section("privacy")
         qtbot.wait(25)
         page = window.page_widgets[destination]
         assert isinstance(page, QScrollArea)

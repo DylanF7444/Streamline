@@ -48,7 +48,11 @@ from personal_hub.notifications import (
 )
 from personal_hub.sources import SourceResult, SourceState, safe_state_message
 from personal_hub.startup import WindowsStartupRegistration
-from personal_hub.storage.usage import format_storage_size, measure_local_storage
+from personal_hub.storage.usage import (
+    StorageOptimizationResult,
+    format_storage_size,
+    measure_local_storage,
+)
 from personal_hub.sync.calendar_source import ProviderRelayCalendarSource
 from personal_hub.tasks import Recurrence
 from personal_hub.ui.desktop.calendar_item_dialog import CalendarItemDialog
@@ -164,6 +168,25 @@ class _SourceRefreshThread(QThread):
         task = self._task
         if loop is not None and task is not None:
             loop.call_soon_threadsafe(task.cancel)
+
+
+class _StorageOptimizationThread(QThread):
+    completed = Signal(object)
+    failed = Signal()
+
+    def __init__(self, container: HubContainer, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._container = container
+
+    def run(self) -> None:
+        try:
+            result = self._container.controller.optimize_storage(
+                allowed=lambda: not self.isInterruptionRequested()
+            )
+        except Exception:
+            self.failed.emit()
+        else:
+            self.completed.emit(result)
 
 
 class _MaintenanceThread(QThread):
@@ -658,6 +681,7 @@ class HubDesktopCoordinator(QObject):
         self._message_refresh_pending_force = False
         self._message_body_thread: _MessageBodyThread | None = None
         self._maintenance_thread: _MaintenanceThread | None = None
+        self._storage_thread: _StorageOptimizationThread | None = None
         self._next_source_refresh_at: datetime | None = None
         self._next_calendar_refresh_at: datetime | None = None
         self._pending_system_notifications: dict[str, _PendingSystemNotification] = {}
@@ -671,6 +695,7 @@ class HubDesktopCoordinator(QObject):
         window.refresh_requested.connect(self.refresh_all)
         window.destination_changed.connect(self._destination_changed)
         window.storage_usage_refresh_requested.connect(self._refresh_local_storage_usage)
+        window.storage_optimization_requested.connect(self._optimize_storage_requested)
         window.network_pause_changed.connect(self.set_network_paused)
         window.quit_requested.connect(application.quit)
         window.task_created.connect(self._task_created)
@@ -747,9 +772,13 @@ class HubDesktopCoordinator(QObject):
             target = target.widget() if hasattr(target, "widget") else target
             button = QPushButton("Metrics devices, transfers, and privacy")
             button.clicked.connect(lambda: window.show_destination("Metrics"))
-            target.layout().addWidget(button)
+            if name == "Settings":
+                window.add_settings_panel("devices", button)
+            else:
+                target.layout().addWidget(button)
         self.render_all()
         window.restore_workspace_mode(container.settings_repository.get("workspace_modes", None))
+        self._refresh_storage_usage_if_visible()
         window.calendar_mode_changed.connect(self._save_calendar_mode)
         window.calendar_period_changed.connect(self._calendar_period_changed)
         window.calendar_selection_changed.connect(self._calendar_selection_changed)
@@ -781,6 +810,8 @@ class HubDesktopCoordinator(QObject):
     def render_all(self) -> None:
         """Render the durable Phase 1 projections without performing provider I/O."""
 
+        # Synced peer history can change completed days reused by background ticks.
+        self.window.screen_time_page.workspace.clear_caches()
         self.container.controller.remove_legacy_message_digests()
         self.window.set_workspace_navigation_preferences(
             self.container.settings_repository.get("workspace_navigation", None)
@@ -823,7 +854,8 @@ class HubDesktopCoordinator(QObject):
                 network_refresh_paused=self.container.lifecycle.network_paused,
             )
         )
-        self._refresh_local_storage_usage()
+        # Switching to Settings, and its minute timer, measure the data folder.
+        self._refresh_storage_usage_if_visible()
         self.window.render_sync_status(self.container.controller.sync_status(inspect_folder=False))
         self.window.render_inbox(
             tuple(_inbox_view(item) for item in self.container.controller.list_inbox())
@@ -1946,7 +1978,11 @@ class HubDesktopCoordinator(QObject):
 
     @Slot(str)
     def _open_import_dialog(self, default_target: str) -> None:
-        dialog = ImportDialog(default_target=default_target, parent=self.window)
+        dialog = ImportDialog(
+            default_target=default_target,
+            default_timezone=self.container.controller.settings.default_timezone,
+            parent=self.window,
+        )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         payload = dialog.payload()
@@ -2525,14 +2561,19 @@ class HubDesktopCoordinator(QObject):
         self.render_all()
         if role == "collector":
             self.window.set_settings_status(
-                "This device will publish selected provider snapshots on Sync now."
+                "On the next sync, this device takes over provider publishing. "
+                "The former collector becomes a consumer when it next syncs."
             )
         elif role == "consumer":
             self.window.set_settings_status(
-                "Provider access is off here. Sync now reads the collector's latest snapshot."
+                "Provider access is off here. The next sync releases this device's publishing "
+                "slot and reads the current collector's snapshot."
             )
         else:
-            self.window.set_settings_status("This device uses its own connected sources.")
+            self.window.set_settings_status(
+                "This device uses its own connected sources. The next sync releases any "
+                "provider publishing slot owned by this device."
+            )
 
     @Slot(object)
     def _sync_relay_categories_changed(self, categories: object) -> None:
@@ -2563,18 +2604,76 @@ class HubDesktopCoordinator(QObject):
         self.window.set_settings_status("Cross-device sync is disabled.")
 
     @Slot()
+    def _optimize_storage_requested(self) -> None:
+        if self._closed or self._storage_thread is not None:
+            return
+        worker = self.device_sync_coordinator.automation.thread
+        if worker and worker.is_alive():
+            self.window.set_settings_status(
+                "Wait for shared-folder sync before optimizing storage."
+            )
+            return
+        if not self.window.logging_workspace.flush():
+            return
+        self.window.settings_storage_optimize_button.setEnabled(False)
+        self.window.settings_backup_button.setEnabled(False)
+        self.window.settings_restore_button.setEnabled(False)
+        self.window.set_settings_status("Optimizing local storage… History is retained.")
+        worker = _StorageOptimizationThread(self.container, self)
+        self._storage_thread = worker
+        worker.completed.connect(self._storage_optimization_completed)
+        worker.failed.connect(self._storage_optimization_failed)
+        worker.finished.connect(self._storage_optimization_finished)
+        worker.start()
+
+    @Slot(object)
+    def _storage_optimization_completed(self, result: StorageOptimizationResult) -> None:
+        if self._closed:
+            return
+        self._refresh_local_storage_usage()
+        message = (
+            f"Storage optimized: {format_storage_size(result.bytes_saved)} reclaimed; "
+            f"{result.archived_backups} backups compressed. History retained."
+        )
+        if result.retained_backups:
+            message += (
+                f" {result.retained_backups} backups could not be compressed and were retained."
+            )
+        self.window.set_settings_status(message)
+
+    @Slot()
+    def _storage_optimization_failed(self) -> None:
+        if not self._closed:
+            self._refresh_local_storage_usage()
+            self.window.set_settings_status(
+                "Storage optimization could not finish. History and recoverable backups retained."
+            )
+
+    @Slot()
+    def _storage_optimization_finished(self) -> None:
+        worker, self._storage_thread = self._storage_thread, None
+        if worker is not None:
+            worker.deleteLater()
+        if not self._closed:
+            self.window.settings_storage_optimize_button.setEnabled(True)
+            self.window.settings_backup_button.setEnabled(True)
+            self.window.settings_restore_button.setEnabled(True)
+
+    @Slot()
     def _backup_requested(self) -> None:
         if not self.window.logging_workspace.flush():
             return
-        default_path = self.container.settings.backups_dir / "personal-hub-backup.db"
+        default_path = self.container.settings.backups_dir / "personal-hub-backup.db.gz"
         selected, _filter = QFileDialog.getSaveFileName(
             self.window,
             "Back up Personal Hub database",
             str(default_path),
-            "SQLite database (*.db)",
+            "Compressed SQLite backup (*.db.gz);;SQLite database (*.db)",
         )
         if not selected:
             return
+        if _filter == "SQLite database (*.db)" and selected.casefold().endswith(".gz"):
+            selected = selected[:-3]
         try:
             self.container.controller.backup_database(Path(selected))
         except (OSError, RuntimeError, ValueError):
@@ -2605,6 +2704,7 @@ class HubDesktopCoordinator(QObject):
                 self._message_refresh_thread,
                 self._message_body_thread,
                 self._maintenance_thread,
+                self._storage_thread,
             )
         ):
             self.window.set_settings_status(
@@ -2615,7 +2715,7 @@ class HubDesktopCoordinator(QObject):
             self.window,
             "Restore Personal Hub database",
             str(self.container.settings.backups_dir),
-            "SQLite database (*.db)",
+            "Personal Hub backups (*.db.gz *.sqlite.gz *.sqlite3.gz *.db *.sqlite *.sqlite3)",
         )
         if not selected:
             return
@@ -3574,7 +3674,9 @@ class HubDesktopCoordinator(QObject):
     @Slot(str)
     def _save_calendar_mode(self, mode: str) -> None:
         if mode in {"month", "day", "week", "agenda"}:
-            self.container.settings_repository.set("calendar_view_mode", mode)
+            repository = self.container.settings_repository
+            if repository.get("calendar_view_mode", None) != mode:
+                repository.set("calendar_view_mode", mode)
             self.refresh_calendars()
 
     @Slot(object)
@@ -3820,6 +3922,13 @@ class HubDesktopCoordinator(QObject):
         self.focus_coordinator.close()
         self.device_sync_coordinator.close()
         self._closed = True
+        storage_worker, self._storage_thread = self._storage_thread, None
+        if storage_worker is not None:
+            storage_worker.requestInterruption()
+            # Finish verification/publication of the current archive before closing
+            # its database or destroying the native thread. No partial file is exposed.
+            storage_worker.wait()
+            storage_worker.deleteLater()
         self.places_coordinator.close()
         self.window.metrics_page.travel.close_runtime()
         self.window.logging_workspace.daily.replay.clear()

@@ -1,5 +1,28 @@
 # Browser site screen time
 
+December 28, 2026 troubleshooting: website icons require both the current desktop app
+and the current `PersonalHubBrowserHost.exe`. A November 22 registered helper can still
+record hostnames but cannot request favicon pixels from a newer extension. Rebuild the
+helper and replace the executable at the already-registered path, then reconnect/reload the
+extension. Existing permissions and registration remain valid. Record a fresh visit to a
+website to populate its icon from Chromium's local cache; historical rows use that cache
+as soon as it arrives. A live Brave check verified receipt after replacing the old helper.
+
+December 22, 2026: extension **0.1.10** looks up the actual visited page in the
+browser's local favicon cache, including HTTP sites and icons associated with a
+particular path. That URL stays in worker memory and the local browser endpoint;
+only the hostname and validated pixels reach Hub. Navigation cancels an old lookup.
+No site or icon service is contacted. Re-export the extension into its existing
+folder through **Settings → Browser connection**, then reload it on the browser's
+extensions page. Visit a site while recording is active to fill a missing icon.
+
+Approved shared-folder usage history now includes cached website pixels once per
+hostname per snapshot, so received website rows can show their icons on another PC.
+Update every participating Windows Hub before exchanging the new optional decoration.
+Missing icons retain initials; viewing history never fetches icons over the network.
+Icons also appear beside exact History and Timeline rows. The cache remains bounded
+to 512 icons and stays outside database backups, JSON exports and diagnostics.
+
 November 30, 2026: separately enabled usage sharing can copy these hostname intervals to
 other full PC hubs, retaining their original device identity. Recording consent, exclusions,
 aliases and extension permissions stay local. See `PERSONAL_HUB_DEVICE_SYNC.md`; this extends
@@ -21,7 +44,8 @@ cloud service, AI, page scripts, browser-history access or network listener.
    find dist/PersonalHubBrowserHost.exe or ask you to select it. No administrator is needed.
 4. Open the extension popup and choose **Enable browser tracking**. The browser requests
    tabs and nativeMessaging permissions. Tab metadata permission can expose URLs and titles;
-   this collector reads only the active tab URL and immediately reduces it to its hostname.
+   this collector transmits only the eligible hostname and cached icon pixels. The full
+   active URL stays in the browser for its local icon-cache lookup.
    Automatic browser detection supports Brave's worker API. If it is unavailable or disabled,
    select **Brave** in the extension popup's Browser menu. The choice stays on this device;
    changing it reconnects the helper without granting new permissions.
@@ -133,7 +157,8 @@ running as the same Windows user can access that user's local usage data.
 Extension 0.1.9 adds the `favicon` permission to read Chromium's local icon cache.
 After an eligible foreground hostname is accepted, Hub can request its cached icon
 under the current recording lease. The extension reads only its own `/_favicon/`
-endpoint for that hostname's root, with server fallback disabled. It never fetches
+endpoint with server fallback disabled. Since 0.1.10 it uses the actual visited page
+rather than a synthesized HTTPS homepage. It never fetches
 `favIconUrl`, contacts a website/icon service, or sends a page URL to Hub. Missing,
 empty or unavailable icons retain the generated initials. The extension
 uses a browser-local lookup of a fixed `.invalid` hostname to distinguish the
@@ -150,8 +175,9 @@ and recording consent. Private/excluded pages, masking, lock and stale replies
 cannot add icons. Masking/lock clear visible icons and the UI memory cache; persisted
 icons remain private local cache data. Confirmed website-history deletion clears
 the whole favicon cache, as does restoring the active database. Full data-root
-deletion removes it. Favicons stay outside history records, database backups, JSON
-exports, shared sync, provider relay, logs and diagnostics. Network refresh pause
+deletion removes it. Favicons stay outside native history records, database backups,
+JSON exports, provider relay, logs and diagnostics. Since December 22, approved usage
+sync can include pixels once per hostname as optional snapshot decoration. Network refresh pause
 does not prevent reading this local cache; no network operation is introduced.
 
 To enable this update, rebuild/update Hub and PersonalHubBrowserHost.exe, re-export

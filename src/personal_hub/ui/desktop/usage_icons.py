@@ -44,7 +44,9 @@ class UsageIconCache:
         self._file_provider = QFileIconProvider()
         self._apps: OrderedDict[str, tuple[QIcon, bool]] = OrderedDict()
         self._sites: OrderedDict[str, QIcon] = OrderedDict()
+        self._phones: OrderedDict[str, tuple[int, QIcon]] = OrderedDict()
         self.site_store = None
+        self.phone_store = None
         self._site_stamps: dict[str, int | None] = {}
 
     @staticmethod
@@ -54,7 +56,28 @@ class UsageIconCache:
         while len(cache) > limit:
             cache.popitem(last=False)
 
-    def application_icon(self, app: str, executable_path: str | None = None) -> QIcon:
+    def application_icon(
+        self, app: str, executable_path: str | None = None, *, source_ids=()
+    ) -> QIcon:
+        if self.phone_store:
+            for source in source_ids:
+                try:
+                    phone_key = self.phone_store.key(source, app)
+                except ValueError:
+                    continue
+                stamp = self.phone_store.signature(phone_key)
+                if stamp is None:
+                    self._phones.pop(phone_key, None)
+                    continue
+                cached_phone = self._phones.get(phone_key)
+                if cached_phone is not None and cached_phone[0] == stamp:
+                    self._phones.move_to_end(phone_key)
+                    return cached_phone[1]
+                pixels = self.phone_store.read(phone_key)
+                if pixels is not None:
+                    icon = self._pixel_icon(pixels)
+                    self._remember(self._phones, phone_key, (stamp, icon), 256)
+                    return icon
         key = (app or "application").casefold()
         cached = self._apps.get(key)
         if cached is not None and (cached[1] or not executable_path):
@@ -86,15 +109,16 @@ class UsageIconCache:
             self._sites.move_to_end(key)
             return cached
         pixels = self.site_store.read(key) if self.site_store and stamp is not None else None
-        if pixels is not None:
-            image = QImage(pixels, 32, 32, 128, QImage.Format.Format_RGBA8888).copy()
-            icon = QIcon(QPixmap.fromImage(image))
-        else:
-            icon = self._website_monogram(key)
+        icon = self._pixel_icon(pixels) if pixels is not None else self._website_monogram(key)
         self._remember(self._sites, key, icon, 512)
         self._site_stamps = {host: self._site_stamps.get(host) for host in self._sites}
         self._site_stamps[key] = stamp
         return icon
+
+    @staticmethod
+    def _pixel_icon(pixels: bytes) -> QIcon:
+        image = QImage(pixels, 32, 32, 128, QImage.Format.Format_RGBA8888).copy()
+        return QIcon(QPixmap.fromImage(image))
 
     @staticmethod
     def _website_monogram(key: str) -> QIcon:
@@ -108,4 +132,5 @@ class UsageIconCache:
     def clear(self) -> None:
         self._apps.clear()
         self._sites.clear()
+        self._phones.clear()
         self._site_stamps.clear()

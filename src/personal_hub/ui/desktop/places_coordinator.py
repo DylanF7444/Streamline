@@ -11,7 +11,7 @@ class PlacesCoordinator:
         self.view.local_device_id = controller.sync_service.device_id()
         self.view.requested.connect(self.handle)
         self.view.bind(
-            lambda: not controller.is_closed and not controller.network_requests_paused,
+            lambda: not controller.is_closed and not controller.network_refresh_paused,
             self.position("places.position"),
             self.position("places.home"),
         )

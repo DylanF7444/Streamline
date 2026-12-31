@@ -2,10 +2,11 @@ package org.personalhub.metrics
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
-import kotlin.math.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,25 +38,18 @@ object LocationFilter {
             fix.provider in setOf("gps", "network", "fused")
 
     fun keep(previous: LocationFix?, fix: LocationFix, intervalSeconds: Long): Boolean {
-        if (!valid(fix)) return false
+        require(intervalSeconds in setOf(5L, 10L, 30L, 60L))
+        // Accuracy describes an observation; it is not a collection permission.
+        // Keep weak GPS and labeled network fallback instead of erasing the day.
+        if (!valid(fix) || fix.provider !in setOf("gps", "network")) return false
         if (previous == null) return true
         val seconds = (fix.elapsedNanos - previous.elapsedNanos) / 1_000_000_000.0
         if (seconds <= 0 || fix.atMillis <= previous.atMillis) return false
-        // A coarse network fix must not pull a recent precise track across a block.
-        if (seconds < 120 && previous.accuracy <= 50 && fix.accuracy > maxOf(50.0, previous.accuracy * 2))
-            return false
-        // Recover promptly from a coarse first fix, even before the normal interval.
-        if (previous.accuracy > 50 && fix.accuracy <= 50) return true
-        if (seconds < intervalSeconds) return false
-        val lat1 = Math.toRadians(previous.latitude)
-        val lat2 = Math.toRadians(fix.latitude)
-        val value =
-            sin((lat2 - lat1) / 2).pow(2) +
-                cos(lat1) *
-                    cos(lat2) *
-                    sin(Math.toRadians(fix.longitude - previous.longitude) / 2).pow(2)
-        val distance = 6371000 * 2 * asin(sqrt(value.coerceIn(0.0, 1.0)))
-        return seconds >= 600 || distance >= maxOf(5.0, previous.accuracy, fix.accuracy)
+        if (fix.provider == "gps" && fix.accuracy <= 50 &&
+            (previous.provider != "gps" || previous.accuracy > 50)) return true
+        // Android callback timing jitters slightly. A 4.999 s callback must not turn
+        // five-second recording into ten-second recording. Keep stationary fixes too.
+        return seconds >= intervalSeconds - 0.5
     }
 
     fun payload(
@@ -87,7 +81,47 @@ object LocationFilter {
             .put("records", JSONArray(rows.map { JSONObject(it.payload) }))
 }
 
-@Entity(tableName = "locations")
+/** Monotonic cadence across saved GPS observations, including stationary fixes. */
+class LocationSamplingState {
+    private var previous: LocationFix? = null
+    private var recentGps: LocationFix? = null
+    private var recentPreciseGps: LocationFix? = null
+
+    fun keep(fix: LocationFix, intervalSeconds: Long, allowNetwork: Boolean = true): Boolean {
+        if (!LocationFilter.valid(fix)) return false
+        if (fix.provider == "gps" && (recentGps == null ||
+            (fix.elapsedNanos > recentGps!!.elapsedNanos && fix.atMillis > recentGps!!.atMillis))) {
+            recentGps = fix
+        }
+        if (fix.provider == "gps" && fix.accuracy <= 50 && (recentPreciseGps == null ||
+            (fix.elapsedNanos > recentPreciseGps!!.elapsedNanos &&
+                fix.atMillis > recentPreciseGps!!.atMillis))) recentPreciseGps = fix
+        if (fix.provider == "network") {
+            if (!allowNetwork) return false
+            val precise = recentPreciseGps
+            if (precise != null && fix.elapsedNanos - precise.elapsedNanos < 30_000_000_000L)
+                return false
+            val gps = recentGps
+            if (gps != null) {
+                val age = fix.elapsedNanos - gps.elapsedNanos
+                // Never let delayed callbacks displace GPS. A fresh precise GPS fix
+                // wins even if a network centroid claims better accuracy.
+                if (age < 0 || (age < 30_000_000_000L &&
+                    (gps.accuracy <= 50 || fix.accuracy >= gps.accuracy))) return false
+            }
+        }
+        return LocationFilter.keep(previous, fix, intervalSeconds)
+    }
+
+    fun saved(fix: LocationFix) {
+        previous = fix
+    }
+}
+
+@Entity(tableName = "locations", indices = [
+    Index(value = ["capturedAt", "id"]),
+    Index(value = ["pending", "capturedAt", "id"]),
+])
 data class LocationPoint(
     @PrimaryKey val id: String,
     val capturedAt: Long,
@@ -111,19 +145,29 @@ interface LocationDao {
 
     @Query("SELECT count(*) FROM locations WHERE pending = 1") fun pendingCount(): Flow<Int>
 
-    @Query("SELECT * FROM locations ORDER BY capturedAt DESC LIMIT 1")
+    @Query("SELECT * FROM locations ORDER BY capturedAt DESC, id DESC LIMIT 1")
     fun latest(): Flow<LocationPoint?>
+
+    @Query("SELECT * FROM locations ORDER BY capturedAt DESC, id DESC LIMIT 1")
+    suspend fun lastPoint(): LocationPoint?
 
     @Query("DELETE FROM locations WHERE capturedAt < :cutoff") suspend fun prune(cutoff: Long)
 
     @Query("DELETE FROM locations") suspend fun clear()
 }
 
-@Database(entities = [LocationPoint::class], version = 1, exportSchema = false)
+@Database(entities = [LocationPoint::class], version = 2, exportSchema = false)
 abstract class LocationDatabase : RoomDatabase() {
     abstract fun locations(): LocationDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_locations_capturedAt_id ON locations (capturedAt, id)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_locations_pending_capturedAt_id ON locations (pending, capturedAt, id)")
+            }
+        }
+
         @Volatile private var instance: LocationDatabase? = null
 
         fun get(context: Context): LocationDatabase =
@@ -135,6 +179,8 @@ abstract class LocationDatabase : RoomDatabase() {
                                 LocationDatabase::class.java,
                                 "personal-hub-locations.db",
                             )
+                            .addMigrations(MIGRATION_1_2)
+                            .addCallback(SyncV2NativeCapture.callback("travel"))
                             .build()
                             .also { instance = it }
                 }
@@ -143,15 +189,22 @@ abstract class LocationDatabase : RoomDatabase() {
 
 object LocationHistory {
     val guard = Mutex()
+    fun generation(context: Context): String =
+        context.getSharedPreferences("metrics", Context.MODE_PRIVATE).getString("location_generation", "") ?: ""
 
-    suspend fun clear(context: Context) =
-        guard.withLock { LocationDatabase.get(context).locations().clear() }
+    suspend fun clear(context: Context) = guard.withLock {
+        LocationDatabase.get(context).locations().clear()
+        context.getSharedPreferences("metrics", Context.MODE_PRIVATE).edit()
+            .remove("location_folder_last_success").remove("location_folder_last_count")
+            .putString("location_generation", UUID.randomUUID().toString()).commit()
+        Unit
+    }
 
     suspend fun sync(context: Context, automatic: Boolean = false): String =
         guard.withLock {
             val prefs = context.getSharedPreferences("metrics", Context.MODE_PRIVATE)
             val dao = LocationDatabase.get(context).locations()
-            dao.prune(System.currentTimeMillis() - 90L * 86400000)
+            dao.prune(System.currentTimeMillis() - TravelStorage.RETENTION_MILLIS)
             if (!prefs.getBoolean("location_transfer", false))
                 return "Travel uploads are off. Enable them in travel settings or export an encrypted file."
             if (prefs.getString("mode", "snapshot") == "cloud") {

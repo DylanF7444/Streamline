@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.design_system import workspace_stylesheet
 
 _HEX_COLOR_RE: Final[re.Pattern[str]] = re.compile(r"#[0-9a-fA-F]{6}\Z")
 _THEME_NAMES: Final[tuple[str, ...]] = ("navy", "light", "sage")
@@ -803,7 +804,13 @@ QHeaderView::section {{ background: {surface}; color: {surface_text}; border: 0;
 #todaySectionItems::item {{ padding: 10px 2px; border-bottom: 1px solid {border}; }}
 #loggingActivityPage, #loggingReflectionPage, #loggingSummaryPage,
 QWidget[weeklyReviewPage="true"] {{ background: {background}; }}
-#dailyOverviewFacts {{ background: {surface}; border: 1px solid {border}; border-radius: 12px; }}
+#dayStatsPanel {{ background: {surface}; border: 0; border-left: 1px solid {border}; }}
+#dayStatsScroll, #dayStatsContent, #dayStatsContent QWidget {{ background: transparent; }}
+#dayStatsTitle {{ font-size: 13pt; font-weight: 600; }}
+#dayStatGroup {{ color: {muted_text}; font-weight: 600; padding-top: 6px; }}
+#dayStatStatus {{ color: {muted_text}; }}
+#dayStatDay {{ color: {accent}; font-weight: 600; }}
+#replaySourcesPopup {{ background: {surface}; border: 1px solid {border}; }}
 #dailyOverviewCompleted, #dailyOverviewProgress {{ background: transparent; border: 0; }}
 #dailyOverviewCompleted::item, #dailyOverviewProgress::item {{
     padding: 7px 4px; border-bottom: 1px solid {border};
@@ -819,6 +826,15 @@ QScrollBar::handle:horizontal {{ min-width: 28px; min-height: 0; border-radius: 
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 """
 
+    override += workspace_stylesheet(
+        surface=surface,
+        background=background,
+        text=surface_text,
+        muted=muted_text,
+        border=border,
+        accent=focus,
+        selected=selected,
+    )
     if high_contrast:
         # Some existing page selectors are more specific than the broad QWidget
         # rules above.  Keep this explicit block at the end so every important
@@ -828,6 +844,8 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 /* High contrast reinforcement */
 #readingSummaryCard { background: #000000; border: 2px solid #ffffff; }
 #readingSummaryCaption, #readingSummaryValue { color: #ffffff; }
+#dayStatsPanel { background: #000000; border: 0; border-left: 2px solid #ffffff; }
+#dayStatGroup, #dayStatStatus, #dayStatDay { color: #ffffff; }
 QMainWindow, QWidget, QDialog, QScrollArea, QScrollArea > QWidget > QWidget {
     background: #000000;
     color: #ffffff;
@@ -1034,7 +1052,7 @@ class AppearancePanel(QWidget):
         preset_card = QFrame(self)
         preset_card.setObjectName("appearancePresetCard")
         preset_layout = QFormLayout(preset_card)
-        preset_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        preset_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         preset_layout.setContentsMargins(14, 12, 14, 12)
         preset_layout.setHorizontalSpacing(14)
         preset_layout.setVerticalSpacing(8)
@@ -1071,7 +1089,7 @@ class AppearancePanel(QWidget):
         colors_layout.addWidget(colors_help)
 
         color_form = QFormLayout()
-        color_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        color_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         color_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         color_form.setContentsMargins(0, 0, 0, 0)
         color_form.setHorizontalSpacing(12)

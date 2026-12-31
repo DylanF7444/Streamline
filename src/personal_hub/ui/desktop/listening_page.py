@@ -6,7 +6,7 @@ from PySide6.QtCore import QDate, QSignalBlocker, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
-    QHBoxLayout,
+    QGridLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -67,11 +67,13 @@ class ListeningPage(QScrollArea):
             "Observe background playback from supported Windows and Android media sessions. Plays enter history after one minute of continuous observed playback, including that first minute. Titles may include videos and podcasts. No audio, screenshots, notification content or provider API is captured.",
             layout,
         )
-        self.enabled = QCheckBox("Record playback on this PC (also when Hub is in the tray)")
+        self.enabled = QCheckBox("Record playback on this PC")
         self.enabled.setAccessibleName("Opt in to Windows media playback recording")
+        self.enabled.setToolTip("Recording continues while Hub runs in the tray.")
         layout.addWidget(self.enabled)
         self.state = self.label("Recording is off until you enable it.", layout)
         form = QFormLayout()
+        self.settings_form = form
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.exclusions = QLineEdit()
         self.exclusions.setMaxLength(4096)
@@ -93,7 +95,8 @@ class ListeningPage(QScrollArea):
             "Android: allow media-session access, then enable Playback recording in the companion. To deliver phone history, separately enable Share listening history on the phone and in Settings → Device sync on this PC.",
             layout,
         )
-        filters = QHBoxLayout()
+        filters = QGridLayout()
+        self.filters_layout = filters
         self.start, self.end = (
             WheelSafeDateEdit(QDate.currentDate().addDays(-6)),
             WheelSafeDateEdit(QDate.currentDate()),
@@ -106,11 +109,15 @@ class ListeningPage(QScrollArea):
             control.setDisplayFormat("yyyy-MM-dd")
             control.setMaximumDate(QDate(9999, 12, 30))
             control.setAccessibleName(name)
-            filters.addWidget(control)
+            filters.addWidget(control, 0, filters.count())
         self.devices = WheelSafeComboBox()
         self.devices.setAccessibleName("Filter listening history by original device")
         self.devices.addItem("All devices (kept separate)", None)
-        filters.addWidget(self.devices)
+        self.devices.setSizeAdjustPolicy(
+            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.devices.setMinimumContentsLength(14)
+        filters.addWidget(self.devices, 0, 2)
         layout.addLayout(filters)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search title, artist, album or app")
@@ -129,16 +136,18 @@ class ListeningPage(QScrollArea):
         self.table.horizontalHeader().setMaximumSectionSize(300)
         self.table.setMinimumHeight(280)
         layout.addWidget(self.table)
-        actions = QHBoxLayout()
+        actions = QGridLayout()
+        self.actions_layout = actions
         self.previous, self.more, self.refresh_button = (
             QPushButton("Previous 100"),
             QPushButton("Next 100"),
             QPushButton("Refresh local history"),
         )
         for button in (self.previous, self.more, self.refresh_button):
-            actions.addWidget(button)
+            actions.addWidget(button, 0, actions.count())
         layout.addLayout(actions)
-        self.delete = QPushButton("Delete selected period's listening history…")
+        self.delete = QPushButton("Delete selected history…")
+        self.delete.setAccessibleName("Delete selected period's listening history")
         layout.addWidget(self.delete)
         self.feedback = self.label("", layout)
         self.save.clicked.connect(self.configure)
@@ -158,6 +167,24 @@ class ListeningPage(QScrollArea):
         self.timer = QTimer(self)
         self.timer.setInterval(5000)
         self.timer.timeout.connect(self.tick)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.viewport().width() < 760
+        if not hasattr(self, "filters_layout"):
+            return
+        for layout, widgets in (
+            (self.filters_layout, (self.start, self.end, self.devices)),
+            (self.actions_layout, (self.previous, self.more, self.refresh_button)),
+        ):
+            for index, widget in enumerate(widgets):
+                layout.removeWidget(widget)
+                layout.addWidget(widget, index if compact else 0, 0 if compact else index)
+        self.settings_form.setRowWrapPolicy(
+            QFormLayout.RowWrapPolicy.WrapAllRows
+            if compact
+            else QFormLayout.RowWrapPolicy.WrapLongRows
+        )
 
     @staticmethod
     def label(text, layout):

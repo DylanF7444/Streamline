@@ -25,7 +25,11 @@ from personal_hub.devices import device_name
 from personal_hub.location_history.files import MAX_FILE, decrypt_batch
 from personal_hub.location_history.road_matching import RoadMatchError, match_features, road_bounds
 from personal_hub.location_history.road_network import download_roads
-from personal_hub.location_history.routes import period_bounds, route_features
+from personal_hub.location_history.routes import (
+    period_bounds,
+    review_route_features,
+    route_features,
+)
 from personal_hub.places.contracts import MapPosition
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit, WheelSafeSpinBox
 from personal_hub.ui.desktop.tables import set_readonly_rows
@@ -39,11 +43,16 @@ class RoutePreview(QWidget):
     def __init__(self):
         super().__init__()
         self.features = {"type": "FeatureCollection", "features": []}
+        self.extent = None
         self.setMinimumHeight(250)
         self.setAccessibleName("Offline travel route overview. Exact coordinates are listed below.")
 
     def set_features(self, features):
         self.features = features
+        self.update()
+
+    def set_extent(self, features=None):
+        self.extent = features
         self.update()
 
     def paintEvent(self, event):
@@ -58,7 +67,9 @@ class RoutePreview(QWidget):
             segments.append(
                 (
                     coordinates,
-                    COLORS[feature["properties"]["color"]],
+                    "#94a3b8"
+                    if feature["properties"].get("approximate")
+                    else COLORS[feature["properties"]["color"]],
                     feature["properties"].get("current", False),
                 )
             )
@@ -69,8 +80,17 @@ class RoutePreview(QWidget):
                 self.rect(), Qt.AlignmentFlag.AlignCenter, "No recorded locations in this period"
             )
             return
-        left, right = min(p[0] for p in points), max(p[0] for p in points)
-        bottom, top = min(p[1] for p in points), max(p[1] for p in points)
+        extent = []
+        for feature in (self.extent or {}).get("features", []):
+            geometry = feature["geometry"]
+            extent.extend(
+                [geometry["coordinates"]]
+                if geometry["type"] == "Point"
+                else geometry["coordinates"]
+            )
+        extent = extent or points
+        left, right = min(p[0] for p in extent), max(p[0] for p in extent)
+        bottom, top = min(p[1] for p in extent), max(p[1] for p in extent)
         xspan, yspan = max(right - left, 0.0002), max(top - bottom, 0.0002)
         for coordinates, color, current in segments:
             painter.setPen(QPen(QColor(color), 3))
@@ -154,7 +174,7 @@ class TravelPanel(QScrollArea):
             layout, "Snap to roads and paths…", self.snap_roads, refresh_after=False
         )
         self.route_status = QLabel(
-            "GPS smoothing reduces small wiggles and isolated spikes while preserving turns. "
+            "Precise GPS forms route lines; approximate fixes are separate gray points. "
             "Road matching estimates a connected road or path; recorded fixes stay unchanged."
         )
         self.route_status.setWordWrap(True)
@@ -283,11 +303,11 @@ class TravelPanel(QScrollArea):
             self.clear_matching()
             self._route_key = key
         self.records = records
-        self.recorded_features, distance = route_features(
+        self.recorded_features, _ = route_features(
             self.records, self.controller.settings.default_timezone
         )
-        self.smoothed_features, _ = route_features(
-            self.records, self.controller.settings.default_timezone, smooth=True
+        self.smoothed_features, distance = review_route_features(
+            self.records, self.controller.settings.default_timezone
         )
         self.render_route(fit=fit)
         self.snap_button.setEnabled(
@@ -305,8 +325,8 @@ class TravelPanel(QScrollArea):
         self.summary.setText(
             f"Device/source: {source_label}\n"
             f"{start.date()} through {(end - timedelta(days=1)).date()} · {self.controller.settings.default_timezone}\n"
-            f"{count:,} recorded fixes; {len(self.records):,} displayed. Approximate connected distance: {distance / 1000:.2f} km.\n"
-            "Gaps over 1 minute, pauses and accuracy worse than ±50 m break routes. Road matching is an estimate; compare Recorded GPS for original fixes. Days use different colors."
+            f"{count:,} recorded fixes; {len(self.records):,} loaded. GPS-preferred connected distance: {distance / 1000:.2f} km (approximate).\n"
+            "Gaps over 1 minute, pauses and accuracy worse than 50 m break route lines. Approximate fixes remain separate gray points and do not add distance. Road matching is an estimate; compare Recorded GPS for original fixes. Days use different colors."
             + (
                 " Narrow the range to see the remaining samples."
                 if count > len(self.records)
@@ -377,7 +397,7 @@ class TravelPanel(QScrollArea):
                 if selected:
                     self.route_view.setCurrentIndex(0)
         self.route_status.setText(
-            "Smoothed GPS reduces small wiggles and isolated spikes. "
+            "Precise GPS forms route lines; approximate observations remain separate gray points. "
             "Road matching is local and leaves uncertain sections unsnapped."
         )
         self.render_route()
@@ -409,7 +429,11 @@ class TravelPanel(QScrollArea):
         revision = self._route_revision
         controller = self.controller
         features, _ = route_features(
-            self.records, controller.settings.default_timezone, max_gap_seconds=180
+            self.records,
+            controller.settings.default_timezone,
+            prefer_gps=True,
+            gps_only=True,
+            max_gap_seconds=180,
         )
         self.snap_button.setEnabled(False)
         self.route_status.setText("Downloading area road data and matching locally…")
@@ -418,7 +442,7 @@ class TravelPanel(QScrollArea):
             return not (
                 stopped.is_set()
                 or controller.is_closed
-                or controller.network_requests_paused
+                or controller.network_refresh_paused
                 or controller.metrics_locked
                 or controller.settings.privacy_masking
             )
@@ -498,7 +522,7 @@ class TravelPanel(QScrollArea):
             and not self.controller.is_closed
             and not self.private
             and self.isVisible()
-            and not self.controller.network_requests_paused
+            and not self.controller.network_refresh_paused
         )
 
     def load_map(self):

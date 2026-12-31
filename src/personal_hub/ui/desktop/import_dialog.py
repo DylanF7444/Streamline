@@ -17,6 +17,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +28,7 @@ from personal_hub.imports import (
     ImportFileError,
     calendar_template_csv,
     normalize_import_name,
+    parse_import,
     read_import_file,
     task_template_csv,
     text_list_instructions,
@@ -44,17 +48,28 @@ class ImportDialog(QDialog):
         self,
         *,
         default_target: str = "tasks",
+        default_timezone: str = "UTC",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._payload: dict[str, object] | None = None
+        self.default_timezone = default_timezone
+        self._reviewed_payload: dict[str, object] | None = None
         self.setObjectName("importDialog")
         self.setWindowTitle("Import tasks or calendar items")
         self.setAccessibleName("Personal Hub import setup")
         self.setModal(True)
-        self.setMinimumWidth(620)
+        self.setMinimumWidth(460)
 
-        layout = QVBoxLayout(self)
+        root_layout = QVBoxLayout(self)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        scroll.setWidget(content)
+        root_layout.addWidget(scroll, 1)
+        self.resize(640, 640)
         description = QLabel(
             "Import local tasks or calendar items from a CSV file or a pasted text list. "
             "Imported calendar items are read-only and never write to connected calendars."
@@ -66,6 +81,7 @@ class ImportDialog(QDialog):
         layout.addWidget(description)
 
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
         self.target_combo = WheelSafeComboBox()
@@ -174,16 +190,41 @@ class ImportDialog(QDialog):
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
+        self.preview_table = QTableWidget(0, 3)
+        self.preview_table.setAccessibleName("Import row validation preview")
+        self.preview_table.setHorizontalHeaderLabels(["Row", "Title / issue", "Result"])
+        self.preview_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.preview_table.verticalHeader().hide()
+        self.preview_table.horizontalHeader().setStretchLastSection(True)
+        self.preview_table.setMinimumHeight(160)
+        self.preview_table.hide()
+        layout.addWidget(self.preview_table)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Import")
-        buttons.accepted.connect(self.accept)
+        self.import_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.import_button.setText("Review import")
+        self.import_button.setProperty("hubAccent", True)
+        buttons.accepted.connect(self._review_or_accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        root_layout.addWidget(buttons)
 
         self._refresh_instructions()
+        workspace = getattr(parent, "logging_workspace", None)
+        if workspace is not None:
+            workspace.privacy_changed.connect(self._privacy_changed)
+
+    def _privacy_changed(self, private: bool) -> None:
+        if not private:
+            return
+        self._payload = self._reviewed_payload = None
+        self.content_input.clear()
+        self.file_input.clear()
+        self.name_input.clear()
+        self.preview_table.clearContents()
+        self.preview_table.setRowCount(0)
+        self.reject()
 
     @property
     def target(self) -> str:
@@ -269,6 +310,16 @@ class ImportDialog(QDialog):
         }
 
     def accept(self) -> None:
+        payload = self._read_payload()
+        if payload is not None:
+            self._payload = payload
+            super().accept()
+
+    def _read_payload(self) -> dict[str, object] | None:
+        workspace = getattr(self.parent(), "logging_workspace", None)
+        if workspace is not None and workspace.masked:
+            self._privacy_changed(True)
+            return None
         content = self.content_input.toPlainText()
         selected_path = self.file_input.text().strip()
         if selected_path:
@@ -296,8 +347,46 @@ class ImportDialog(QDialog):
         }
         if self.target == "calendar":
             payload.update(self._calendar_defaults())
-        self._payload = payload
-        super().accept()
+        return payload
+
+    def _review_or_accept(self) -> None:
+        payload = self._read_payload()
+        if payload is None:
+            return
+        if payload == self._reviewed_payload:
+            self._payload = payload
+            super().accept()
+            return
+        options = {key: value for key, value in payload.items() if key.startswith("default_")}
+        try:
+            result = parse_import(
+                str(payload["content"]),
+                target=self.target,
+                source_format=self.source_format,
+                default_timezone=self.default_timezone,
+                **options,
+            )
+        except (TypeError, ValueError):
+            self.status_label.setText(
+                "The import could not be validated. Check the format and values."
+            )
+            self._reviewed_payload = None
+            return
+        rows = [(item.row_number, item.title, "Valid") for item in result.items]
+        rows.extend((issue.row_number, issue.message, "Needs attention") for issue in result.issues)
+        rows.sort(key=lambda row: row[0])
+        self.preview_table.setRowCount(min(200, len(rows)))
+        for index, row in enumerate(rows[:200]):
+            for column, value in enumerate(row):
+                self.preview_table.setItem(index, column, QTableWidgetItem(str(value)))
+        self.preview_table.show()
+        self.status_label.setText(
+            f"{len(result.items)} valid row(s); {len(result.issues)} issue(s). "
+            "Review the first 200 rows below. Existing IDs are resolved during import. "
+            "Invalid rows are skipped; editing the input requires another review."
+        )
+        self._reviewed_payload = payload if result.items else None
+        self.import_button.setText("Import valid rows" if result.items else "Review import")
 
     def payload(self) -> dict[str, object] | None:
         return None if self._payload is None else dict(self._payload)

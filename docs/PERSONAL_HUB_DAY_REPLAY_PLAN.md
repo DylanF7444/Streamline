@@ -1,5 +1,88 @@
 # Day Replay feature plan
 
+## Phone sensor replay — December 28, 2026
+
+Companion **0.11.5 (31)** supplies observed sensor intervals through the existing metrics
+v2/shared-folder contract. Adjacent observations ending within the same UTC minute are
+grouped with actual endpoints; batched or recovered same-day differences retain their full
+interval. The existing source counter adds each interval only at its end. Daily totals,
+source separation, timing-duration details, **Incomplete** coverage and GIF behavior already
+support this detail without a Windows schema or application update. Existing daily-only
+history and differences whose times cannot safely be established remain unpositioned.
+See [sensor timing semantics](PERSONAL_HUB_ANDROID_STEPS.md).
+
+## Weak-signal observations — December 28, 2026
+
+First location fix navigation includes approximate observations. Precise GPS still forms
+route lines, while weak GPS and network fallback appear as isolated gray points with
+source/accuracy labels. Replay uses a fresh precise fix preferentially and shows approximate
+coverage when that preference expires. The current online-map marker includes its reported
+uncertainty circle. Approximate-only days can be exported as GIFs; provider switches do not
+create route lines or increase precise GPS distance. Original data, visibility/privacy,
+retention and bounded export behavior remain intact. See
+[the location specification](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+## Readable daily review — December 27, 2026
+
+Cursor totals use compact cards with human-readable durations. Unavailable timing stays
+an em dash with an explicit label. **Now**, **App breakdown**, **Day totals** and **Sources**
+tabs replace the repeated paragraphs. Day totals are ranked within their units and remain
+separate from cursor totals. Select a row for its exact value, original device/source,
+reporting timezone and timing/coverage caveats. Tables scroll independently and retain
+keyboard selection as the cursor advances. Timeline records are collapsed initially;
+**Show records** reveals the existing paginated list, exact selected-record details and
+source activation. Source filters, playback, maps and GIF behavior are unchanged.
+
+All new rows, selected details, card tooltips and counts clear on masking or lock. The
+layout adds no queries, collection, migration or network access. Synthetic screenshot
+evidence is local under ignored `.benchmark-data/daily-overview-layout/`.
+
+## Device timeline and statistics GIF update — December 27, 2026
+
+Day Replay includes full-day visual lanes by device and source, independent of the
+paginated chronological detail list. Click or drag the axis to scrub; Left/Right move
+one minute, Page Up/Down one hour, and Home/End select day boundaries. Hover shows exact
+times, offsets and metadata. The cursor shows observed apps, websites and playing media
+on each device, plus cumulative source counters and the top twelve app/site contributions.
+Existing source checkboxes also choose GIF content. Device names use local aliases.
+
+Phone app intervals already supplied by current companions now participate in replay and
+cursor app totals, including across source/display timezone differences. Daily phone totals
+and any untimed remainder retain their source date/timezone and are never assigned times.
+Steps advance only at completed bucket ends, separately per source. Phone sensor sources
+that supply only daily totals remain day-level values. Playback identifies observed playing
+state, which does not establish device interaction or audibility. This update changes no
+collector, Android app, schema, permission, sharing contract or network behavior.
+
+**Export day replay as GIF…** works without travel. Checked sources produce a 1280×980
+animation of the complete local day, counters, device/media observations, usage breakdown,
+day-level values and any offline GPS route. Short sessions and completed buckets receive
+frames when the 160-frame default budget permits; dense days necessarily sample observations.
+The file shows at most seven counters/current observations, eight timeline lanes, six ranked
+app/site contributions and two daily values at once, explicitly labeling overflow. Full
+details remain in Hub. The standalone travel-only CLI retains its 800×520 GPS animation.
+
+Visual lanes use a fair 10,000-record provider budget plus up to 1,000 Activity/calendar
+facts. Full cursor counters remain independent of that budget; a partial timeline is labeled
+and cannot export as complete. Route truncation also prevents export. Export snapshots
+freeze built-in interval statistics, so background rendering does not repeatedly query usage
+repositories. Export confirmation describes the selected private history; cancellation on
+masking, lock, hiding, requery, source/date/timezone changes or shutdown preserves an existing
+destination. No audio is embedded and no file is automatically uploaded.
+
+The dated design and delivery notes below describe earlier behavior; this update supersedes
+their daily-only phone replay and travel-only GIF descriptions.
+
+## Travel replay update — December 26, 2026
+
+Day Replay now has a replay-only timezone selector, First GPS fix navigation, a fixed
+offline viewport, GPS-only route/marker selection and visible stale-position gap labels.
+Export day travel replay as GIF writes a bounded offline observation animation in a
+cancellable worker. It preserves pauses/gaps and refuses truncated days. Export requires
+confirmation because the file exposes precise travel history. See the current
+[location specification](PERSONAL_HUB_LOCATION_HISTORY.md). Earlier design text below
+describes the original Hub-timezone default, which remains the initial selector choice.
+
 - **Status:** Implemented December 10, 2026; physical-device and manual assistive-technology acceptance remain external checks
 - **Product area:** Logging
 - **Working name:** Day Replay

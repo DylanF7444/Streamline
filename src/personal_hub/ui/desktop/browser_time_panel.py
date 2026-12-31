@@ -263,6 +263,9 @@ class BrowserTimePanel(QGroupBox):
         )
         if self.private or self.locked:
             return
+        if not background:
+            # Deletions, category edits and navigation must not reuse cached totals.
+            self.page.workspace.clear_caches()
         try:
             stored = BrowserTimeSettings.model_validate(
                 self.controller.settings_repository.get("browser_time.settings", {})
@@ -485,7 +488,7 @@ class BrowserTimePanel(QGroupBox):
             source = Path(__file__).parents[2] / "browser_time" / "extension"
             target = Path(directory) / "PersonalHubBrowserTime"
             target.mkdir(exist_ok=True)
-            for name in ("manifest.json", "background.js", "popup.html", "popup.js"):
+            for name in ("manifest.json", "background.js", "popup.html", "popup.css", "popup.js"):
                 shutil.copyfile(source / name, target / name)
             QMessageBox.information(
                 self,

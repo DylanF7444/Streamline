@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,12 +27,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun ScreenTimeTimeline(context: Context, day: LocalDate, zone: ZoneId, totalMillis: Long) {
+fun ScreenTimeTimeline(context: Context, day: LocalDate, zone: ZoneId, usage: List<AppUsage>) {
+    // Home sits between almost every pair of apps, so listing it buries the real ones.
+    val hidden = remember { PassedOverScreens.find(context) }
+    val totalMillis = usage.filter { it.app !in hidden }.sumOf { it.durationMillis }
     val dao = remember { ScreenTimeDatabase.get(context).usage() }
     var limit by remember(day) { mutableStateOf(50) }
     val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
     val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-    val rows by remember(start, end, limit) { dao.timelineWindow(start, end, limit + 1) }
+    val rows by remember(start, end, limit) { dao.timelineWindow(start, end, limit + 1, hidden) }
         .collectAsState(initial = emptyList())
     val shown = rows.take(limit).map { it.copy(start = maxOf(it.start, start), end = minOf(it.end, end)) }
     val colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary,
@@ -39,7 +44,7 @@ fun ScreenTimeTimeline(context: Context, day: LocalDate, zone: ZoneId, totalMill
     val track = MaterialTheme.colorScheme.surfaceVariant
     val formatter = remember { DateTimeFormatter.ofPattern("HH:mm:ss XXX") }
     Text("App timeline", style = MaterialTheme.typography.titleMedium)
-    Text("00:00 – 24:00 • ${zone.id}. Blank areas have no recorded interval.")
+    Text("00:00 – 24:00 • ${zone.id}. Blank areas have no recorded interval. Home and system screens are not listed; their time stays in the daily total.")
     Canvas(Modifier.fillMaxWidth().height(40.dp).semantics {
         contentDescription = "App timeline for $day. Exact recorded sessions are listed below."
     }) {
@@ -60,7 +65,10 @@ fun ScreenTimeTimeline(context: Context, day: LocalDate, zone: ZoneId, totalMill
                 context.packageManager.getApplicationLabel(info).toString().take(100)
             } catch (_: Exception) { row.app }
         }
-        Text(label, color = appColor(row.app), style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PhoneAppIcon(context, row.app, label)
+            Text(label, color = appColor(row.app), style = MaterialTheme.typography.titleSmall)
+        }
         Text("${Instant.ofEpochMilli(row.start).atZone(zone).format(formatter)} – ${Instant.ofEpochMilli(row.end).atZone(zone).format(formatter)} • ${(row.end - row.start) / 1000} sec")
         if (label != row.app) Text(row.app, style = MaterialTheme.typography.bodySmall)
     }

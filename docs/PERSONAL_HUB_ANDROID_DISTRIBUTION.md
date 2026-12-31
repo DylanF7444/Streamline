@@ -1,6 +1,185 @@
 # Android APK delivery through Google Drive
 
-Latest December 12 delivery: **0.8.4, versionCode 16** adds direct upload to a user-selected
+## January 1, 2027 unlock and app-switch delivery (deferred)
+
+Companion **0.14.0 (37)** is built at `dist/android/PersonalHubCompanion-debug.apk` and was
+installed in place on the user's phone over USB. No Google Drive connector was available, so
+the stable Drive APK is still 0.13.2 (36) and `dist/android/drive-upload.json` remains
+`upload_required`. Companion **0.14.1 (38)** followed over USB the same day. The user then
+deferred installer and Drive delivery until they ask for it.
+
+## December 31, 2026 failed automatic-job repair delivery
+
+Companion **0.13.2 (36)** replaces a persisted failed automatic-sync job when scheduling
+is reconciled, while preserving healthy/running job identity and enqueue time. Sharing,
+receiving and recorder permissions remain unchanged. The official build passes 91 JVM
+tests, lint and assembly; the cold-boot emulator run reports **OK (72 tests)**, with two
+optional legacy desktop-fixture skips. The existing signing certificate matches.
+
+The stable private school-account APK was replaced in place. Metadata readback verifies
+the existing ID/name/folder, owner-only sharing, **40,145,777 bytes** and SHA-256
+`8f281a19389b8edb9c5564c48255cd0359dfdb2de5b3bc5a6cceaeae6562514b`.
+The upload manifest is marked verified uploaded. Use the existing
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk)
+link. The available PC/phone have migrated to v2. The physical 35→36 update preserves
+all native/v2 rows and preferences, and the previously active recorders were restarted.
+The failed periodic job is replaced. Its next unforced scheduled exchange passes with
+the phone asleep and companion backgrounded: two batches published and no queued
+publications/import staging. Longer interruption/growth acceptance remains separate.
+
+## December 31, 2026 travel upload repair delivery
+
+Companion **0.13.1 (35)** streams legacy shared-folder travel archives to avoid a
+reproduced out-of-memory failure, verifies written bytes and distinguishes protection,
+profile, access and size failures. Phone originals, source IDs and sharing choices remain.
+The existing legacy record/file limits remain; installing this APK does not activate
+incremental sync or upgrade Windows. See [travel upload details](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+`scripts/build_android_steps.ps1` passed all **91 JVM tests**, lint and APK assembly.
+The full emulator run reports **OK (70 tests)**, including all three new storage/upload
+regressions; two optional legacy live-desktop transport fixtures were skipped because
+their private harnesses were unavailable. APK v2 signature verification passed with the
+existing development certificate. No physical phone was connected for crash-log or
+installation verification.
+
+The connected school-account Google Drive plugin replaced the stable APK in place.
+Readback verified the original ID/name/parent, owner-only sharing, **41,553,124 bytes**
+and SHA-256 `d79239abc4a60360ad2ed20e4b335338f4e7f75a73a25500e880076ce99108bc`.
+The upload manifest is marked uploaded with verification time. Install
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk)
+over the existing app, reopen it, restart travel recording if needed and retry the upload.
+
+## December 31, 2026 incremental sync candidate delivery
+
+Companion **0.13.0 (34)** adds durable incremental history publication, supported-history
+receiving, applied acknowledgements, SAF prefix resume and private checkpoint rejoin.
+Installing it preserves existing v1 selection and sharing choices; v2 activation is
+explicit after the Windows upgrade. Unsupported mobile task/calendar/reflection streams
+remain unacknowledged. See [Device sync](PERSONAL_HUB_DEVICE_SYNC.md) for setup, storage,
+retained-original and best-effort scheduling limits.
+
+The official Android build script passed JVM tests, lint and assembly. The final
+emulator run reports **OK (67 tests)**, with the two optional live desktop transport
+fixtures skipped because their receiver/pairing harnesses were not configured. APK v2
+signature verification passed with the existing development certificate. The physical
+phone remains on 0.12.0 (33); its USB reconnection, final provider probe and in-place
+upgrade checks remain pending. No regression instrumentation was run on that phone.
+
+The connected school-account Drive plugin replaced the stable file in place. Readback
+verified its unchanged ID/name/folder and owner-only sharing, **40,736,729 bytes**, SHA-256
+`0832a858c815b314982eb489a0269079793c152efa6cebf90a372d585a5b2767`.
+The local upload manifest is marked uploaded with verification time. Download
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+This delivery does not establish live v2 cutover, unavailable second-PC acceptance,
+physical battery reliability or the actual 24-hour/seven-day soak gates.
+
+## December 30, 2026 adaptive travel delivery
+
+Companion **0.12.0 (33)** adds adaptive moving/stationary location requests, recording
+health, indexed history and 2,000,000-point local capacity while retaining 90-day expiry.
+Fixed sampling remains selectable. The separate 50,000-record shared-folder limit is
+unchanged and over-capacity uploads fail explicitly without truncating phone history.
+All **84 JVM tests**, lint, assembly, **seven emulator tests** and **83 desktop compatibility/
+UI tests** passed; APK v2 signature verification passed. Physical battery/overnight reception
+acceptance remains outstanding. Manual restart after reboot/termination is unchanged.
+
+The school-account stable file was replaced in place through the connected Drive plugin.
+Readback verified the original file ID/name/folder and owner-only sharing, **40,260,621 bytes**
+and SHA-256 `aeb423937b2a15c5e1140f6fd6fa86521c8fe33df92d7fa0545b560171265b7b`.
+The local upload manifest records uploaded status and verification time. Download
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk),
+install over the existing app, open Travel and start recording. Adaptive sampling is on
+by default; choose detailed five-second sampling or disable adaptive mode in Travel settings.
+Windows needs no rebuild for this Android update. See
+[travel behavior and limits](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+## December 30, 2026 sync capacity delivery
+
+Companion **0.11.6 (32)** matches Windows shared-history capacity: 64 MiB validated
+plaintext, 96 MiB file envelopes and a 256 MiB actual-byte profile-discovery budget.
+Existing 50,000-record bounds, formats, protection and sharing choices remain. Update
+every participating PC and install this companion before exchanging larger files.
+All **74 JVM tests**, lint and assembly passed. The school-account stable APK was replaced
+in place and read back with its original ID/name/folder and owner-only sharing:
+**39,136,106 bytes**, SHA-256
+`ff55259a73b312f33411a8cfb34b88332b7a26778ac413f6dd83490b2e658a8f`.
+The upload manifest is marked uploaded with verification time. Download:
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+
+## December 28, 2026 sensor replay delivery
+
+Companion **0.11.5 (31)** adds observed sensor step intervals for Daily Replay, grouped
+by minute with actual event endpoints and explicit batch/gap precision. Daily totals,
+identities and revisions survive the schema 3 upgrade. Existing Windows replay already
+supports these metrics v2 intervals. Earlier daily-only steps cannot be retimed.
+
+The build script passed **72 JVM tests**, lint and assembly; **17 emulator tests** and
+**976 desktop tests** passed. APK v2 signature verification passed.
+The connected school Drive account replaced the stable file's bytes in place.
+Metadata readback verified its original ID/name/folder, owner-only sharing,
+**40,173,013 bytes** and SHA-256
+`0e4e944fc72a6260d902b68c32c5626885c7502f43daada0d670cecbfb10ffcb`.
+The local manifest is marked uploaded with its verification time. Download
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk),
+install over the existing app, start counting if paused, then upload/sync the approved
+shared folder and open Daily overview with Steps enabled. Real-phone pedometer accuracy,
+screen-off batching and battery use remain physical-device checks. See
+[sensor replay semantics](PERSONAL_HUB_ANDROID_STEPS.md).
+
+## December 28, 2026 weak-signal correction
+
+Companion **0.11.4 (30)** retains imprecise GPS observations and adds clearly labeled
+network fallback instead of waiting indefinitely for a precise satellite fix. All 66 JVM
+tests, lint, assembly and debug v2 signature verification passed. The stable school-account
+APK was replaced and read back at **39,136,106 bytes**, SHA-256
+`ecae8e0114c0a31eb10b53c86e0750b5f4769d2d65247a7e7ffa95c1a9ee2c5d`.
+Name, file ID, parent folder and owner-only sharing are preserved. The local upload manifest
+is marked uploaded. Install over the existing app, start recording, and leave the default
+approximate fallback enabled for indoor/GPS-loss coverage. Real-device reception still
+requires acceptance. Download:
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+
+## December 28, 2026 app-name delivery
+
+Companion **0.11.3 (29)** introduced Android display names with actual used-app icons through
+the existing approved usage snapshot. The current **0.11.4 (30)** APK retains this fix.
+JVM tests (**65**), lint and assembly passed. The private school-account stable file was
+replaced in place and verified by metadata readback:
+**39,136,106 bytes**, SHA-256
+`ecae8e0114c0a31eb10b53c86e0750b5f4769d2d65247a7e7ffa95c1a9ee2c5d`.
+The file ID, name, parent folder and owner-only sharing were preserved; `drive-upload.json`
+is marked uploaded with verification time. Install over the existing companion and exchange
+the shared folder after updating the Windows PCs. Download:
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+
+## December 26, 2026 delivery
+
+Companion **0.11.1 (27)** adds separate feature navigation and light/dark themes while
+preserving the recording, permission and shared-folder controls. The 0.10.4 (25) update
+fixes five-second GPS cadence, retains stationary fixes,
+applies frequency changes during recording, records GPS only and shows signal gaps.
+JVM tests, lint and assembly passed. The school-account stable APK was replaced in place
+and read back at **40,078,169 bytes**, SHA-256
+`00b83a2b47595b4bccbddedcb0f3357f238a0b87d7d7317383851bdd8a0508fe`.
+Its existing file ID, name, folder and owner-only sharing were verified; the local upload
+manifest is marked uploaded. Download:
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+Real-phone five-second reception, screen-off behavior and battery use remain manual checks.
+
+Latest December 24 delivery: **0.10.3, versionCode 24** fixes mixed GPS/network travel
+recording by preferring fresh precise GPS observations, including stationary observations
+that do not create a new saved movement. Network fallback and approximate-only recording
+remain available. All **63 JVM tests**, Android lint and APK assembly passed. The stable
+private school-account file was replaced in place and read back with its original ID,
+name, folder and owner-only permission. Size **39,086,954 bytes**; SHA-256
+`a5e7be08abd6c05017310cef91e5e14aa51e902b29bab0a72dd6a00ea2f3458e`.
+The local upload manifest is marked uploaded with verification time. Download
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk)
+and install over the existing companion, then resume travel recording. Physical Galaxy
+accuracy and battery checks remain separate from the deterministic build gates. See
+[GPS and network-provider alternation](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+Previous December 12 delivery: **0.8.4, versionCode 16** adds direct upload to a user-selected
 shared folder for phone steps, app usage and travel. Each phone sharing choice is off by
 default and separate from collection. Android's document picker grants folder access; passphrase
 protection matches the Windows sync folder, while unencrypted mode requires an explicit choice.

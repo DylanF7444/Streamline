@@ -77,7 +77,7 @@ test('favicons use only the local cache after a matching Hub request, without de
   const url = new URL(h.fetches[0]);
   assert.equal(url.protocol, 'chrome-extension:');
   assert.equal(url.pathname, '/_favicon/');
-  assert.equal(url.searchParams.get('pageUrl'), 'https://example.com/');
+  assert.equal(url.searchParams.get('pageUrl'), 'https://example.com/private?q=secret');
   assert.equal(url.searchParams.get('allowGoogleServerFallback'), '0');
   assert.equal(url.searchParams.get('fallbackToHost'), '1');
   assert.equal(new URL(h.fetches[1]).searchParams.get('pageUrl'), 'https://favicon.invalid/');
@@ -87,6 +87,20 @@ test('favicons use only the local cache after a matching Hub request, without de
   h.native.onMessage.handlers[0]({recording: true}); // Cached or masked: no icon request.
   await h.intervals[0]();
   assert.equal(h.messages.at(-1).favicon, undefined);
+});
+
+test('favicon lookups retain the visited HTTP page and clear on same-host navigation', async () => {
+  const h = await harness();
+  h.chrome.tabs.query = async () => [{url: 'http://example.com/article?local=only'}];
+  await askForIcon(h);
+  assert.equal(new URL(h.fetches[0]).searchParams.get('pageUrl'), 'http://example.com/article?local=only');
+  await h.intervals[0]();
+  assert.ok(h.messages.at(-1).favicon);
+  h.chrome.tabs.query = async () => [{url: 'http://example.com/another'}];
+  await h.intervals[0]();
+  assert.equal(h.messages.at(-1).favicon, undefined);
+  assert.equal(JSON.stringify(h.messages).includes('article'), false);
+  assert.equal(JSON.stringify(h.state).includes('local=only'), false);
 });
 
 test('excluded/mismatched sites, empty icons, oversize responses and unavailable API keep initials', async () => {

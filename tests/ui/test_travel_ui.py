@@ -70,6 +70,8 @@ def test_travel_day_week_deletion_privacy_and_map_lifecycle(qapp, qtbot, tmp_pat
             assert travel.features["features"][0]["geometry"]["type"] == "LineString"
             travel.period.setCurrentIndex(1)
             assert "2026-11-23 through 2026-11-29" in travel.summary.text()
+            hub.sync_service.set_provider_relay_role("consumer")
+            assert hub.network_requests_paused
             travel.load_map()
             browser = travel.browser
             assert browser and browser.allowed()

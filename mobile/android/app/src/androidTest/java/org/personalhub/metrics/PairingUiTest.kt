@@ -133,8 +133,8 @@ class PairingUiTest {
     @Test
     fun realSettingsOffersSharedFolderWithoutPairing() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Connect to Personal Hub / Settings").performScrollTo().performClick()
-            compose.onNodeWithText("Direct shared-folder upload").performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("Settings") and hasClickAction()).performClick()
+            compose.onNodeWithText("Shared-folder sync").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("pairing-input").assertDoesNotExist()
         }
     }

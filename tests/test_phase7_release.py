@@ -73,10 +73,10 @@ def test_personal_hub_spec_is_one_product_and_explicitly_excludes_assistant_stac
         "qasync",
         "hypothesis",
         "pytest",
-        "PIL",
         "psycopg2",
     ):
         assert f'"{forbidden}"' in text
+    assert '"PIL.GifImagePlugin"' in text  # Offline travel GIF encoding is a desktop dependency.
 
 
 def test_installer_uses_separate_identity_startup_and_explicit_data_choice() -> None:
@@ -217,6 +217,7 @@ def test_package_analysis_verifier_rejects_forbidden_modules(tmp_path: Path) -> 
             (
                 [("personal_hub.app", "src/personal_hub/app.py", "PYMODULE")],
                 [("PySide6.QtCore", "site-packages/PySide6/QtCore.pyd", "BINARY")],
+                [("PIL.GifImagePlugin", "site-packages/PIL/GifImagePlugin.py", "PYMODULE")],
             )
         ),
         encoding="utf-8",

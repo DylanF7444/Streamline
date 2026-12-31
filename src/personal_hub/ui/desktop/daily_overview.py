@@ -22,10 +22,14 @@ from PySide6.QtWidgets import (
 from personal_hub.logging.contracts import ActivityEntry, LogFilter, ReflectionEntry
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
 from personal_hub.ui.desktop.day_replay import DayReplayPanel
+from personal_hub.ui.desktop.day_stats import DayFacts, DayStatsPanel
 from personal_hub.ui.desktop.device_labels import device_origin_label
 from personal_hub.ui.desktop.readable import ReadableList, SummaryCards, present_item
 from personal_hub.ui.desktop.status_label import StatusLabel
 from personal_hub.ui.desktop.usage_charts import UsageCharts
+
+# Space kept below the replay so its frame ends inside the window.
+PAGE_END = 10
 
 
 def seconds_text(seconds):
@@ -37,6 +41,7 @@ def seconds_text(seconds):
 class DailyOverview(QWidget):
     requested = Signal(str, object)
     route = "Summary"
+    page = None
     save_action = "save_daily_reflection"
     step_days = 1
 
@@ -77,16 +82,28 @@ class DailyOverview(QWidget):
         self.date.dateChanged.connect(self.select_day)
         self.caption = QLabel()
         self.caption.setWordWrap(True)
-        layout.addWidget(self.caption)
         self.replay = None
+        self.day_stats = None
+        self.heading = None
+        self.compact = False
+        self.facts = DayFacts() if self.route == "Summary" else SummaryCards()
         if self.route == "Summary":
             self.replay = DayReplayPanel(self)
             self.replay.requested.connect(self.requested)
             layout.addWidget(self.replay)
-        self.facts = SummaryCards()
+            self.day_stats = DayStatsPanel(
+                self.caption,
+                self.replay.stats,
+                self.replay.top_usage,
+                self.facts,
+                self.replay.stats_note,
+            )
+            layout.addWidget(self.day_stats)
+        else:
+            layout.addWidget(self.caption)
+            layout.addWidget(self.facts)
         self.facts.setObjectName("dailyOverviewFacts")
         self.facts.setAccessibleName("Daily overview totals")
-        layout.addWidget(self.facts)
         self.listening = QLabel()
         self.listening.setTextFormat(Qt.TextFormat.PlainText)
         self.listening.setWordWrap(True)
@@ -178,13 +195,72 @@ class DailyOverview(QWidget):
             self._size_sections()
 
     def set_compact(self, compact):
+        self.compact = compact
         if self.replay:
             self.replay.set_compact(compact)
         self.facts.set_compact(compact)
         self.daily_usage_facts.set_compact(compact)
-        for index, control in enumerate((self.previous, self.date, self.next, self.today)):
+        self._arrange_date_controls()
+        self.fit_page()
+
+    def _arrange_date_controls(self):
+        controls = (self.previous, self.date, self.next, self.today)
+        if self.heading:
+            controls = (self.heading, *controls)
+        for index, control in enumerate(controls):
             self.date_actions.removeWidget(control)
-            self.date_actions.addWidget(control, index if compact else 0, 0 if compact else index)
+            self.date_actions.addWidget(
+                control, index if self.compact else 0, 0 if self.compact else index
+            )
+
+    def attach_page(self, page, heading):
+        """Share the first row with the page title and fit the replay to one screen."""
+        self.page, self.heading = page, heading
+        self._arrange_date_controls()
+        page.resized.connect(self.fit_page)
+        self.fit_page()
+
+    def fit_page(self):
+        if self.page is None:
+            return
+        margins = self.page.widget().layout().contentsMargins()
+        room = (
+            self.page.width()
+            - self.page.verticalScrollBar().sizeHint().width()
+            - self.day_stats.preferred_width(self.page.width())
+            - margins.left()
+            - margins.right()
+        )
+        # Every control stays reachable: pin only when both fit side by side.
+        needed = max(self.replay.minimumSizeHint().width(), self.date_actions.minimumSize().width())
+        pinned = not self.compact and room >= needed
+        if pinned != (self.page.pinned is self.day_stats):
+            if pinned:
+                self.layout().removeWidget(self.day_stats)
+                self.page.set_pinned(self.day_stats)
+            else:
+                self.page.set_pinned(None)
+                self.layout().insertWidget(2, self.day_stats)
+            # Moving a widget changes its visibility; hidden content must stay hidden.
+            self.day_stats.setVisible(not self.masked)
+        # Inline, the statistics take their full height and scroll with the page.
+        self.day_stats.setMinimumHeight(
+            0 if pinned else self.day_stats.content.sizeHint().height() + 2
+        )
+        above = margins.top() + self.date_actions.sizeHint().height() + self.layout().spacing()
+        height = max(
+            self.replay.required_height(),
+            self.page.viewport().height() - above - PAGE_END,
+        )
+        if self.replay.minimumHeight() != height or self.replay.maximumHeight() != height:
+            self.replay.setFixedHeight(height)
+
+    def event(self, event):
+        handled = super().event(event)
+        # Lanes, routes and text size change the replay's minimum height.
+        if event.type() == QEvent.Type.LayoutRequest:
+            self.fit_page()
+        return handled
 
     def set_usage(self, app_seconds, site_seconds, *, visible=True):
         if self.masked or not visible:
@@ -410,6 +486,7 @@ class DailyOverview(QWidget):
         self.masked = private
         if self.replay:
             self.replay.set_private(private)
+            self.day_stats.setVisible(not private)
         if private:
             self.completed.clear()
             self.progress.clear()

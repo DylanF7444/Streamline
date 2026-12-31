@@ -1,25 +1,43 @@
 """Keyboard-accessible playback of a read-only local day projection."""
 
+from bisect import bisect_right
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import timedelta
-from zoneinfo import ZoneInfo
+from math import cos, radians
+from threading import Event
+from zoneinfo import ZoneInfo, available_timezones
 
-from PySide6.QtCore import QElapsedTimer, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
+    QFileDialog,
+    QFrame,
     QGridLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
+    QScrollArea,
     QSlider,
+    QTabWidget,
     QVBoxLayout,
+    QWidget,
 )
 
+from personal_hub.location_history.replay_gif import ExportCancelled, export_day_gif
+from personal_hub.location_history.routes import precise_gps
 from personal_hub.places.contracts import MapPosition
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.day_stats import ElidedLabel, StatGrid, StatRow
 from personal_hub.ui.desktop.device_labels import device_origin_label
-from personal_hub.ui.desktop.readable import ReadableList, present_item
+from personal_hub.ui.desktop.readable import ReadableList, ReadableText, present_item
+from personal_hub.ui.desktop.replay_details import ReplayCounters, ReplayFactsTable, replay_value
+from personal_hub.ui.desktop.replay_timeline import KINDS, ReplayTimeline
 from personal_hub.ui.desktop.travel_panel import RoutePreview
 
 SOURCES = (
@@ -28,14 +46,17 @@ SOURCES = (
     ("site_usage", "Websites"),
     ("steps", "Steps"),
     ("travel", "Recorded route"),
-    ("phone_usage", "Phone daily totals"),
+    ("phone_usage", "Phone apps"),
     ("calendar", "Scheduled calendar"),
-    ("playback", "Listening"),
+    ("playback", "Media playing"),
 )
+RECORDS_TAB = 4
+TOP_USAGE = 6
 
 
 class DayReplayPanel(QGroupBox):
     requested = Signal(str, object)
+    gif_result = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__("Day Replay", parent)
@@ -49,7 +70,12 @@ class DayReplayPanel(QGroupBox):
         self.device_labels = {}
         self.timeline_signature = None
         self.features = {"type": "FeatureCollection", "features": []}
+        self._gif_job = None
+        self._gif_pool = None
+        self.gif_result.connect(self._gif_finished)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(6)
         self.controls = QGridLayout()
         self.play = QPushButton("Play")
         self.restart = QPushButton("Restart")
@@ -57,88 +83,182 @@ class DayReplayPanel(QGroupBox):
         for speed in (60, 300, 900, 3600):
             self.speed.addItem(f"{speed}×", speed)
         self.speed.setAccessibleName("Replay speed in recorded seconds per second")
-        self.state = QLabel("Paused · choose a day")
-        self.state.setWordWrap(True)
-        self.state.setAccessibleName("Playback state and local-time cursor")
-        for index, control in enumerate((self.play, self.restart, self.speed)):
-            self.controls.addWidget(control, 0, index)
+        self.timezone = WheelSafeComboBox()
+        self.timezone.setSizeAdjustPolicy(
+            WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.timezone.setMinimumContentsLength(12)
+        self.timezone.setAccessibleName("Replay timezone and local day boundary")
+        self.timezone.addItem("Hub timezone", None)
+        for name in sorted(available_timezones()):
+            self.timezone.addItem(name, name)
+        self.timezone.currentIndexChanged.connect(self.filter_changed)
+        self.sources_button = QPushButton("Sources")
+        self.sources_button.setAccessibleName("Choose the sources shown in replay")
+        self.sources_button.clicked.connect(self.show_sources)
+        self.gif_export = QPushButton("Export GIF…")
+        self.gif_export.setAccessibleName(
+            "Export selected day's timeline, selected statistics and travel as GIF"
+        )
+        self.gif_export.setToolTip(
+            "GIF includes checked sources, device activity, stats and any GPS route. "
+            "Export stays offline and preserves recording gaps."
+        )
+        self.gif_export.clicked.connect(self.export_gif)
+        self.control_row = (
+            self.play,
+            self.restart,
+            self.speed,
+            self.timezone,
+            self.sources_button,
+            self.gif_export,
+        )
         layout.addLayout(self.controls)
-        layout.addWidget(self.state)
+        position = QHBoxLayout()
+        self.state = QLabel("Paused · choose a day")
+        self.state.setAccessibleName("Playback state and local-time cursor")
+        self.state.setWordWrap(True)
         self.scrub = QSlider(Qt.Orientation.Horizontal)
         self.scrub.setAccessibleName("Replay time in elapsed seconds since local midnight")
         self.scrub.setSingleStep(60)
         self.scrub.setPageStep(3600)
-        layout.addWidget(self.scrub)
+        self.scrub.setMinimumWidth(120)
+        position.addWidget(self.state, 3)
+        position.addWidget(self.scrub, 4)
+        layout.addLayout(position)
+        self.day_timeline = ReplayTimeline()
+        self.day_timeline.seek.connect(self.scrub.setValue)
+        self.timeline_scroll = QScrollArea()
+        self.timeline_scroll.setWidgetResizable(True)
+        self.timeline_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.timeline_scroll.setWidget(self.day_timeline)
+        layout.addWidget(self.timeline_scroll, 1)
+        self.timeline_note = ElidedLabel()
+        self.timeline_note.setObjectName("dayStatStatus")
+        layout.addWidget(self.timeline_note)
         self.filters = {}
         self.compact = False
-        self.filter_layout = QGridLayout()
-        for index, (key, label) in enumerate(SOURCES):
-            control = QCheckBox(label)
-            control.setChecked(key != "calendar")
-            control.setAccessibleName(f"Show {label} in replay")
-            control.toggled.connect(self.filter_changed)
-            self.filters[key] = control
-            self.filter_layout.addWidget(control, index // 2, index % 2)
-        layout.addLayout(self.filter_layout)
-        self.stats = self.label("Cumulative values · recorded sources stay separate", layout)
+        # A popup keeps the choices one click away without a permanent block of checkboxes.
+        self.sources_popup = QFrame(self, Qt.WindowType.Popup)
+        self.sources_popup.setObjectName("replaySourcesPopup")
+        self.sources_popup.setAccessibleName("Replay sources")
+        self.filter_layout = QVBoxLayout(self.sources_popup)
+        for key, label in SOURCES:
+            self._add_filter(key, label, checked=key != "calendar")
+        # Stationary counterparts, shown in the day statistics panel beside the replay.
+        self.stats = ReplayCounters()
         self.stats.setAccessibleName("Cumulative replay statistics with source and device")
-        self.coverage_summary = self.label("", layout)
-        self.coverage_toggle = QPushButton("Show source coverage")
-        self.coverage_toggle.setCheckable(True)
-        self.coverage_toggle.setAccessibleName("Expand source and device coverage details")
-        layout.addWidget(self.coverage_toggle)
-        self.coverage = self.label("", layout)
-        self.coverage.setAccessibleName("Replay source permissions and data coverage")
-        self.coverage.hide()
-        self.coverage_toggle.toggled.connect(self.coverage.setVisible)
-        self.coverage_toggle.toggled.connect(
-            lambda expanded: self.coverage_toggle.setText(
-                "Hide source coverage" if expanded else "Show source coverage"
-            )
+        self.top_usage = StatGrid()
+        self.top_usage.setAccessibleName("Most used apps and websites for the day")
+        self.stats_note = QLabel()
+        self.stats_note.setObjectName("dayStatStatus")
+        self.stats_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.stats_note.setWordWrap(True)
+        self.whole_day = {}
+        self.day_rows = ()
+        self.day_usage = ()
+        self.day_events = {}
+        self.lower_area = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.lower_area.setSpacing(12)
+        layout.addLayout(self.lower_area, 2)
+        self.details = QTabWidget()
+        self.details.setAccessibleName("Replay detail views")
+        self.details.setMinimumHeight(170)
+        self.details.tabBar().setUsesScrollButtons(True)
+        self.now, self.now_note = self.detail_tab(
+            "Now",
+            "Observed activity at cursor",
+            ["Device", "Kind", "Observed activity"],
+            "No app, website or playing-media observations at this cursor.",
         )
+        self.usage_values, self.usage_note = self.detail_tab(
+            "Apps",
+            "App and website time through replay cursor",
+            ["App / website", "Time", "Kind", "Device"],
+            "Time through cursor; app and website measurements may overlap.",
+        )
+        self.daily_values, self.daily_note = self.detail_tab(
+            "Day totals",
+            "Day-level totals; timing within the day is unavailable",
+            ["Item", "Day total", "Device", "Reporting day"],
+            "Whole reporting-day totals have no within-day timing; they stay separate from cursor totals.",
+        )
+        self.coverage, self.coverage_summary = self.detail_tab(
+            "Sources",
+            "Replay source permissions and data coverage",
+            ["Source", "Device", "Coverage"],
+            "",
+        )
+        self.lower_area.addWidget(self.details, 3)
+        self.records = QWidget()
+        records_layout = QVBoxLayout(self.records)
+        records_layout.setContentsMargins(0, 6, 0, 0)
+        records_layout.setSpacing(4)
         self.timeline = ReadableList()
         self.timeline.setAccessibleName(
             "Chronological replay timeline; activate to open source detail"
         )
-        self.timeline.setMinimumHeight(180)
-        self.timeline.setMaximumHeight(340)
+        self.timeline.setMinimumHeight(60)
         self.timeline.itemActivated.connect(self.open_item)
-        layout.addWidget(self.timeline)
+        records_layout.addWidget(self.timeline, 1)
+        self.timeline_detail = ReadableText()
+        self.timeline_detail.setAccessibleName("Selected replay record source and exact timing")
+        self.timeline_detail.setReadOnly(True)
+        self.timeline_detail.setMaximumHeight(84)
+        self.timeline_detail.hide()
+        records_layout.addWidget(self.timeline_detail)
+        self.timeline.currentItemChanged.connect(self._timeline_selection_changed)
         self.more = QPushButton("Load more timeline records")
         self.more.clicked.connect(self.load_more)
-        layout.addWidget(self.more)
-        self.daily_values = self.label("", layout)
-        self.daily_values.setAccessibleName(
-            "Day-level totals; timing within the day is unavailable"
-        )
-        self.map_group = QGroupBox("Recorded route · smoothed GPS overview")
+        self.more.hide()
+        records_layout.addWidget(self.more)
+        self.details.addTab(self.records, "Records")
+        self.map_group = QWidget()
+        self.map_group.setAccessibleName("Recorded route · smoothed GPS overview")
         map_content = QVBoxLayout(self.map_group)
-        self.preview = RoutePreview()
-        map_content.addWidget(self.preview)
-        self.position = self.label("", map_content)
-        self.position.setAccessibleName("Latest revealed position, sample time and accuracy")
-        self.map_layout = QVBoxLayout()
-        map_content.addLayout(self.map_layout)
+        map_content.setContentsMargins(0, 0, 0, 0)
+        map_content.setSpacing(4)
+        self.map_actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.first_gps = QPushButton("First location fix")
         self.online = QPushButton("Load online street map")
         self.online.clicked.connect(self.load_map)
-        map_content.addWidget(self.online)
         self.close_map = QPushButton("Close online map")
         self.close_map.clicked.connect(self.stop_map)
-        self.close_map.setEnabled(False)
-        map_content.addWidget(self.close_map)
+        self.close_map.hide()
+        for button in (self.first_gps, self.online, self.close_map):
+            self.map_actions.addWidget(button)
+        map_content.addLayout(self.map_actions)
+        self.preview = RoutePreview()
+        self.preview.setMinimumHeight(80)
+        map_content.addWidget(self.preview, 1)
+        self.map_layout = QVBoxLayout()
+        map_content.addLayout(self.map_layout, 1)
+        self.position = ElidedLabel()
+        self.position.setAccessibleName("Latest revealed position, sample time and accuracy")
+        map_content.addWidget(self.position)
         self.map_status = self.label(
-            "Offline overview sends nothing. Online map tiles reveal the viewed area to "
-            "OpenFreeMap / OpenStreetMap providers. Exact samples and gaps: Metrics → Travel history.",
+            "Online tiles reveal the viewed area to OpenFreeMap / OpenStreetMap.",
             map_content,
         )
-        layout.addWidget(self.map_group)
+        self.map_status.setObjectName("dayStatStatus")
+        self.map_status.setToolTip(
+            "The overview is offline and sends nothing. "
+            "Exact samples and gaps: Metrics → Travel history."
+        )
+        self.lower_area.addWidget(self.map_group, 2)
         self.map_group.hide()
+        self.gif_status = ElidedLabel()
+        self.gif_status.hide()
+        layout.addWidget(self.gif_status)
+        self.set_compact(False)
         self.clock = QElapsedTimer()
         self.timer = QTimer(self)
         self.timer.setInterval(250)
         self.timer.timeout.connect(self.tick)
         self.play.clicked.connect(self.toggle_play)
         self.restart.clicked.connect(self.reset)
+        self.first_gps.clicked.connect(self.jump_to_first_gps)
         self.scrub.valueChanged.connect(self.scrubbed)
         self.speed.currentIndexChanged.connect(self.speed_changed)
         self.setEnabled(False)
@@ -154,30 +274,98 @@ class DayReplayPanel(QGroupBox):
     def sources(self):
         return tuple(key for key, control in self.filters.items() if control.isChecked())
 
+    def _add_filter(self, key, label, *, checked=True):
+        control = QCheckBox(label)
+        control.setChecked(checked)
+        control.setAccessibleName(f"Show {label} in replay")
+        control.toggled.connect(self.filter_changed)
+        self.filters[key] = control
+        self.filter_layout.addWidget(control)
+
+    def _count_sources(self):
+        self.sources_button.setText(f"Sources ({len(self.sources())}/{len(self.filters)})")
+
+    def show_sources(self):
+        self.sources_popup.adjustSize()
+        button = self.sources_button
+        corner = button.mapToGlobal(button.rect().bottomLeft())
+        screen = button.screen().availableGeometry()
+        size = self.sources_popup.size()
+        self.sources_popup.move(
+            max(screen.left(), min(corner.x(), screen.right() - size.width())),
+            max(screen.top(), min(corner.y() + 4, screen.bottom() - size.height())),
+        )
+        self.sources_popup.show()
+        next(iter(self.filters.values())).setFocus()
+
+    def _set_gif_status(self, text):
+        self.gif_status.setText(text)
+        self.gif_status.setVisible(bool(text))
+
+    def detail_tab(self, title, name, headers, note):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 6, 0, 0)
+        layout.setSpacing(4)
+        caption = ElidedLabel(note)
+        layout.addWidget(caption)
+        facts = ReplayFactsTable(name, headers)
+        layout.addWidget(facts, 1)
+        self.details.addTab(page, title)
+        return facts, caption
+
     def sync_provider_filters(self):
         if not self.controller:
             return
         for source_id, label in self.controller.replay_stat_sources().items():
             if source_id not in self.filters:
-                control = QCheckBox(label)
-                control.setAccessibleName(f"Show {label} in replay")
-                control.setChecked(True)
-                control.toggled.connect(self.filter_changed)
-                self.filters[source_id] = control
-        self.set_compact(self.compact)
+                self._add_filter(source_id, label)
+        self._count_sources()
 
     def set_compact(self, compact):
         self.compact = compact
-        for index, control in enumerate((self.play, self.restart, self.speed)):
+        for index, control in enumerate(self.control_row):
             self.controls.removeWidget(control)
             self.controls.addWidget(control, index if compact else 0, 0 if compact else index)
-        for index, control in enumerate(self.filters.values()):
-            self.filter_layout.removeWidget(control)
-            self.filter_layout.addWidget(
-                control, index if compact else index // 2, 0 if compact else index % 2
-            )
+        self.controls.setColumnStretch(0, int(compact))
+        self.controls.setColumnStretch(self.control_row.index(self.timezone), int(not compact))
+        self._count_sources()
+        self._arrange()
+
+    def _arrange(self):
+        """Details and route share a row, unless either would become unreadable."""
+        direction = QBoxLayout.Direction
+        stacked = self.compact or self.width() < self.fontMetrics().averageCharWidth() * 85
+        self.lower_area.setDirection(direction.TopToBottom if stacked else direction.LeftToRight)
+        self.map_actions.setDirection(
+            direction.TopToBottom if self.compact else direction.LeftToRight
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange()
+
+    def required_height(self):
+        """The least height that shows every control, counting wrapped lines."""
+        return max(
+            self.minimumSizeHint().height(),
+            self.layout().totalMinimumHeightForWidth(self.width()),
+        )
+
+    def _size_timeline(self):
+        # Show every lane of an ordinary day; only an unusual number of devices scrolls.
+        lanes = self.day_timeline
+        limit = lanes.lane_top() + 9 * lanes.lane_minimum()
+        self.timeline_scroll.setMinimumHeight(min(lanes.minimumHeight(), limit))
+        self.timeline_scroll.setMaximumHeight(lanes.preferred_height())
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "timer"):
+            self._size_timeline()
 
     def filter_changed(self):
+        self._count_sources()
         if not self.private:
             self.requested.emit("replay_query", None)
 
@@ -188,7 +376,10 @@ class DayReplayPanel(QGroupBox):
             projection.day,
             projection.timezone,
         )
+        routes_changed = self.projection is not None and self.projection.routes != projection.routes
         self.projection = projection
+        if changed or routes_changed or self._gif_job:
+            self.cancel_export()
         self.timeline_signature = None
         self.device_labels = (
             {
@@ -199,16 +390,46 @@ class DayReplayPanel(QGroupBox):
             else {}
         )
         self.setEnabled(True)
+        self.day_timeline.set_projection(projection, self.device)
+        self._size_timeline()
+        self.timeline_note.setText(
+            (
+                "Partial timeline · up to 10,000 provider records plus 1,000 events. "
+                "Full counters remain available; narrow the source filters to export. "
+                if projection.timeline_partial
+                else ""
+            )
+            + "Click or drag to scrub the whole day. Hover a band for exact details. "
+            "Rows keep devices separate; blank time is unobserved. Steps appear when a bucket ends."
+        )
         with QSignalBlocker(self.scrub):
             self.scrub.setRange(0, int((projection.upper - projection.lower).total_seconds()))
         if changed:
-            self.reset()
-        self.coverage.setText(
-            "\n".join(
-                f"{c.label} · {self.device(c.device_id)}: {c.state}. {c.detail}"
-                for c in projection.coverage
+            # Rewind without rendering; the cursor is rendered once below.
+            self.timer.stop()
+            self.cursor = projection.lower
+            with QSignalBlocker(self.scrub):
+                self.scrub.setValue(0)
+        source_rows = [
+            (
+                (c.label, self.device(c.device_id), c.state),
+                f"{c.label} · {self.device(c.device_id)} · Source ID {c.source_id}\n"
+                f"Device ID {c.device_id}\n{c.state}: {c.detail}",
+                ("coverage", c.source_id, c.device_id),
             )
+            for c in projection.coverage
+        ]
+        source_rows.extend(
+            (
+                (d.label, self.device(d.device_id), d.coverage),
+                f"{d.source_label} · {self.device(d.device_id)} · Source ID {d.source_id}\n"
+                f"Device ID {d.device_id}\n{d.granularity} · {d.aggregation}\n{d.permission}\n{d.privacy}",
+                ("stat", d.stat_id),
+            )
+            for provider in projection.providers
+            for d in (provider.definition,)
         )
+        self.coverage.set_rows(source_rows)
         self.coverage_summary.setText(
             "Source coverage · "
             + " · ".join(
@@ -216,17 +437,43 @@ class DayReplayPanel(QGroupBox):
                 for state, count in Counter(c.state for c in projection.coverage).items()
             )
         )
-        self.daily_values.setText(
-            "Day-level values · cannot accumulate within the day\n"
-            + "\n".join(
-                f"{v.label}: {v.value:g} {v.unit} · {v.source_label} · {self.device(v.device_id)} · "
-                f"reporting {v.reporting_date} ({v.timezone})"
-                for v in projection.day_values
+        self.daily_values.set_rows(
+            (
+                (
+                    v.label,
+                    replay_value(v.value, v.unit),
+                    self.device(v.device_id),
+                    str(v.reporting_date),
+                ),
+                f"{v.label}: {v.value:g} {v.unit}\n{v.source_label} · {self.device(v.device_id)} · "
+                f"Source ID {v.source_id} · Device ID {v.device_id}\nReporting {v.reporting_date} ({v.timezone}); "
+                "timing within the day is unavailable.",
+                (v.source_id, v.device_id, v.label, v.reporting_date, v.timezone),
             )
+            for v in sorted(
+                projection.day_values, key=lambda value: (value.unit, -value.value, value.label)
+            )
+        )
+        self.daily_note.setText(
+            "Whole reporting-day totals have no within-day timing; they stay separate from cursor totals. "
+            "Select a row for its reporting timezone and original source."
             if projection.day_values
             else "No daily-only values recorded for this reporting date."
         )
+        self.details.setTabText(2, f"Day totals ({len(projection.day_values)})")
+        self.details.setTabToolTip(
+            RECORDS_TAB, f"{len(projection.items)} of {projection.total_items} records loaded"
+        )
+        self._set_day_statistics(projection)
         self.map_group.setVisible(bool(projection.routes))
+        complete, latest = projection.routes_through(projection.upper)
+        self.preview.set_extent(complete)
+        self.first_gps.setEnabled(latest is not None)
+        self.gif_export.setEnabled(
+            bool(projection.timed_items or projection.routes or projection.day_values)
+            and not projection.timeline_partial
+            and self._gif_job is None
+        )
         if not projection.routes:
             self.stop_map()
         self.more.setVisible(len(projection.items) < projection.total_items)
@@ -237,11 +484,80 @@ class DayReplayPanel(QGroupBox):
         )
         self.render_cursor()
 
+    def _set_day_statistics(self, projection):
+        """Values that belong to the whole day, so playback never recalculates them."""
+        self.whole_day = {
+            definition.stat_id: value
+            for definition, value in projection.stats_through(projection.upper)
+            if definition.aggregation != "daily_only"
+        }
+        self.day_usage = projection.usage_through(projection.upper)[:TOP_USAGE]
+        totals = {}
+        for value in projection.day_values:
+            label = (
+                "Apps reported"
+                if value.source_id == "phone_usage"
+                else "Steps reported"
+                if value.source_id == "steps"
+                else value.label
+            )
+            key = value.device_id, label, value.unit, value.timezone, value.source_label
+            totals[key] = totals.get(key, 0) + value.value
+        self.day_rows = tuple(
+            StatRow(
+                self.device(device),
+                label,
+                "—",
+                replay_value(total, unit),
+                "",
+                f"{label}: {total:g} {unit} · {source} · Device ID {device} · reporting "
+                f"{projection.day} ({timezone}); timing within the day is unavailable.",
+            )
+            for (device, label, unit, timezone, source), total in totals.items()
+        )
+        hub_zone = self.controller.settings.default_timezone if self.controller else None
+        self.stats_note.setText(
+            "Sources may overlap. A dash means no time of day was recorded."
+            + (
+                f" Replay values use {projection.timezone}; tasks and progress use {hub_zone}."
+                if hub_zone and hub_zone != projection.timezone
+                else ""
+            )
+        )
+        self.day_events = {}
+        if self.controller:
+            for event in self.controller.usage_event_repository.events(
+                projection.day, projection.day, projection.timezone, limit=10_000
+            ):
+                self.day_events.setdefault((event.device_id, event.kind), []).append(event.at)
+        for times in self.day_events.values():
+            times.sort()
+
+    def _event_rows(self):
+        for (device, kind), times in sorted(self.day_events.items()):
+            label = "Phone unlocks" if kind == "unlock" else "App switches"
+            reached = bisect_right(times, self.cursor)
+            yield StatRow(
+                self.device(device),
+                label,
+                f"{reached:,}",
+                f"{len(times):,}",
+                "",
+                f"{label}: {reached:,} count · Whole day: {len(times):,} count · "
+                f"{self.device(device)} · Device ID {device}. Times when recording was off "
+                "are not included.",
+            )
+
     def device(self, identifier):
         # Metrics sources are independent device identities, not necessarily PC UUIDs.
+        if self.projection and identifier in dict(self.projection.device_names):
+            return self.projection.device_label(identifier)
         if identifier in self.device_labels:
             return self.device_labels[identifier]
-        return device_origin_label(identifier, self.local_device_id)
+        fallback = device_origin_label(identifier, self.local_device_id)
+        if fallback == "Origin device not recorded" and identifier:
+            fallback = f"Device · ID {identifier[:12]}"
+        return fallback
 
     def load_more(self):
         self.limit = min(10_000, self.limit + 200)
@@ -268,6 +584,22 @@ class DayReplayPanel(QGroupBox):
             with QSignalBlocker(self.scrub):
                 self.scrub.setValue(0)
             self.render_cursor()
+
+    def jump_to_first_gps(self):
+        if not self.projection or self.private:
+            return
+        first = min(
+            (
+                r.recorded_at
+                for route in self.projection.routes
+                for r in route.records
+                if not r.mocked
+            ),
+            default=None,
+        )
+        if first is not None:
+            self.pause()
+            self.scrub.setValue(int((first - self.projection.lower).total_seconds()) + 1)
 
     def tick(self):
         if not self.projection or self.private:
@@ -321,16 +653,74 @@ class DayReplayPanel(QGroupBox):
         if not self.projection or self.private:
             return
         self.render_state()
-        self.stats.setText(
-            "Cumulative values through cursor · sources may overlap\n"
-            + "\n".join(
-                f"{d.label}: {value:g} {d.unit}"
-                + f" · {d.source_label} · {self.device(d.device_id)} · {d.granularity} · {d.coverage}"
-                if value is not None
-                else f"{d.label}: Timing unavailable · {d.source_label} · {self.device(d.device_id)} · {d.coverage}"
+        self.day_timeline.set_cursor(self.cursor)
+        active = self.projection.active_at(self.cursor)
+        self.now.set_rows(
+            (
+                (self.device(r.device_id), KINDS[r.kind][0], r.label),
+                f"{r.label}\n{r.source_label} · {self.device(r.device_id)} · Source ID {r.source_id}\n"
+                f"Device ID {r.device_id}\n"
+                f"{r.start.astimezone(ZoneInfo(self.projection.timezone)).isoformat(timespec='seconds')}"
+                f" – {r.end.astimezone(ZoneInfo(self.projection.timezone)).isoformat(timespec='seconds')}\n"
+                f"{r.precision}. {r.detail}",
+                r.item_id,
+            )
+            for r in active
+        )
+        self.now_note.setText(
+            "Observed activity at the cursor. Media playing does not prove interaction or audibility."
+            if active
+            else "No app, website or playing-media observations at this cursor."
+        )
+        usage = self.projection.usage_through(self.cursor)
+        self.usage_values.set_rows(
+            (
+                (
+                    name,
+                    replay_value(round(seconds), "seconds"),
+                    KINDS[kind][0],
+                    self.device(device),
+                ),
+                f"{name}: {round(seconds):g} seconds · {KINDS[kind][0]} · {self.device(device)}\n"
+                f"Device ID {device}\n"
+                "Through cursor; source measurements may overlap.",
+                (kind, device, name),
+            )
+            for (kind, device, name), seconds in usage[:12]
+        )
+        self.usage_note.setText(
+            "Time through cursor; app and website measurements may overlap."
+            + (" Partial timeline." if self.projection.timeline_partial else "")
+            + (
+                f" Showing 12 of {len(usage)} items; open Screen time for the full breakdown."
+                if len(usage) > 12
+                else ""
+                if usage
+                else " No timed usage reached by this cursor."
+            )
+        )
+        self.stats.set_stats(
+            (
+                (d, value)
                 for d, value in self.projection.stats_through(self.cursor)
                 if d.aggregation != "daily_only"
+            ),
+            self.whole_day,
+            self.device,
+            (*self.day_rows, *self._event_rows()),
+        )
+        reached = dict(usage)
+        self.top_usage.set_rows(
+            StatRow(
+                "Most used apps and websites",
+                name,
+                replay_value(round(reached.get((kind, device, name), 0)), "seconds"),
+                replay_value(round(seconds), "seconds"),
+                "",
+                f"{name} · {KINDS[kind][0]} · {self.device(device)}\n"
+                "Recorded intervals; app and website measurements may overlap.",
             )
+            for (kind, device, name), seconds in self.day_usage
         )
         zone = ZoneInfo(self.projection.timezone)
         revealed = tuple(entry for entry in self.projection.items if entry.start <= self.cursor)
@@ -357,7 +747,13 @@ class DayReplayPanel(QGroupBox):
                     when += " – " + entry.end.astimezone(zone).strftime("%H:%M:%S %Z %z")
                 context = f"{when} · {entry.precision} · {entry.source_label} · {self.device(entry.device_id)}"
                 item = QListWidgetItem(f"{entry.label}\n{context}\n{entry.detail}")
-                present_item(item, entry.label, f"{context} · {entry.detail}")
+                short_time = entry.start.astimezone(zone).strftime("%H:%M:%S")
+                present_item(
+                    item,
+                    entry.label,
+                    f"{short_time} · {dict(SOURCES).get(entry.kind, entry.source_label)} · {self.device(entry.device_id)}",
+                )
+                item.setData(Qt.ItemDataRole.AccessibleTextRole, item.text())
                 item.setData(Qt.ItemDataRole.UserRole, entry)
                 self.timeline.addItem(item)
                 if entry.item_id == selected_id:
@@ -369,6 +765,12 @@ class DayReplayPanel(QGroupBox):
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
                 self.timeline.addItem(item)
             scrollbar.setValue(scroll)
+        self._timeline_selection_changed()
+
+    def _timeline_selection_changed(self, *_):
+        item = self.timeline.currentItem()
+        self.timeline_detail.setPlainText(item.text() if item else "")
+        self.timeline_detail.setVisible(bool(item))
 
     def render_route(self, zone):
         self.features, latest = self.projection.routes_through(self.cursor)
@@ -377,26 +779,124 @@ class DayReplayPanel(QGroupBox):
             self.features["features"].append(
                 {
                     "type": "Feature",
-                    "properties": {"color": 0, "current": True},
+                    "properties": {
+                        "color": 0,
+                        "current": True,
+                        "approximate": not precise_gps(sample),
+                        "accuracy_m": sample.accuracy_m,
+                        "uncertainty_zoom0": sample.accuracy_m
+                        / (78271.51696 * max(0.05, cos(radians(sample.latitude)))),
+                    },
                     "geometry": {
                         "type": "Point",
                         "coordinates": [sample.longitude, sample.latitude],
                     },
                 }
             )
+            age = max(0, (self.cursor - sample.recorded_at).total_seconds())
+            quality = (
+                "Last observed GPS position"
+                if precise_gps(sample)
+                else f"Approximate {sample.provider} position"
+            )
+            gap = (
+                (
+                    f"GPS gap: no precise fix for {int(age)} seconds · "
+                    if precise_gps(sample)
+                    else f"Location gap: no new observation for {int(age)} seconds · "
+                )
+                if age > 60
+                else ""
+            )
             self.position.setText(
-                f"Current recorded position · {source} · "
+                gap + f"{quality} · {source} · "
                 f"{sample.recorded_at.astimezone(zone).isoformat(timespec='seconds')} · "
                 f"{sample.latitude:.6f}, {sample.longitude:.6f} · ±{sample.accuracy_m:g} m"
             )
         else:
-            self.position.setText("No route samples reached by this cursor.")
+            self.position.setText("No location observations reached by this cursor.")
         self.preview.set_features(self.features)
         if self.browser:
             if self.map_allowed():
                 self.browser.set_route(self.features, fit=True)
             else:
                 self.stop_map()
+
+    def export_allowed(self):
+        return bool(
+            self.projection
+            and not self.private
+            and self.controller
+            and not self.controller.is_closed
+            and not self.controller.metrics_locked
+            and not self.controller.settings.privacy_masking
+        )
+
+    def export_gif(self):
+        if not self.export_allowed() or self._gif_job:
+            return
+        self.pause()
+        if (
+            QMessageBox.question(
+                self,
+                "Export private day replay",
+                "This GIF reveals the checked sources: app and website history, steps, device "
+                "activity, media titles and any precise GPS route. Anyone with the file can view "
+                "it. Export this day as an offline animation?",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        if not self.export_allowed():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export day replay", f"day-replay-{self.projection.day}.gif", "GIF (*.gif)"
+        )
+        if path:
+            self.start_gif_export(path if path.lower().endswith(".gif") else path + ".gif")
+
+    def start_gif_export(self, path):
+        if not self.export_allowed() or self._gif_job:
+            return
+        projection, cancelled = self.projection, Event()
+        self._gif_job = cancelled
+        self.gif_export.setEnabled(False)
+        self._set_gif_status("Exporting day timeline and selected statistics…")
+        if self._gif_pool is None:
+            self._gif_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="travel-gif")
+        future = self._gif_pool.submit(
+            export_day_gif, projection, path, allowed=lambda: not cancelled.is_set()
+        )
+
+        def finished(result):
+            error = ExportCancelled() if result.cancelled() else result.exception()
+            with suppress(RuntimeError):
+                self.gif_result.emit((cancelled, path, error))
+
+        future.add_done_callback(finished)
+
+    def _gif_finished(self, result):
+        token, path, error = result
+        if self._gif_job is not token:
+            return
+        self._gif_job = None
+        if not self.export_allowed():
+            return
+        self.gif_export.setEnabled(True)
+        if isinstance(error, ExportCancelled):
+            self._set_gif_status("GIF export cancelled.")
+        elif error:
+            self._set_gif_status(f"GIF export failed: {error}")
+        else:
+            self._set_gif_status(f"Day replay exported: {path}")
+
+    def cancel_export(self):
+        if self._gif_job:
+            self._gif_job.set()
+            self._gif_job = None
+        if self._gif_pool:
+            self._gif_pool.shutdown(wait=False, cancel_futures=True)
+            self._gif_pool = None
 
     def open_item(self, item):
         entry = item.data(Qt.ItemDataRole.UserRole)
@@ -411,7 +911,7 @@ class DayReplayPanel(QGroupBox):
             and not self.controller.metrics_locked
             and not self.controller.settings.privacy_masking
             and self.isVisible()
-            and not self.controller.network_requests_paused
+            and not self.controller.network_refresh_paused
         )
 
     def load_map(self):
@@ -426,20 +926,27 @@ class DayReplayPanel(QGroupBox):
         self.browser = MapBrowser(
             self, allowed=self.map_allowed, position=MapPosition(), features=[]
         )
-        self.browser.setMinimumHeight(330)
+        self.browser.setMinimumHeight(80)
         self.browser.set_route(self.features, fit=True)
         self.browser.status_changed.connect(self.map_status.setText)
         self.map_layout.addWidget(self.browser)
-        self.close_map.setEnabled(True)
+        self._show_online_map(True)
 
     def stop_map(self):
         if self.browser:
             self.browser.shutdown()
             self.browser.deleteLater()
             self.browser = None
-        self.close_map.setEnabled(False)
+        self._show_online_map(False)
+
+    def _show_online_map(self, online):
+        # The street map takes the overview's place, so the replay keeps its height.
+        self.preview.setVisible(not online)
+        self.online.setVisible(not online)
+        self.close_map.setVisible(online)
 
     def clear(self):
+        self.cancel_export()
         self.pause()
         self.stop_map()
         self.projection, self.cursor = None, None
@@ -447,16 +954,34 @@ class DayReplayPanel(QGroupBox):
         self.timeline_signature = None
         self.features = {"type": "FeatureCollection", "features": []}
         self.preview.set_features(self.features)
+        self.preview.set_extent()
+        self.day_timeline.clear()
+        self._set_gif_status("")
+        self.sources_popup.hide()
+        self.whole_day, self.day_rows = {}, ()
+        self.day_usage, self.day_events = (), {}
         for label in (
             self.stats,
+            self.top_usage,
+            self.stats_note,
             self.coverage,
             self.coverage_summary,
             self.daily_values,
             self.state,
             self.position,
+            self.now,
+            self.usage_values,
+            self.timeline_note,
         ):
             label.clear()
         self.timeline.clear()
+        self.timeline_detail.clear()
+        self.timeline_detail.hide()
+        self.details.setTabToolTip(RECORDS_TAB, "")
+        self.details.setTabText(2, "Day totals")
+        self.details.setCurrentIndex(0)
+        for note in (self.now_note, self.usage_note, self.daily_note):
+            note.clear()
         self.more.hide()
         self.scrub.setAccessibleDescription("")
         with QSignalBlocker(self.scrub):
@@ -470,6 +995,7 @@ class DayReplayPanel(QGroupBox):
             self.clear()
 
     def hideEvent(self, event):
+        self.cancel_export()
         self.pause()
         self.stop_map()
         super().hideEvent(event)

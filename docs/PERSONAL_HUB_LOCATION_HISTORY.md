@@ -1,13 +1,191 @@
 # Location recording and daily/weekly travel history
 
+## Large travel upload stability — December 31, 2026
+
+Companion **0.13.1 (35)** streams legacy folder discovery, snapshot preparation and
+publication instead of holding whole archives as JSON objects and byte arrays in the
+phone heap. A synthetic 49,000-point encrypted peer archive reproduced an out-of-memory
+failure in the previous reader; the streaming reader completes on the emulator. This
+does not establish the cause of every physical-phone crash without its crash report.
+
+Uploads verify the temporary file and the published bytes before reporting success.
+An incomplete temporary write leaves the previous published snapshot intact. Protection,
+profile, access and size errors have separate safe messages; phone originals remain.
+The legacy limit is still 50,000 records across categories, 64 MiB plaintext and 96 MiB
+per envelope, with a 256 MiB actual-read discovery budget. Over-capacity travel fails
+before peer-file reads. Larger archives need coordinated incremental-sync activation on
+all participating devices; installing the fix does not activate or migrate sync.
+
+Bounded staging uses the app's private cache. Plaintext staging is never written to
+the shared folder in protected mode, and protected metadata is accepted only after the
+whole authentication tag verifies. Normal completion/failure removes staging files;
+process termination can leave private cache files, cleaned after 24 hours on a later
+legacy upload or when Android clears the cache. Original recorder retention is unchanged.
+
+## Adaptive recording and recording health — December 30, 2026
+
+Companion **0.12.0 (33)** adds **Adaptive sampling (less often while stationary)**,
+enabled by default while travel recording is explicitly active. Detailed sampling remains
+five seconds when selected, otherwise ten seconds. Fixed-interval recording remains
+available by turning adaptive sampling off. Changes apply to the running service.
+
+After two minutes of precise GPS observations within an uncertainty-aware stationary
+area, requests slow to 60 seconds if Android successfully arms a significant-motion
+sensor, otherwise 30 seconds. Significant motion or displacement beyond the larger of
+25 metres and the two observations' combined accuracy restores detailed requests.
+Weak GPS restores detailed requests; network-provider switches do not establish movement
+or a stationary stop. Without a sensor trigger, departure detection waits for a subsequent
+fix. Invalid/out-of-order fixes cannot change the policy. Missing reception returns to
+detailed requests; stale-signal warnings allow for the selected interval rather than
+reporting normal stationary sampling as a failure. Android controls actual delivery and
+power use; battery savings and overnight behavior require a real-phone trial.
+
+The phone's **Recording health** shows the last saved time and age, original provider and
+accuracy, sample usage/remaining capacity, database size, phone free space, dropped queue
+samples in the active session, latest folder result and last successful travel publication.
+Publication timestamps advance only after a successful folder write containing travel;
+step-only/empty/failed uploads do not imply travel delivery or PC import. Deleting phone
+history or disconnecting the folder clears the travel-publication metadata.
+
+Local capacity is now **2,000,000 points**, sufficient for 90 days of continuous five-second
+sampling with timing tolerance. The existing 90-day age retention still expires old points,
+including untransferred history. Schema 2 adds ordered/pending indexes in place, preserving
+all existing payloads, IDs and acknowledgments. The recorder checks/prunes/counts at most
+once a minute under normal load, rather than scanning the full history for every fix.
+It stops with an explicit message at the sample cap, below 32 MiB phone free space or on a
+storage error; it never evicts in-retention queued points to make room. Disk checks are
+periodic and cannot guarantee writes against sudden external storage exhaustion.
+
+Shared-folder capacity remains **50,000 total records across all categories**, with the
+existing byte limits. Larger phone history is refused with a capacity-specific message
+before publication, without truncation or automatic deletion. Near-limit travel health
+warns about this separate limit. Existing encrypted travel export remains paged at 1,000
+observations per file. Export before explicitly deleting phone copies, or turn off travel
+sharing to publish other categories. Travel paging holds the location guard against
+concurrent pruning, and a deletion/share recheck precedes publication. Phone originals
+remain independent of the folder and PC copies.
+
+Recording still starts visibly, uses the existing notification and requires manual restart
+after reboot/termination. This update adds no background-location permission, boot receiver,
+Google SDK, provider account, geocoding or new transfer authority. Motion events are used
+only in memory while recording; stored/shared observations retain their exact timestamps,
+coordinates, provider and uncertainty. No missing route is reconstructed.
+
+## Reliable weak-signal recording — December 28, 2026
+
+Companion **0.11.4 (30)** removes the 50-metre collection cutoff. Fresh valid GPS
+observations retain their actual accuracy even when satellite reception is poor. Selected
+five/ten-second cadence, stationary recording, monotonic ordering, freshness checks,
+90-day/100,000-sample bounds and explicit foreground recording remain in place.
+
+**Use approximate network locations when GPS is unavailable** is enabled by default and
+can be turned off without stopping recording. Network-only startup saves available fixes
+immediately. Precise GPS observed within the last 30 seconds takes priority regardless
+of a network provider's claimed accuracy. After GPS loss, network observations cover the
+gap; a better network estimate can also cover weak GPS. Precise GPS recovery is saved
+immediately. Frequency/fallback changes apply to the running listener and queued fallback
+fixes respect the current opt-out. Android approximate-only permission can record using the
+network provider; Android may throttle its cadence. No location permission is broadened.
+
+The service shows whether a saved fix is GPS or approximate and its uncertainty. It reports
+30 seconds with no *fresh location*, rather than waiting indefinitely for a precise fix.
+Missing/stale fixes are not duplicated or manufactured. If all permitted providers are
+unavailable, a real gap remains. Raw provider, coordinates, timestamp and accuracy survive
+sync and exports unchanged. This cannot restore observations an earlier version discarded.
+
+Windows Travel history, Day Replay and GIF export show imprecise GPS/network observations
+as isolated gray points with accuracy labels. Only precise GPS forms route lines or adds
+connected distance; uncertain fixes are not road-snapped or joined into GPS/network spokes.
+Replay prefers fresh precise GPS, then the best recent approximate observation. Its current
+online-map marker includes an uncertainty circle. Approximate-only days can be replayed and
+exported; privacy masking/cancellation and data/network boundaries remain unchanged.
+No database or wire-schema migration is added. The December 26 GPS-only release notes below
+are historical and superseded by this behavior.
+
+
+## GPS cadence and daily replay — December 26, 2026
+
+Companion **0.10.4 (versionCode 25)** records satellite GPS only, requiring Android
+precise-location permission and GPS enabled. The five-second setting now saves precise
+fixes at that cadence even while stationary; turning it off selects ten seconds.
+Changes apply to the running service immediately. A half-second tolerance prevents
+slightly early callbacks from doubling the interval. There is no movement threshold or
+ten-minute stationary suppression. GPS fixes worse than 50 metres are skipped. Android,
+signal loss and battery restrictions can still delay fixes; after 30 seconds without a
+saved precise fix, the recording status shows the elapsed signal gap. No network centroid
+is substituted, and missing observations are never manufactured. Existing mock-provider
+observations remain marked; default desktop GPS-only projections omit mocked samples.
+
+Windows **Smoothed GPS**, road candidates and **Day Replay** select precise GPS only,
+including for old mixed-provider recordings. Raw samples and Recorded GPS stay unchanged.
+Replay's position marker uses that same selection and labels stale observations as gaps.
+Its offline viewport stays fixed across playback. **First GPS fix** skips the empty start
+of a day. The replay timezone selector changes the replay's local-day boundary without
+changing Hub settings or the original records' reporting timezone. Select **Asia/Taipei**
+for a Taipei day even when the phone records America/Chicago as its reporting zone.
+
+In **Logging → Daily overview → Day Replay**, choose the day and replay timezone, then
+**Export day replay as GIF…**. With selected statistics it exports the complete local day,
+including device/source lanes, usage, steps and media alongside precise GPS observations,
+up to 20,000 GPS observations and 160 palette-compressed 1280×980 frames. It can also export
+days without GPS. The standalone travel-only CLI below retains its 800×520 first-to-last
+GPS animation. See [Day Replay](PERSONAL_HUB_DAY_REPLAY_PLAN.md) for record/display bounds.
+A background worker keeps the UI responsive; masking, hiding, changed route selection or
+shutdown cancels unfinished output. Exported coordinates are private plaintext: confirmation
+and a destination are required. No tiles, geocoding or upload occurs. Session breaks and
+gaps over one minute stay open; the marker holds the last observation during gaps, labeled
+with its age. An incomplete/truncated day cannot be exported as complete. The resulting
+GIF is an observation replay, not proof of continuous tracking during historical gaps.
+
+For a read-only command-line export, run `python scripts/export_travel_day_gif.py` with
+`--database`, `--date YYYY-MM-DD`, `--timezone Asia/Taipei` and `--output day.gif`.
+An optional `--source` limits the phone identity. This opens SQLite in read-only/query-only
+mode and never starts Hub or migrates its database. Private exports remain outside Git.
+
+The dated sections below describe earlier releases; this section supersedes their
+network-fallback and stationary-suppression behavior. Install the new APK over the existing
+companion and start travel recording. Restart Windows Hub for its source changes; an older
+packaged executable requires the newly built executable. No database migration is added.
+Physical-phone cadence, screen-off battery behavior and reception still need device acceptance.
+
+## GPS and network-provider alternation — December 24, 2026
+
+Companion 0.10.3 (versionCode 24) prevents a network-provider estimate from displacing
+a precise satellite GPS observation received in the last two minutes, even when the
+network provider claims accuracy within 50 metres. The recorder tracks fresh GPS
+observations independently from saved movement, so stationary GPS still refreshes
+this preference. Network recording remains available when there is no recent GPS
+accurate to 50 metres or better, including approximate-only permission. Precise GPS
+promptly replaces a saved network fix without waiting for the normal interval.
+
+The desktop **Smoothed GPS** view, Day Replay and road-matching candidates omit network
+estimates within two minutes of precise GPS in the same connected recording segment.
+This also improves already saved mixed-provider history. Selection runs before display
+smoothing, preventing alternating network/GPS points from making real GPS look like
+an isolated spike. Existing pauses, local dates, coarse-fix barriers and gaps remain;
+removing network points cannot join GPS observations more than one minute apart in
+the default view. Network-only sections remain visible. Day Replay uses only revealed
+observations. The summary's approximate **GPS-preferred connected distance** uses
+the selected observations before coordinate smoothing, excluding those network detours.
+
+**Recorded GPS**, the exact sample table, stored records, full-history exports and
+sync retain every original observation and provider. Displayed-route GeoJSON exports
+follow the selected view. No history is deleted or rewritten, no Samsung-specific
+permission is needed, and no new provider or network request is added. Fully quit and
+reopen the source-based Windows Hub to load the desktop fix. Install the updated APK
+over the existing companion and resume travel recording for future collection.
+GPS multipath, signal loss and inaccurate provider uncertainty can still affect records;
+this correction addresses mixed-provider alternation rather than guaranteeing positions.
+
 ## Road matching and GPS smoothing — December 14, 2026
 
 Travel history opens in **Smoothed GPS**. An accuracy-weighted local display filter reduces
 small straight-section wiggles and uncertainty-sized stationary wobble, and replaces an
 isolated fast spike followed by an immediate return with an interpolated estimate. Sharp
 corners, endpoints, session/day boundaries and long gaps are preserved. **Recorded GPS**
-shows the original saved coordinates. The exact sample table, shared/exported source records
-and approximate connected distance continue to use the recorded observations.
+shows the original saved coordinates. The exact sample table and shared/exported source
+records continue to use the recorded observations. The December 24 GPS-preference update
+above changes the summary distance and the default view's provider selection.
 
 Choose **Snap to roads and paths…** to download OpenStreetMap highway/path geometry for
 the selected period. The confirmation explains the provider and data boundary. The fixed
@@ -85,29 +263,23 @@ Existing step histories, sources and pairings remain intact.
 For the current Windows source changes, quit Hub and reopen it using the repository's
 existing desktop shortcut, or run `python -m personal_hub.app` from the repository root.
 An older packaged executable does not acquire source changes automatically. Existing
-history is preserved; this update adds no database migration.
+history is preserved; schema 2 adds indexes through an in-place migration.
 
-Choose **Start travel recording** and grant location access. Precise access gives a more
-useful route; approximate access is also honored when a network location provider is
-available, with accuracy retained alongside each fix. Android's Location setting must be
-enabled. Recording starts only from the visible app, continues with its foreground service
+Choose **Start travel recording** and grant location access. Precise access enables GPS;
+approximate-only access can use the network provider when fallback is enabled. Recording starts only from the visible app, continues with its foreground service
 while the screen is off, and displays **Personal Hub is recording location** with a Pause
 action. The app's **Pause travel** also stops collection immediately. Notification permission
 can be enabled through the companion's notification button or Android settings; without it,
 Android may show the ongoing service only in its active-app controls.
 
-Default provider requests are about every ten seconds. The optional more-frequent setting
-requests about five seconds and takes effect on the next start. Movement must exceed five metres
-and the fixes' accuracy estimates; stationary heartbeats are saved about every ten minutes
-when fixes are available. The first usable fix is retained. Fixes older than thirty seconds,
-invalid coordinates and accuracy outside 0–10,000 metres are rejected. Provider updates,
-radio availability, indoors, battery restrictions and Android scheduling can produce gaps.
-No exact update cadence or continuous GPS coverage is promised. This is a travel diary,
-not a navigation or safety service. GPS sampling can increase battery use.
-During the two minutes after a saved fix accurate to 50 metres or better, fixes worse
-than both 50 metres and twice that accuracy are ignored. A subsequent fix accurate to
-50 metres or better immediately recovers from a coarse fix, without waiting for the
-normal sampling interval or movement threshold. Approximate-only recording remains available.
+Detailed requests use ten seconds, or five with **Detailed sampling**. Adaptive sampling
+slows stationary requests as described above; disable it for fixed-interval recording.
+Settings apply immediately. Valid fresh GPS fixes retain their actual accuracy, including
+values worse than 50 metres. Approximate network fallback is enabled by default; recent precise GPS takes
+priority, and turning fallback off restricts future collection to GPS. Signal loss,
+Android scheduling and battery policy can still create gaps. The status reports saved
+quality and missing observations using an interval-aware signal timeout. No continuous reception is promised.
+Higher-frequency recording uses more battery and storage.
 
 After a reboot, force-stop, or service termination, open the app and start recording again.
 No background-location permission, boot-start recorder, covert collection, reverse geocoding,
@@ -115,8 +287,9 @@ account, or AI is used. A new recording session receives its own ID so pausing c
 two trips with an invented line. Mock-provider fixes are marked in saved records and PC details.
 
 Phone data lives in a separate private Room database. It retains up to 90 days, pruned during
-collection and scheduled transfer checks, including untransferred readings. At 100,000 local
-samples, collection stops with a storage message rather than silently discarding queued data.
+collection and scheduled transfer checks, including untransferred readings. At 2,000,000 local
+samples or below 32 MiB free phone space, collection stops with a storage message rather
+than silently discarding queued data. The separate shared-folder record limit still applies.
 Use **Delete travel history from this phone** to stop recording and delete the entire local
 queue/history after confirmation. Phone deletion does not delete already delivered PC data
 or exported files. Clearing Android app storage/uninstalling also removes its local history.
@@ -199,7 +372,7 @@ and shutdown stop the renderer. Network gating is checked before map resource re
 Each weekday has a distinct color. Lines join saved fixes only within the same session/day,
 with gaps no greater than one minute and accuracy at most 50 metres. Large impossible
 jumps and dateline crossings break the line. Poor-accuracy fixes remain isolated points.
-The distance is an approximate sum of connected observed movements beyond accuracy jitter;
+The summary distance is an approximate sum of GPS-preferred connected observed movements beyond accuracy jitter;
 it is not a road distance, complete distance travelled or a reconstruction of missing paths.
 Recorded GPS lines join observations directly. Smoothed GPS and explicitly requested road
 matches are display estimates as described above. Older sparse recordings can appear as

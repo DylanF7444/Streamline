@@ -105,3 +105,14 @@ def test_invalid_phone_intervals_rejected(change):
         value["intervals"] = [span] * 1501
     with pytest.raises(ValidationError):
         PhoneUsage.model_validate(value)
+
+
+def test_phone_home_screens_stay_in_totals_but_not_in_sessions(hub):
+    value = record()
+    ingest(hub, value)
+    home = value.model_copy(update={"record_id": uuid4(), "app": "com.sec.android.app.launcher"})
+    ingest(hub, home)
+    result = device_timeline(hub, value.day, "America/New_York")
+    assert [item.identity for item in result.intervals] == ["org.reader"]
+    assert result.daily_totals == () and not result.partial
+    assert hub.phone_usage_repository.daily_totals(value.day)[0][2] == 7_200_000

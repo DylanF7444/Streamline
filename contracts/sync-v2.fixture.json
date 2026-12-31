@@ -1,0 +1,81 @@
+{
+  "description": "Synthetic S0 candidate; not a live profile or native task payload. Kotlin conformance pending.",
+  "batch": {
+    "profile_id": "synthetic-v2-profile",
+    "device_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "incarnation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "collection": "tasks",
+    "format": "personal-hub-sync-operations-v2",
+    "operations": [
+      {
+        "profile_id": "synthetic-v2-profile",
+        "device_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "incarnation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "collection": "tasks",
+        "sequence": 1,
+        "kind": "upsert",
+        "record_id": "task-one",
+        "updated_at": "2026-12-30T00:00:00Z",
+        "payload": {
+          "title": "Synthetic 日本語 / 😀"
+        },
+        "source_revision": null,
+        "parents": [],
+        "family_id": null
+      },
+      {
+        "profile_id": "synthetic-v2-profile",
+        "device_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "incarnation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "collection": "tasks",
+        "sequence": 2,
+        "kind": "delete",
+        "record_id": "task-one",
+        "updated_at": "2026-12-30T00:00:00Z",
+        "payload": null,
+        "source_revision": null,
+        "parents": [],
+        "family_id": null
+      },
+      {
+        "profile_id": "synthetic-v2-profile",
+        "device_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "incarnation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "collection": "tasks",
+        "sequence": 3,
+        "kind": "restore",
+        "record_id": "task-one",
+        "updated_at": "2026-12-30T00:00:00Z",
+        "payload": {
+          "title": "Restored synthetic task"
+        },
+        "source_revision": null,
+        "parents": [],
+        "family_id": null
+      }
+    ]
+  },
+  "canonical_batch": "{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"format\":\"personal-hub-sync-operations-v2\",\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"operations\":[{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"family_id\":null,\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"upsert\",\"parents\":[],\"payload\":{\"title\":\"Synthetic 日本語 / 😀\"},\"profile_id\":\"synthetic-v2-profile\",\"record_id\":\"task-one\",\"sequence\":1,\"source_revision\":null,\"updated_at\":\"2026-12-30T00:00:00Z\"},{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"family_id\":null,\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"delete\",\"parents\":[],\"payload\":null,\"profile_id\":\"synthetic-v2-profile\",\"record_id\":\"task-one\",\"sequence\":2,\"source_revision\":null,\"updated_at\":\"2026-12-30T00:00:00Z\"},{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"family_id\":null,\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"restore\",\"parents\":[],\"payload\":{\"title\":\"Restored synthetic task\"},\"profile_id\":\"synthetic-v2-profile\",\"record_id\":\"task-one\",\"sequence\":3,\"source_revision\":null,\"updated_at\":\"2026-12-30T00:00:00Z\"}],\"profile_id\":\"synthetic-v2-profile\"}",
+  "commit": {
+    "profile_id": "synthetic-v2-profile",
+    "device_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "incarnation_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "collection": "tasks",
+    "format": "personal-hub-sync-commit-v2",
+    "previous_commit_id": null,
+    "previous_sequence": 0,
+    "batches": [
+      {
+        "object_id": "cccccccccccccccccccccccccccccccc",
+        "first_sequence": 1,
+        "last_sequence": 3,
+        "operation_count": 3,
+        "byte_count": 1286,
+        "sha256": "c856d0f9091178203dc8d751ef383fc0d0b12268a78fbffb6bcef76efd68a09e"
+      }
+    ]
+  },
+  "plain_envelope": "{\"format\":\"personal-hub-sync-object-unencrypted-v2\",\"payload\":{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"format\":\"personal-hub-sync-operations-v2\",\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"operations\":[{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"family_id\":null,\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"upsert\",\"parents\":[],\"payload\":{\"title\":\"Synthetic 日本語 / 😀\"},\"profile_id\":\"synthetic-v2-profile\",\"record_id\":\"task-one\",\"sequence\":1,\"source_revision\":null,\"updated_at\":\"2026-12-30T00:00:00Z\"},{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"family_id\":null,\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"delete\",\"parents\":[],\"payload\":null,\"profile_id\":\"synthetic-v2-profile\",\"record_id\":\"task-one\",\"sequence\":2,\"source_revision\":null,\"updated_at\":\"2026-12-30T00:00:00Z\"},{\"collection\":\"tasks\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"family_id\":null,\"incarnation_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"kind\":\"restore\",\"parents\":[],\"payload\":{\"title\":\"Restored synthetic task\"},\"profile_id\":\"synthetic-v2-profile\",\"record_id\":\"task-one\",\"sequence\":3,\"source_revision\":null,\"updated_at\":\"2026-12-30T00:00:00Z\"}],\"profile_id\":\"synthetic-v2-profile\"}}",
+  "synthetic_passphrase": "synthetic fixture password",
+  "protected_envelope": "{\"cipher\":\"aes-256-gcm\",\"ciphertext\":\"k5ShbQvkDawh0Qr4EBvrX0tIze-g_iv-7ji5N6PooJqhg5fdNdd39JjglCznts8w8eTciDml56c8OCyOtVoyOvkuAhIvFDusw01m3yuOOBGL_JcDBuq-uGHkk4TKarw8_zNUva2j6QFHw88wsrvGB1oZ1rKKarLIp0PBVQXBAjhI6FioHy-baZYHqLphttBYjcQyThj2JQMNvcy3wNJqXMNIow8d4r9OyWmnBy344oVfVG-Pa5EmmfUJ5yCrfq2IzqOWlQKE1FC7ug3cUYTd4rXvdBkuL60lWXAoHnXbL9YLKfwJLRyoyrIpjzOuaJns57pommG55D0xyRG_tPKDEljRYQLd0706RlavogXR04FHFhW635LWDGohBMjesItUH2lC-ajIEUFSB3Suq-11vGfOf3lC1u4eFkCfuwo4ys20iXr-j3dRGdOtAYZ_RPWogmP3ifdkzdnTMQRxgfmqMCqSe5rEEs2XUKVaM8Um3c9AK0A9y_r40ihoYvT0kotJqXYLYglJsYFRBdCKvetElQYhB18HnmDRmts3NhSUE8trUFdd976BYhnAjRv-mSjz_T7fzzmuAFofef_PSagYwOnRYVbLlBYBxZY4Q0KptknJ8P1HTuFETY9l5eJBAaUIH5LJPL6dS-vTz0Bs_51BZgpMk5EaxVrNJIBDwTizfDd6-iPANIV9qOkxpY08k4iZr3m0nKAAIp5icktJv4yqoFm4cwpqoAT20JRHfSqkqFMc2iY0dugKkJ5oTBIWUpejzotbpVvixO3s34U82VlFR6XGWPVb31uW18XE7W4C9eCApBzlrk3DJzlqucY7Xjw--u5oEUfIsbkvyuRlUqoqRXufUqYulSpQUXluYoITIVq7YCfe8g0Kx2MS45-cPt9JHWhieEale61KdLLcncBeGlhfbskrkxG2hTFu1kDhPKTcaSBks_b1u0gd71YtSwg8O9IWJzyeNYQqLUPdsK-fXoF0CHZawqc3Qv3PMm2lLF1jGH6Cz3BP3dN8iWosct2LEWu3-84ERwHM3tWxCduDyIrXMU5KEwWjOVoC3-Y-kQnVyeUx10d3p_m0BjHs0cKkURsiz9j2Sg8ieY6S2kVAyFbs5TENF_SravfH4D7tjwTx0BsCA7_5n8O_Ir_7QT6pLl5_twr_YKasOB0tYJgwolEiZJHCU3wLYH7no0nidunkNt0spnYU4HE9GPEmf-DlJw81RhryvdPYwxajqq_R2qU_civutfaO_rWiQZHaGB3-2AIL1As91ho4D2zLTq-lBWp9Cp8lIgFAuRW86uvJhCbDaAoEnJPhoec4NI5W3myZnwjeU3V6YJvYfDxB0Zl4qtiBKohR9G9yK3bm7Y0utMiJvrE3t1nj5FQH7JLBk6E5cKMfn6uS6FKerZQL9oZ3IDWaF_IyDuRw4rIddd0QvSa_Bp_Zwr1Qs0Y8Ym5J_s7I5maMnwIRdaGCnemfQYLKxRoP4-pWXwJiIApi8ZOKx7abS1K7QAKvQ1E9VFHnkC_7Sez1I_iXTUc6Y6fM6asgwmV_ntwzdKr9FPze-vRdg6uRSNMI86v7OD3HFittlDQXwe2Jy4SPayANtBVp_Edhl50GkkIeIX2nud9YykrZAKyJN2FhMLhMnDEeXCVlr7M7t-R8BcVH\",\"format\":\"personal-hub-sync-object-bundle-v2\",\"kdf\":\"scrypt\",\"nonce\":\"AAECAwQFBgcICQoL\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw==\"}"
+}

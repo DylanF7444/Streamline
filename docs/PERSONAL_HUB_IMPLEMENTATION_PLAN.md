@@ -1,5 +1,86 @@
 # Personal Hub Application Implementation Plan
 
+December 31, 2026 sync revamp: the candidate now includes transactional native capture,
+durable exact-byte outboxes, native receive/receipts, paged bootstrap and sealed recovery,
+conflict/restoration review, explicit migration and retirement/rejoin, separate provider
+relay generations, desktop scheduling and Android supported-history exchange. Activation
+is explicit; the available PC and phone were activated on v2 on December 31 and
+their initial baseline, data acknowledgements and isolated recovery pass. FolderSync propagation of
+generated markers passed both directions and its Personal Hub pair now runs every
+15 minutes. See `PERSONAL_HUB_SYNC_V2_WORKLOG.md` for current verification and external
+acceptance limits, `PERSONAL_HUB_SYNC_REVAMP_PLAN.md` for scope, and
+`PERSONAL_HUB_SYNC_V2_ADR.md` for the historical S0 decisions. Candidate implementation
+does not establish second-PC or timed-soak acceptance. The physical in-place phone
+upgrade and preserved original data are recorded in the latest implementation status.
+
+December 30, 2026 adaptive travel update: Companion **0.12.0 (33)** adds adaptive
+five/ten-second moving and 30/60-second stationary requests, optional in-memory significant
+motion recovery, recording/storage/publication health and a 2,000,000-point local capacity.
+An in-place schema 2 index migration preserves history. Ninety-day expiry and explicit
+safe storage stops remain; shared-folder capacity stays at 50,000 total records with
+capacity-specific refusal. Manual start/restart and sharing authority are unchanged. See
+`PERSONAL_HUB_LOCATION_HISTORY.md` for sampling, retention and real-phone acceptance limits.
+
+December 30, 2026 sync capacity correction: merged shared history accepts 64 MiB of
+validated JSON and 96 MiB file envelopes on Windows and Companion 0.11.6 (32). Existing
+record/deletion caps, protection formats, sharing grants and per-record validation remain.
+Android profile discovery has a 256 MiB actual-byte budget; provider relay retains its
+separate 16/20 MiB bounds. All devices must update before exchanging larger files.
+No history is automatically removed or truncated. See `PERSONAL_HUB_DEVICE_SYNC.md`.
+
+December 28, 2026 sensor replay update: Companion **0.11.5 (31)** saves observed sensor
+step differences in approximately one-minute groups with actual event endpoints, alongside
+the existing daily totals. Durable timed checkpoints and an in-place Android schema 3
+migration preserve counter continuity and history. Replay already consumes these bounded
+metrics v2 intervals at their ends; batches/gaps are not interpolated and legacy or ambiguous
+timing stays daily-only. Existing shared-folder grants and source identity remain intact.
+See `PERSONAL_HUB_ANDROID_STEPS.md` for timing, upgrade and accuracy boundaries.
+
+December 28, 2026 weak-signal travel correction:
+
+Companion 0.11.4 (30) retains weak GPS fixes and uses labeled automatic network fallback
+at startup or after GPS loss. Five/ten-second cadence and consent remain; 50 metres is a
+precise-route threshold, not a collection gate. Windows review/replay/GIF exports retain
+uncertain observations as isolated gray points and show their accuracy without drawing
+provider-switch paths or counting them as precise distance. See
+`PERSONAL_HUB_LOCATION_HISTORY.md` for priority, retention and acceptance boundaries.
+
+December 28, 2026 icon repair: Companion 0.11.3 (29) supplies bounded, source-specific
+Android display labels with used-app icons through approved usage sharing. Windows Apps,
+History and Timeline honor these labels and local aliases without changing package IDs or
+daily revisions. Rebuilding the previously outdated registered native helper restores
+browser-cached website icon receipt. Existing permission, privacy, deletion and network
+boundaries remain intact. See `PERSONAL_HUB_IMPLEMENTATION_STATUS.md` for validation.
+
+December 27, 2026 native workspace refactor:
+
+The reviewed desktop drafts now guide shared native styling, Tracking/Logging buttons,
+global network pause/privacy controls, separate News, categorized Settings and Devices,
+Sync and Travel shortcuts. Existing controllers, saved routes/layouts, collection and
+privacy authority remain intact. Activity/Reflection, Sources and News use responsive
+list/detail views; imports review bounded validation results before applying valid rows.
+Companion 0.11.1 (27) adds feature navigation and light/dark palettes; extension 0.1.11
+updates the popup without permission/protocol changes. The current shared-folder-only
+phone setup takes precedence over legacy transport screens in the design reference.
+See `PERSONAL_HUB_UI_REFACTOR.md` for scope and validation evidence.
+
+December 27, 2026 replay update:
+
+Daily overview adds a visual day axis with separate device/source lanes, click/drag and
+keyboard scrubbing, current apps/websites/media per device, phone exact-interval replay,
+step-bucket counters and per-item cumulative usage. The selected-source offline GIF includes
+these statistics and the timeline, with optional GPS and explicit bounded display/coverage.
+Daily-only values remain unpositioned. Existing collection, privacy and sharing boundaries
+are unchanged; no Android update is required. See `PERSONAL_HUB_DAY_REPLAY_PLAN.md`.
+
+December 26, 2026 travel update:
+
+Companion 0.10.4 (25) records precise GPS at the selected five/ten-second cadence,
+including stationary fixes, with live setting changes and visible signal gaps. Windows
+GPS-only replay adds a local-day timezone selector, fixed viewport, first-fix navigation
+and bounded offline daily GIF export. Original records remain intact; no new migration
+or network scope is added. See `PERSONAL_HUB_LOCATION_HISTORY.md`.
+
 - **Status:** Current feature-development baseline complete for now; release evidence deferred while feature work continues
 - **Date:** September 2, 2026
 - **Working product name:** Personal Hub
@@ -9,6 +90,30 @@
 - **Acceptance evidence:** `docs/PERSONAL_HUB_IMPLEMENTATION_STATUS.md`
 
 ## Executive Decision
+
+December 24, 2026 travel correction: Companion 0.10.3 (24) prefers recent precise GPS
+observations over network estimates regardless of claimed network accuracy, retaining
+network-only fallback. Windows Smoothed GPS, Day Replay and road candidates filter
+competing network fixes in connected sections; the summary distance excludes those
+detours. Recorded GPS and stored/shared observations remain intact. See
+`PERSONAL_HUB_LOCATION_HISTORY.md` for boundaries and setup.
+
+December 24, 2026: schema 25 stores history-sync metadata without a duplicate rowid
+B-tree. Verified gzip backups, bounded restore and explicit worker-based storage
+optimization preserve history and deletion markers. Repeated paused-refresh and
+automatic-success audit events are sampled while explicit actions, failures and
+conflicts remain recorded. See `PERSONAL_HUB_STORAGE.md` for maintenance semantics.
+
+December 22, 2026: extension 0.1.10 looks up favicons for the actual visited page in
+Chromium's local cache. Approved usage sharing carries cached website and Android
+app pixels once per item per snapshot. Companion 0.10.2 (23) shows local app icons
+and supplies at most 128 used-app icons per folder upload. Windows Apps, exact
+History and Timeline use bounded derived caches, source filtering and initials
+fallback. No icon provider, new usage collection or database migration is added.
+Existing sharing, privacy, deletion and network gates apply. See the Screen time,
+Browser time and Android screen-time documents for setup and cache boundaries.
+
+December 21, 2026: Companion 0.10.1 (22) uses one app reporting timezone for steps, screen time, location and local review. Settings can change it without deleting history, replacing source identities or resetting the step counter. Saved records retain their original timezone. See `PERSONAL_HUB_ANDROID_SCREEN_TIME.md`.
 
 December 21, 2026: Companion 0.10.0 (21) retains bounded exact app intervals alongside
 daily totals and delivers them through approved usage sharing. Android review and Windows
@@ -935,6 +1040,7 @@ class FeedSubscription(BaseModel):
     exclude_terms: tuple[str, ...]
     digest_only: bool
 
+
 class FeedEntry(BaseModel):
     entry_id: str
     subscription_id: UUID
@@ -982,6 +1088,7 @@ class WatchObservation(BaseModel):
     fingerprint: str
     normalized_value: str | float | bool | None
     metadata: dict[str, str | float | bool | None]
+
 
 class AlertEvent(BaseModel):
     alert_id: UUID
@@ -1125,11 +1232,19 @@ event writes. The default role remains **This device only**.
 - The collector reads only its existing last-good, bounded Hub snapshots. It does not receive
   broader provider scopes or copy provider connection metadata. Refresh still follows the
   source's normal user selection, query, time window, rate limit, and retention controls.
-- One separate `collector-<device-id>.relay` shard is encrypted with the same passphrase-derived
+- One separate `provider.relay` shard is encrypted with the same passphrase-derived
   Scrypt/AES-256-GCM protection as local sync and is authenticated with a distinct format tag.
   In explicit no-passphrase mode it is schema-validated plaintext without authentication.
   It is atomically replaced on the collector's explicit **Sync now** action. The passphrase is
   never retained.
+- December 26, 2026: explicit collector promotion takes over that stable file on the next
+  permitted sync; former collectors follow it as consumers. Local role selection queues
+  durable takeover/release without folder access, clears old transfer/cache metadata and
+  rejects concurrent role changes during sync. Legacy per-device publications migrate only
+  after profile/protection/identity/bounds validation and retain one `.retired` copy per
+  device. Atomic publication precedes cleanup, so interrupted migration remains readable.
+  Upgrade every Windows peer; old versions cannot read the stable filename. Android and
+  history-shard formats are unchanged. See `PERSONAL_HUB_DEVICE_SYNC.md`.
 - The relay can include connected-calendar events from the most recently loaded query window,
   selected Gmail/Outlook/Slack summaries, retained RSS/Atom entries, and bounded watch history
   and alerts. The consumer applies these through its normal display repositories; Inbox alert
@@ -1161,13 +1276,16 @@ class CalendarSource(Protocol):
     async def status(self) -> SourceStatus: ...
     async def list_events(self, query: CalendarQuery) -> CalendarSnapshot: ...
 
+
 class MessageSource(Protocol):
     async def status(self) -> SourceStatus: ...
     async def list_summaries(self, query: MessageQuery) -> MessageSnapshot: ...
     async def get_body(self, message_id: str) -> MessageBody: ...
 
+
 class FeedSource(Protocol):
     async def fetch(self, subscription: FeedSubscription) -> FeedSnapshot: ...
+
 
 class WatchCollector(Protocol):
     async def collect(self, definition: WatchDefinition) -> WatchObservation: ...

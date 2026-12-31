@@ -11,7 +11,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from personal_hub.sync.contracts import SyncSnapshot
+from personal_hub.sync.contracts import SYNC_SNAPSHOT_MAX_BYTES, SyncSnapshot
 from personal_hub.sync.relay_contracts import (
     PROVIDER_RELAY_MAX_BYTES,
     ProviderRelaySnapshot,
@@ -19,7 +19,8 @@ from personal_hub.sync.relay_contracts import (
 
 SYNC_BUNDLE_FORMAT: Final[str] = "personal-hub-sync-bundle-v1"
 PROVIDER_RELAY_BUNDLE_FORMAT: Final[str] = "personal-hub-provider-relay-bundle-v1"
-SYNC_BUNDLE_MAX_BYTES: Final[int] = 20 * 1024 * 1024
+SYNC_BUNDLE_MAX_BYTES: Final[int] = 96 * 1024 * 1024
+PROVIDER_RELAY_BUNDLE_MAX_BYTES: Final[int] = 20 * 1024 * 1024
 MIN_PASSPHRASE_LENGTH: Final[int] = 12
 _PLAIN_SYNC_FORMAT: Final[str] = "personal-hub-sync-unencrypted-v1"
 _PLAIN_RELAY_FORMAT: Final[str] = "personal-hub-provider-relay-unencrypted-v1"
@@ -72,14 +73,16 @@ def validate_sync_passphrase(passphrase: str | None) -> None:
         _require_passphrase(passphrase)
 
 
-def _unencrypted_bundle(payload: bytes, format_tag: str) -> bytes:
+def _unencrypted_bundle(
+    payload: bytes, format_tag: str, *, max_bytes: int = SYNC_BUNDLE_MAX_BYTES
+) -> bytes:
     encoded = json.dumps(
         {"format": format_tag, "payload": json.loads(payload)},
         ensure_ascii=True,
         sort_keys=True,
         separators=(",", ":"),
     ).encode("ascii")
-    if len(encoded) > SYNC_BUNDLE_MAX_BYTES:
+    if len(encoded) > max_bytes:
         raise SyncBundleError("Unencrypted sync bundle is too large.")
     return encoded
 
@@ -118,7 +121,7 @@ def _plaintext(snapshot: SyncSnapshot) -> bytes:
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
-    if len(payload) > SYNC_BUNDLE_MAX_BYTES:
+    if len(payload) > SYNC_SNAPSHOT_MAX_BYTES:
         raise SyncBundleError("Sync snapshot is too large to publish.")
     return payload
 
@@ -193,7 +196,7 @@ def decrypt_snapshot(bundle: bytes, passphrase: str | None) -> SyncSnapshot:
         raise SyncPassphraseError(
             "Sync passphrase was rejected or the bundle was changed."
         ) from error
-    if len(plaintext) > SYNC_BUNDLE_MAX_BYTES:
+    if len(plaintext) > SYNC_SNAPSHOT_MAX_BYTES:
         raise SyncBundleError("Decrypted sync snapshot is too large.")
     try:
         return SyncSnapshot.model_validate_json(plaintext)
@@ -211,10 +214,12 @@ def encrypt_provider_relay(snapshot: ProviderRelaySnapshot, passphrase: str | No
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
-    if len(payload) > min(PROVIDER_RELAY_MAX_BYTES, SYNC_BUNDLE_MAX_BYTES):
+    if len(payload) > PROVIDER_RELAY_MAX_BYTES:
         raise SyncBundleError("Provider relay snapshot is too large to publish.")
     if passphrase is None:
-        return _unencrypted_bundle(payload, _PLAIN_RELAY_FORMAT)
+        return _unencrypted_bundle(
+            payload, _PLAIN_RELAY_FORMAT, max_bytes=PROVIDER_RELAY_BUNDLE_MAX_BYTES
+        )
     salt = os.urandom(_SALT_BYTES)
     nonce = os.urandom(_NONCE_BYTES)
     aad = PROVIDER_RELAY_BUNDLE_FORMAT.encode("ascii")
@@ -229,14 +234,14 @@ def encrypt_provider_relay(snapshot: ProviderRelaySnapshot, passphrase: str | No
         "ciphertext": _encode(ciphertext),
     }
     encoded = json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode("ascii")
-    if len(encoded) > SYNC_BUNDLE_MAX_BYTES:
+    if len(encoded) > PROVIDER_RELAY_BUNDLE_MAX_BYTES:
         raise SyncBundleError("Encrypted provider relay snapshot is too large.")
     return encoded
 
 
 def decrypt_provider_relay(bundle: bytes, passphrase: str | None) -> ProviderRelaySnapshot:
     """Decode one provider relay envelope in the explicitly selected mode."""
-    if not isinstance(bundle, bytes) or not 1 <= len(bundle) <= SYNC_BUNDLE_MAX_BYTES:
+    if not isinstance(bundle, bytes) or not 1 <= len(bundle) <= PROVIDER_RELAY_BUNDLE_MAX_BYTES:
         raise SyncBundleError("Provider relay bundle size is invalid.")
     try:
         envelope = json.loads(bundle.decode("ascii"))
@@ -244,7 +249,7 @@ def decrypt_provider_relay(bundle: bytes, passphrase: str | None) -> ProviderRel
         raise SyncBundleError("Provider relay bundle is not valid.") from error
     if passphrase is None:
         payload = _unencrypted_payload(envelope, _PLAIN_RELAY_FORMAT)
-        if len(payload) > min(PROVIDER_RELAY_MAX_BYTES, SYNC_BUNDLE_MAX_BYTES):
+        if len(payload) > PROVIDER_RELAY_MAX_BYTES:
             raise SyncBundleError("Unencrypted provider relay snapshot is too large.")
         try:
             return ProviderRelaySnapshot.model_validate_json(payload)
@@ -283,7 +288,7 @@ def decrypt_provider_relay(bundle: bytes, passphrase: str | None) -> ProviderRel
         raise SyncPassphraseError(
             "Sync passphrase was rejected or the provider relay bundle was changed."
         ) from error
-    if len(plaintext) > min(PROVIDER_RELAY_MAX_BYTES, SYNC_BUNDLE_MAX_BYTES):
+    if len(plaintext) > PROVIDER_RELAY_MAX_BYTES:
         raise SyncBundleError("Decrypted provider relay snapshot is too large.")
     try:
         return ProviderRelaySnapshot.model_validate_json(plaintext)
@@ -294,6 +299,7 @@ def decrypt_provider_relay(bundle: bytes, passphrase: str | None) -> ProviderRel
 __all__ = [
     "MIN_PASSPHRASE_LENGTH",
     "PROVIDER_RELAY_BUNDLE_FORMAT",
+    "PROVIDER_RELAY_BUNDLE_MAX_BYTES",
     "SYNC_BUNDLE_FORMAT",
     "SYNC_BUNDLE_MAX_BYTES",
     "SyncBundleError",

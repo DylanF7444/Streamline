@@ -91,3 +91,36 @@ def test_remove_peer_retains_reconnect_control(qtbot, qapp, tmp_path, monkeypatc
             assert hub.settings_repository.get(REMOVED_PREFIX + peer) is True
         finally:
             coordinator.shutdown()
+
+
+def test_hide_device_keeps_history_and_imports(qtbot, qapp, tmp_path):
+    with build_hub_container(HubSettings(data_dir=tmp_path / "hub")) as container:
+        hub = container.controller
+        peer = "b" * 32
+        hub.settings_repository.set(REMOVED_PREFIX + peer, False)
+        hub.metrics_repository.enroll(
+            MetricSource(source_id="phone", name="Phone", metric_ids=("steps",))
+        )
+        window = create_main_window(close_to_tray=False)
+        qtbot.addWidget(window)
+        coordinator = HubDesktopCoordinator(container, window, qapp)
+        try:
+            manager = coordinator.device_sync_coordinator.devices
+            assert not manager.hide_button.isEnabled()  # This PC stays listed.
+            for identity in (peer, "phone"):
+                manager.devices.setCurrentIndex(manager.devices.findData(identity))
+                manager.hide_button.click()
+                assert manager.devices.findData(identity) == -1
+            assert manager.devices.count() == 1
+            assert hub.settings_repository.get(REMOVED_PREFIX + peer) is False
+            assert hub.metrics_repository.source("phone").revoked is False
+            manager.show_hidden.setChecked(True)
+            assert manager.devices.count() == 3
+            manager.devices.setCurrentIndex(manager.devices.findData(peer))
+            assert manager.hide_button.text() == "Show in this list"
+            manager.hide_button.click()
+            manager.show_hidden.setChecked(False)
+            assert manager.devices.findData(peer) >= 0
+            assert manager.devices.findData("phone") == -1
+        finally:
+            coordinator.shutdown()

@@ -21,6 +21,7 @@ class Observation:
 
 class WindowsObserver:
     supported = sys.platform == "win32"
+    hook = None
 
     def __init__(self):
         if not self.supported:
@@ -45,6 +46,45 @@ class WindowsObserver:
             wintypes.LPWSTR,
             ctypes.POINTER(wintypes.DWORD),
         ]
+
+    def watch(self, changed):
+        """Call ``changed()`` when Windows reports a new foreground window.
+
+        The out-of-context callback runs on this thread's message loop. It carries no
+        window details here; the caller samples identity through the same bounded path.
+        """
+        if not self.supported or self.hook:
+            return
+        callback_type = ctypes.WINFUNCTYPE(
+            None,
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.HWND,
+            wintypes.LONG,
+            wintypes.LONG,
+            wintypes.DWORD,
+            wintypes.DWORD,
+        )
+        self.user.SetWinEventHook.argtypes = [
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HMODULE,
+            callback_type,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+        ]
+        self.user.SetWinEventHook.restype = wintypes.HANDLE
+        self.user.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+        # Windows keeps only a raw pointer, so the callback must outlive the hook.
+        self.callback = callback_type(lambda *_: changed())
+        foreground = 0x0003  # EVENT_SYSTEM_FOREGROUND, delivered out of context (0)
+        self.hook = self.user.SetWinEventHook(foreground, foreground, None, self.callback, 0, 0, 0)
+
+    def unwatch(self):
+        if self.hook:
+            self.user.UnhookWinEvent(self.hook)
+        self.hook = self.callback = None
 
     def sample(self):
         if not self.supported:

@@ -5,6 +5,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -24,7 +25,7 @@ from personal_hub.storage.secrets import DeterministicTestCipher, HubSecretVault
 from personal_hub.sync.automation import SyncAutomation
 from personal_hub.sync.crypto import decrypt_snapshot, encrypt_snapshot
 from personal_hub.sync.history import identity
-from personal_hub.sync.service import FileSyncEngine, SyncError
+from personal_hub.sync.service import FileSyncEngine, SyncError, merge_snapshots
 
 STAMP = datetime(2026, 11, 30, 12, tzinfo=UTC)
 DAY = STAMP.date()
@@ -86,6 +87,82 @@ def exchange(a, b):
     a.sync_now(PASSWORD)
     b.sync_now(PASSWORD)
     a.sync_now(PASSWORD)
+
+
+def test_equal_revision_phone_intervals_accept_equivalent_utc_formats():
+    from personal_hub.sync.contracts import SyncRecord, SyncSnapshot
+
+    usage = PhoneUsage(
+        record_id=uuid4(),
+        day=DAY,
+        timezone="UTC",
+        app="org.example.reader",
+        duration_millis=60_000,
+        revision=1,
+        intervals=({"start": "2026-11-30T12:00:00Z", "end": "2026-11-30T12:01:00Z"},),
+    )
+    first = usage.model_dump(mode="json")
+    second = json.loads(json.dumps(first).replace("Z", "+00:00"))
+    key = identity("phone_usage", ("phone", str(usage.record_id)))
+    records = (
+        SyncRecord(
+            collection="phone_usage",
+            record_id=key,
+            updated_at=STAMP,
+            payload={"origin": "phone", "source_id": "phone", "data": data},
+        )
+        for data in (first, second)
+    )
+    left, right = (
+        SyncSnapshot(profile_id="profile", device_id=device, generated_at=STAMP, records=(record,))
+        for device, record in zip(("a" * 32, "b" * 32), records, strict=True)
+    )
+    merged, _ = merge_snapshots((left, right), profile_id="profile", device_id="a" * 32)
+    assert len(merged.records) == 1
+    assert PhoneUsage.model_validate(merged.records[0].payload["data"]) == usage
+    changed = right.records[0].model_copy(
+        update={
+            "payload": {
+                **right.records[0].payload,
+                "data": {**second, "duration_millis": 120_000},
+            }
+        }
+    )
+    conflicting = right.model_copy(update={"records": (changed,)})
+    with pytest.raises(ValueError, match="revision conflict"):
+        merge_snapshots((left, conflicting), profile_id="profile", device_id="a" * 32)
+
+
+def test_step_source_timezone_change_syncs_without_erasing_earlier_reports(peers):
+    a, b = (peer.controller for peer in peers)
+    share(a, b)
+    phone(a)
+    a.metrics_repository.ingest(measurement())
+    exchange(a, b)
+
+    chicago_day = DAY + timedelta(days=1)
+    chicago_start = datetime(2026, 12, 1, 0, tzinfo=ZoneInfo("America/Chicago"))
+    chicago_report = Measurement(
+        record_id=f"steps:America/Chicago:{chicago_day}",
+        metric_id="steps",
+        revision=1,
+        value=200,
+        unit="count",
+        start=chicago_start,
+        end=chicago_start + timedelta(days=1),
+        timezone="America/Chicago",
+        reporting_date=chicago_day,
+    )
+    a.metrics_repository.ingest(MeasurementBatch(source_id="phone", records=(chicago_report,)))
+    exchange(a, b)
+
+    assert b.metrics_repository.source("phone").reporting_timezone == "America/Chicago"
+    assert {
+        (record.reporting_date, record.timezone) for _, record in b.metrics_repository.records()
+    } == {
+        (DAY, "UTC"),
+        (chicago_day, "America/Chicago"),
+    }
 
 
 def test_replay_keeps_peer_usage_origins_and_revisioned_buckets(peers):

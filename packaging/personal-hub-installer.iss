@@ -2,6 +2,9 @@
 #define MyAppVersion "0.1.0"
 #define MyAppExeName "PersonalHub.exe"
 #define MyAppId "{A42B9C7D-8D03-4F7E-AD72-30DBE72F62A1}"
+#ifndef HubBuildDirectory
+  #define HubBuildDirectory "..\dist"
+#endif
 
 [Setup]
 AppId={{#MyAppId}
@@ -26,8 +29,8 @@ RestartApplications=no
 Name: "startup"; Description: "Start Personal Hub when I sign in"; Flags: unchecked
 
 [Files]
-Source: "..\dist\PersonalHub.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\PersonalHubBrowserHost.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#HubBuildDirectory}\PersonalHub.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#HubBuildDirectory}\PersonalHubBrowserHost.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "PersonalHub.Desktop"

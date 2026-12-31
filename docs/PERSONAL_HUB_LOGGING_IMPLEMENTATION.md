@@ -87,7 +87,7 @@ Descriptions and titles are at most 240 characters; notes and reflection bodies 
 references in a reflection are bounded to 100. Duration is optional integer minutes. All
 stored timestamps are UTC; reflection display dates and Activity grouping retain their
 separate local-date semantics. Search is parameterized, literal, and result-bounded.
-Encrypted snapshots retain the existing 16 MiB bound; an oversized sync fails safely rather
+Shared-history snapshots have a 64 MiB plaintext/96 MiB file bound; an oversized sync fails safely rather
 than truncating or deleting history. Local backup and explicit export preserve the full log.
 Use a Logging-capable build on every participating sync device; older builds reject the new
 collections rather than silently discarding them.

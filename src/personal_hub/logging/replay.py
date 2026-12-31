@@ -7,13 +7,15 @@ temporal/privacy contract and implement the same cursor interface for future met
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Literal, Protocol
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, literal, select
 
-from personal_hub.location_history.routes import route_features
+from personal_hub.location_history.routes import latest_location, review_route_features
 from personal_hub.logging.contracts import LogFilter
 from personal_hub.screen_time.repository import bounds
 from personal_hub.storage.database import (
@@ -113,6 +115,7 @@ class UsageStatProvider:
         self.model = HubBrowserTimeRow if sites else HubScreenTimeRow
         self.collection = "site_usage" if sites else "app_usage"
         self.device_id = device_id
+        self._count = None
         self.definition = StatDefinition(
             f"{self.collection}:{device_id}",
             "Website time" if sites else "App time",
@@ -128,12 +131,13 @@ class UsageStatProvider:
 
     def query(self):
         model = self.model
-        ownership = usage_ownership(self.collection, active_only=True)
+        ownership = usage_ownership(self.collection)
         origin = func.coalesce(ownership.c.origin, literal(self.hub.sync_service.device_id()))
         return (
             select(model, origin.label("origin"))
             .outerjoin(ownership, ownership.c.session_id == model.session_id)
             .where(
+                func.coalesce(ownership.c.deleted, False).is_(False),
                 model.end > self.lower.replace(tzinfo=None),
                 model.start < self.upper.replace(tzinfo=None),
                 origin == self.device_id,
@@ -141,8 +145,14 @@ class UsageStatProvider:
         )
 
     def count(self):
-        with self.hub.database.session() as session:
-            return session.scalar(select(func.count()).select_from(self.query().subquery()))
+        # One projection asks twice (coverage, then timeline budgets); each query
+        # materializes the day's ownership metadata, so reuse the first answer.
+        if self._count is None:
+            with self.hub.database.session() as session:
+                self._count = session.scalar(
+                    select(func.count()).select_from(self.query().subquery())
+                )
+        return self._count
 
     def through(self, cursor):
         cursor = min(self.upper, max(self.lower, utc(cursor)))
@@ -217,6 +227,28 @@ class DailyStatProvider:
 
 
 @dataclass(frozen=True)
+class IntervalStatProvider:
+    """Immutable interval snapshot for offline animation, without live repository reads."""
+
+    definition: StatDefinition
+    records: tuple[ReplayItem, ...]
+
+    def through(self, cursor):
+        cursor = utc(cursor)
+        if self.definition.coverage != "Recorded":
+            return None
+        return round(
+            sum(max(0, (min(cursor, r.end) - r.start).total_seconds()) for r in self.records)
+        )
+
+    def items(self, limit):
+        return self.records[:limit]
+
+    def count(self):
+        return len(self.records)
+
+
+@dataclass(frozen=True)
 class ReplayRoute:
     source_id: str
     source_label: str
@@ -236,6 +268,67 @@ class DayReplay:
     coverage: tuple[Coverage, ...]
     providers: tuple[StatProvider, ...]
     routes: tuple[ReplayRoute, ...]
+    timeline_items: tuple[ReplayItem, ...] | None = None
+    timeline_partial: bool = False
+    device_names: tuple[tuple[str, str], ...] = ()
+
+    def device_label(self, identifier):
+        return dict(self.device_names).get(
+            identifier, f"Device {identifier[:12]}" if identifier else "Unattributed"
+        )
+
+    @property
+    def timed_items(self):
+        return self.items if self.timeline_items is None else self.timeline_items
+
+    def active_at(self, cursor):
+        cursor = min(self.upper, max(self.lower, utc(cursor)))
+        return tuple(
+            r
+            for r in self.timed_items
+            if r.kind in {"app_usage", "site_usage", "phone_usage", "playback"}
+            and r.end is not None
+            and r.start <= cursor < r.end
+        )
+
+    def usage_through(self, cursor):
+        cursor = min(self.upper, max(self.lower, utc(cursor)))
+        totals = {}
+        for r in self.timed_items:
+            if r.kind not in {"app_usage", "site_usage", "phone_usage"} or r.end is None:
+                continue
+            seconds = max(0, (min(cursor, r.end) - r.start).total_seconds())
+            if seconds:
+                key = r.kind, r.device_id, r.label
+                totals[key] = totals.get(key, 0) + seconds
+        return tuple(
+            sorted(totals.items(), key=lambda row: (-row[1], row[0][0], row[0][1] or "", row[0][2]))
+        )
+
+    def export_snapshot(self):
+        if self.timeline_partial:
+            raise ValueError(
+                "Day timeline is truncated; reduce the selected sources before exporting"
+            )
+        return replace(
+            self,
+            providers=tuple(
+                IntervalStatProvider(
+                    p.definition,
+                    tuple(
+                        r
+                        for r in self.timed_items
+                        if r.source_id == p.definition.source_id
+                        and r.device_id == p.definition.device_id
+                        and r.end is not None
+                    ),
+                )
+                if p.definition.source_id in {"app_usage", "site_usage", "phone_usage", "playback"}
+                and p.definition.aggregation == "interval_overlap"
+                else p
+                for p in self.providers
+            ),
+        )
 
     def stats_through(self, cursor):
         cursor = min(self.upper, max(self.lower, utc(cursor)))
@@ -248,22 +341,25 @@ class DayReplay:
             revealed = route.records[
                 : bisect_right(route.records, cursor, key=lambda r: r.recorded_at)
             ]
-            shaped, _ = route_features(revealed, self.timezone, smooth=True)
+            shaped, _ = review_route_features(revealed, self.timezone)
             for feature in shaped["features"]:
                 feature["properties"]["source"] = route.source_id
             features.extend(shaped["features"])
-            if revealed:
-                point = revealed[-1]
+            point = latest_location(revealed, at=cursor)
+            if point is not None:
                 key = (point.recorded_at, route.source_id, str(point.record_id))
                 if latest is None or key > latest[0]:
                     latest = (key, point, route.source_label)
         return {"type": "FeatureCollection", "features": features}, latest
 
 
-def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_providers=()):
+def build_day_replay(
+    hub, day: date, *, visible_sources=None, limit=200, extra_providers=(), timezone=None
+):
     if not 1 <= limit <= 10_000:
         raise ValueError("replay detail limit must be 1–10000")
-    timezone = hub.settings.default_timezone
+    timezone = timezone or hub.settings.default_timezone
+    ZoneInfo(timezone)
     lower, upper = bounds(day, day, timezone)
     selected = None if visible_sources is None else frozenset(visible_sources)
 
@@ -271,6 +367,7 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
         return selected is None or source in selected
 
     items, coverage, values, providers, routes = [], [], [], [], []
+    activity_count = 0
     total = 0
     local_device = hub.sync_service.device_id()
     if enabled("playback"):
@@ -349,9 +446,10 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
             )
 
     if enabled("activity"):
-        options = LogFilter(start=day, end=day, timezone=timezone, limit=limit)
+        options = LogFilter(start=day, end=day, timezone=timezone, limit=max(1000, limit))
         facts = hub.activity_repository.summary(options)
         count = facts["task_completion"] + facts["manual"]
+        activity_count = count
         total += count
         for entry in hub.activity_repository.list(options, chronological=True):
             detail = (
@@ -484,6 +582,15 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
             )
 
     if enabled("phone_usage"):
+        from personal_hub.logging.phone_replay import PhoneUsageStatProvider
+
+        for source in sources.values():
+            provider = PhoneUsageStatProvider(hub, day, timezone, source)
+            count = provider.count()
+            if count:
+                providers.append(provider)
+                items.extend(provider.items(limit))
+                total += count
         phone_records = hub.phone_usage_repository.records(day, day, limit=10_000)
         for source_id, record in phone_records:
             if source_id in sources:
@@ -520,7 +627,7 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
                 "Phone app use",
                 None,
                 "Recorded" if phone_records else "No records",
-                "Daily source-date totals only; no exact-time phone playback. Receipt and device sharing retain separate opt-ins.",
+                "Recorded phone intervals appear on the timeline. Daily source-date totals remain separate; additional time is never positioned by inference. Receipt and sharing retain separate opt-ins.",
             )
         )
         for source_id, source in sources.items():
@@ -694,6 +801,57 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
             items.extend(provider.items(limit))
             total += provider.count()
     items.sort(key=lambda item: (item.start, item.source_id, item.device_id or "", item.item_id))
+    # Independent of the paginated detail list. Fair budgets ensure a busy source
+    # cannot hide another device or kind. The explicit cap also bounds GIF memory.
+    timed_providers = [p for p in providers if p.definition.aggregation != "daily_only"]
+    counts = [p.count() for p in timed_providers]
+    budgets = [0] * len(counts)
+    remaining = 10_000
+    pending = [i for i, count in enumerate(counts) if count]
+    while remaining and pending:
+        share = max(1, remaining // len(pending))
+        for i in pending:
+            take = min(counts[i] - budgets[i], share, remaining)
+            budgets[i] += take
+            remaining -= take
+        pending = [i for i in pending if budgets[i] < counts[i]]
+    timed = [
+        r
+        for p, budget in zip(timed_providers, budgets, strict=True)
+        if budget
+        for r in p.items(budget)
+    ]
+    # Activity and scheduled facts are already bounded by their native detail query.
+    other = [r for r in items if r.kind in {"activity", "calendar"}]
+    timed.extend(other[:1000])
+    timed.sort(key=lambda r: (r.start, r.source_id, r.device_id or "", r.item_id))
+    partial = any(b < c for b, c in zip(budgets, counts, strict=True)) or len(other) > 1000
+    partial |= any(c.source_id == "calendar" and c.state == "Incomplete" for c in coverage)
+    partial |= activity_count > 1000
+    from personal_hub.devices import device_name
+
+    identities = {r.device_id for r in timed if r.device_id}
+    identities.update(p.definition.device_id for p in providers if p.definition.device_id)
+    names = tuple(
+        (
+            identity,
+            device_name(
+                hub.settings_repository,
+                identity,
+                sources[identity].name
+                if identity in sources
+                else "This PC"
+                if identity == local_device
+                else f"Device {identity[:12]}",
+            ),
+        )
+        for identity in sorted(identities)
+    )
+    duplicate_names = Counter(name.casefold() for _, name in names)
+    names = tuple(
+        (identity, f"{name} · ID {identity[:12]}" if duplicate_names[name.casefold()] > 1 else name)
+        for identity, name in names
+    )
     return DayReplay(
         day,
         timezone,
@@ -705,4 +863,7 @@ def build_day_replay(hub, day: date, *, visible_sources=None, limit=200, extra_p
         tuple(coverage),
         tuple(providers),
         tuple(routes),
+        tuple(timed),
+        partial,
+        names,
     )

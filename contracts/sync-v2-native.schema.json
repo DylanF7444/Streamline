@@ -1,0 +1,833 @@
+{
+  "metric_definitions": {
+    "additionalProperties": false,
+    "properties": {
+      "metric_id": {
+        "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+        "title": "Metric Id",
+        "type": "string"
+      },
+      "name": {
+        "maxLength": 120,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+      },
+      "unit": {
+        "maxLength": 32,
+        "minLength": 1,
+        "title": "Unit",
+        "type": "string"
+      },
+      "kind": {
+        "default": "point",
+        "enum": [
+          "point",
+          "interval",
+          "session"
+        ],
+        "title": "Kind",
+        "type": "string"
+      },
+      "aggregation": {
+        "default": "latest",
+        "enum": [
+          "sum",
+          "latest",
+          "min",
+          "max",
+          "mean",
+          "duration"
+        ],
+        "title": "Aggregation",
+        "type": "string"
+      }
+    },
+    "required": [
+      "metric_id",
+      "name",
+      "unit"
+    ],
+    "title": "MetricDefinition",
+    "type": "object"
+  },
+  "metric_sources": {
+    "additionalProperties": false,
+    "properties": {
+      "source_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Source Id",
+        "type": "string"
+      },
+      "name": {
+        "maxLength": 120,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+      },
+      "metric_ids": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 64,
+        "minItems": 1,
+        "title": "Metric Ids",
+        "type": "array"
+      },
+      "reporting_timezone": {
+        "anyOf": [
+          {
+            "maxLength": 100,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Reporting Timezone"
+      }
+    },
+    "required": [
+      "source_id",
+      "name",
+      "metric_ids"
+    ],
+    "title": "HistorySource",
+    "type": "object"
+  },
+  "measurements": {
+    "$defs": {
+      "StepBucket": {
+        "additionalProperties": false,
+        "description": "A source-supplied interval total; revision belongs to its owning day report.",
+        "properties": {
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "count": {
+            "maximum": 10000000,
+            "minimum": 0,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "count"
+        ],
+        "title": "StepBucket",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "record_id": {
+        "maxLength": 256,
+        "minLength": 1,
+        "title": "Record Id",
+        "type": "string"
+      },
+      "metric_id": {
+        "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+        "title": "Metric Id",
+        "type": "string"
+      },
+      "revision": {
+        "maximum": 9007199254740991,
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "value": {
+        "anyOf": [
+          {
+            "maximum": 1000000000000000.0,
+            "minimum": -1000000000000000.0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Value"
+      },
+      "unit": {
+        "maxLength": 32,
+        "minLength": 1,
+        "title": "Unit",
+        "type": "string"
+      },
+      "start": {
+        "format": "date-time",
+        "title": "Start",
+        "type": "string"
+      },
+      "end": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "End"
+      },
+      "timezone": {
+        "default": "UTC",
+        "maxLength": 100,
+        "title": "Timezone",
+        "type": "string"
+      },
+      "reporting_date": {
+        "anyOf": [
+          {
+            "format": "date",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Reporting Date"
+      },
+      "step_buckets": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/StepBucket"
+        },
+        "maxItems": 1500,
+        "title": "Step Buckets",
+        "type": "array"
+      }
+    },
+    "required": [
+      "record_id",
+      "metric_id",
+      "revision",
+      "unit",
+      "start"
+    ],
+    "title": "Measurement",
+    "type": "object"
+  },
+  "locations": {
+    "additionalProperties": false,
+    "properties": {
+      "record_id": {
+        "format": "uuid",
+        "title": "Record Id",
+        "type": "string"
+      },
+      "session_id": {
+        "format": "uuid",
+        "title": "Session Id",
+        "type": "string"
+      },
+      "recorded_at": {
+        "format": "date-time",
+        "title": "Recorded At",
+        "type": "string"
+      },
+      "latitude": {
+        "maximum": 90.0,
+        "minimum": -90.0,
+        "title": "Latitude",
+        "type": "number"
+      },
+      "longitude": {
+        "maximum": 180.0,
+        "minimum": -180.0,
+        "title": "Longitude",
+        "type": "number"
+      },
+      "accuracy_m": {
+        "maximum": 10000.0,
+        "minimum": 0.0,
+        "title": "Accuracy M",
+        "type": "number"
+      },
+      "timezone": {
+        "maxLength": 100,
+        "minLength": 1,
+        "title": "Timezone",
+        "type": "string"
+      },
+      "provider": {
+        "default": "gps",
+        "enum": [
+          "gps",
+          "network",
+          "fused"
+        ],
+        "title": "Provider",
+        "type": "string"
+      },
+      "mocked": {
+        "default": false,
+        "title": "Mocked",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "record_id",
+      "session_id",
+      "recorded_at",
+      "latitude",
+      "longitude",
+      "accuracy_m",
+      "timezone"
+    ],
+    "title": "LocationSample",
+    "type": "object"
+  },
+  "app_usage": {
+    "additionalProperties": false,
+    "properties": {
+      "session_id": {
+        "format": "uuid",
+        "title": "Session Id",
+        "type": "string"
+      },
+      "device": {
+        "const": "This PC",
+        "default": "This PC",
+        "title": "Device",
+        "type": "string"
+      },
+      "source": {
+        "const": "windows-foreground",
+        "default": "windows-foreground",
+        "title": "Source",
+        "type": "string"
+      },
+      "app": {
+        "maxLength": 160,
+        "minLength": 1,
+        "title": "App",
+        "type": "string"
+      },
+      "start": {
+        "format": "date-time",
+        "title": "Start",
+        "type": "string"
+      },
+      "end": {
+        "format": "date-time",
+        "title": "End",
+        "type": "string"
+      }
+    },
+    "required": [
+      "app",
+      "start",
+      "end"
+    ],
+    "title": "ScreenTimeSession",
+    "type": "object"
+  },
+  "site_usage": {
+    "additionalProperties": false,
+    "properties": {
+      "session_id": {
+        "format": "uuid",
+        "title": "Session Id",
+        "type": "string"
+      },
+      "source": {
+        "const": "browser-extension",
+        "default": "browser-extension",
+        "title": "Source",
+        "type": "string"
+      },
+      "device": {
+        "const": "This PC",
+        "default": "This PC",
+        "title": "Device",
+        "type": "string"
+      },
+      "browser": {
+        "enum": [
+          "chrome",
+          "edge",
+          "brave"
+        ],
+        "title": "Browser",
+        "type": "string"
+      },
+      "domain": {
+        "maxLength": 253,
+        "title": "Domain",
+        "type": "string"
+      },
+      "start": {
+        "format": "date-time",
+        "title": "Start",
+        "type": "string"
+      },
+      "end": {
+        "format": "date-time",
+        "title": "End",
+        "type": "string"
+      }
+    },
+    "required": [
+      "browser",
+      "domain",
+      "start",
+      "end"
+    ],
+    "title": "BrowserTimeSession",
+    "type": "object"
+  },
+  "media_usage": {
+    "additionalProperties": false,
+    "properties": {
+      "session_id": {
+        "format": "uuid",
+        "title": "Session Id",
+        "type": "string"
+      },
+      "device_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Device Id",
+        "type": "string"
+      },
+      "platform": {
+        "enum": [
+          "windows",
+          "android"
+        ],
+        "title": "Platform",
+        "type": "string"
+      },
+      "app": {
+        "maxLength": 255,
+        "minLength": 1,
+        "title": "App",
+        "type": "string"
+      },
+      "title": {
+        "maxLength": 512,
+        "minLength": 1,
+        "title": "Title",
+        "type": "string"
+      },
+      "artist": {
+        "default": "",
+        "maxLength": 512,
+        "title": "Artist",
+        "type": "string"
+      },
+      "album": {
+        "default": "",
+        "maxLength": 512,
+        "title": "Album",
+        "type": "string"
+      },
+      "media_kind": {
+        "default": "unknown",
+        "enum": [
+          "music",
+          "video",
+          "unknown"
+        ],
+        "title": "Media Kind",
+        "type": "string"
+      },
+      "start": {
+        "format": "date-time",
+        "title": "Start",
+        "type": "string"
+      },
+      "end": {
+        "format": "date-time",
+        "title": "End",
+        "type": "string"
+      }
+    },
+    "required": [
+      "device_id",
+      "platform",
+      "app",
+      "title",
+      "start",
+      "end"
+    ],
+    "title": "PlaybackInterval",
+    "type": "object"
+  },
+  "phone_usage": {
+    "$defs": {
+      "PhoneUsageInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "PhoneUsageInterval",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "record_id": {
+        "format": "uuid",
+        "title": "Record Id",
+        "type": "string"
+      },
+      "day": {
+        "format": "date",
+        "title": "Day",
+        "type": "string"
+      },
+      "timezone": {
+        "maxLength": 100,
+        "title": "Timezone",
+        "type": "string"
+      },
+      "app": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.]{0,254}$",
+        "title": "App",
+        "type": "string"
+      },
+      "duration_millis": {
+        "maximum": 90000000,
+        "minimum": 0,
+        "title": "Duration Millis",
+        "type": "integer"
+      },
+      "revision": {
+        "maximum": 9007199254740991,
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "intervals": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/PhoneUsageInterval"
+        },
+        "maxItems": 1500,
+        "title": "Intervals",
+        "type": "array"
+      }
+    },
+    "required": [
+      "record_id",
+      "day",
+      "timezone",
+      "app",
+      "duration_millis",
+      "revision"
+    ],
+    "title": "PhoneUsage",
+    "type": "object"
+  },
+  "usage_events": {
+    "$defs": {
+      "AppSwitch": {
+        "additionalProperties": false,
+        "description": "``at`` is milliseconds after the record's hour; ``app`` is the app switched to.",
+        "properties": {
+          "at": {
+            "exclusiveMaximum": 3600000,
+            "minimum": 0,
+            "title": "At",
+            "type": "integer"
+          },
+          "app": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "app"
+        ],
+        "title": "AppSwitch",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "record_id": {
+        "format": "uuid",
+        "title": "Record Id",
+        "type": "string"
+      },
+      "device_id": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Device Id",
+        "type": "string"
+      },
+      "platform": {
+        "enum": [
+          "windows",
+          "android"
+        ],
+        "title": "Platform",
+        "type": "string"
+      },
+      "hour": {
+        "format": "date-time",
+        "title": "Hour",
+        "type": "string"
+      },
+      "unlocks": {
+        "default": [],
+        "items": {
+          "type": "integer"
+        },
+        "maxItems": 600,
+        "title": "Unlocks",
+        "type": "array"
+      },
+      "switches": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/AppSwitch"
+        },
+        "maxItems": 600,
+        "title": "Switches",
+        "type": "array"
+      },
+      "revision": {
+        "maximum": 1200,
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "device_id",
+      "platform",
+      "hour",
+      "revision"
+    ],
+    "title": "UsageEventHour",
+    "type": "object"
+  },
+  "places": {
+    "additionalProperties": false,
+    "properties": {
+      "place_id": {
+        "format": "uuid",
+        "title": "Place Id",
+        "type": "string"
+      },
+      "name": {
+        "maxLength": 160,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+      },
+      "latitude": {
+        "maximum": 90.0,
+        "minimum": -90.0,
+        "title": "Latitude",
+        "type": "number"
+      },
+      "longitude": {
+        "maximum": 180.0,
+        "minimum": -180.0,
+        "title": "Longitude",
+        "type": "number"
+      },
+      "category": {
+        "default": "Other",
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "Category",
+        "type": "string"
+      },
+      "notes": {
+        "default": "",
+        "maxLength": 4000,
+        "title": "Notes",
+        "type": "string"
+      },
+      "favorite": {
+        "default": false,
+        "title": "Favorite",
+        "type": "boolean"
+      },
+      "created_at": {
+        "format": "date-time",
+        "title": "Created At",
+        "type": "string"
+      },
+      "origin_device_id": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Origin Device Id"
+      }
+    },
+    "required": [
+      "name",
+      "latitude",
+      "longitude"
+    ],
+    "title": "Place",
+    "type": "object"
+  },
+  "visits": {
+    "additionalProperties": false,
+    "properties": {
+      "visit_id": {
+        "format": "uuid",
+        "title": "Visit Id",
+        "type": "string"
+      },
+      "place_id": {
+        "format": "uuid",
+        "title": "Place Id",
+        "type": "string"
+      },
+      "visited_on": {
+        "format": "date",
+        "title": "Visited On",
+        "type": "string"
+      },
+      "notes": {
+        "default": "",
+        "maxLength": 2000,
+        "title": "Notes",
+        "type": "string"
+      },
+      "created_at": {
+        "format": "date-time",
+        "title": "Created At",
+        "type": "string"
+      },
+      "origin_device_id": {
+        "anyOf": [
+          {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Origin Device Id"
+      }
+    },
+    "required": [
+      "place_id",
+      "visited_on"
+    ],
+    "title": "Visit",
+    "type": "object"
+  },
+  "wrapper": {
+    "additionalProperties": false,
+    "properties": {
+      "origin": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Origin",
+        "type": "string"
+      },
+      "source_id": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Source Id"
+      },
+      "data": {
+        "title": "Data",
+        "type": "object"
+      },
+      "restored_at": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Restored At"
+      },
+      "icon_rgba": {
+        "anyOf": [
+          {
+            "maxLength": 5464,
+            "minLength": 5464,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Icon Rgba"
+      },
+      "app_label": {
+        "anyOf": [
+          {
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "App Label"
+      }
+    },
+    "required": [
+      "origin",
+      "data"
+    ],
+    "title": "HistoryPayload",
+    "type": "object"
+  }
+}

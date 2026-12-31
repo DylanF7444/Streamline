@@ -16,9 +16,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from personal_hub.devices import (
     REMOVED_PREFIX,
     device_name,
+    hidden_key,
+    is_hidden,
     managed_peers,
     name_key,
     rename_device,
+    set_hidden,
 )
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 
@@ -32,9 +35,9 @@ class DeviceManager(QGroupBox):
         self.dialog = None
         layout = QVBoxLayout(self)
         note = QLabel(
-            "Rename devices on this PC, configure snapshot imports and summary sources, or remove "
-            "received device history. Phone history sources and their publishing device may have "
-            "different IDs. Names and import choices apply only on this PC."
+            "Rename or hide devices on this PC, configure snapshot imports and summary sources, or "
+            "remove received device history. Phone history sources and their publishing device may "
+            "have different IDs. Names, hidden entries and import choices apply only on this PC."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -47,6 +50,9 @@ class DeviceManager(QGroupBox):
             WheelSafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         form.addRow("Device", self.devices)
+        self.show_hidden = QCheckBox("Show hidden devices")
+        self.show_hidden.toggled.connect(lambda _: self.safe(self.refresh))
+        form.addRow("", self.show_hidden)
         self.name = QLineEdit()
         self.name.setMaxLength(120)
         self.name.setAccessibleName("Device name on this PC")
@@ -70,6 +76,9 @@ class DeviceManager(QGroupBox):
         self.primary_button = QPushButton("Use device for this metric's summaries")
         self.primary_button.clicked.connect(lambda: self.safe(self.primary))
         layout.addWidget(self.primary_button)
+        self.hide_button = QPushButton("Hide from this list")
+        self.hide_button.clicked.connect(lambda: self.safe(self.toggle_hidden))
+        layout.addWidget(self.hide_button)
         self.remove_button = QPushButton("Remove selected device…")
         self.remove_button.clicked.connect(lambda: self.safe(self.remove))
         layout.addWidget(self.remove_button)
@@ -96,6 +105,8 @@ class DeviceManager(QGroupBox):
         self.details.clear()
         self.summary_metric.clear()
         self.receive.setChecked(False)
+        with QSignalBlocker(self.show_hidden):
+            self.show_hidden.setChecked(False)
         self.status.clear()
         self.setEnabled(False)
 
@@ -129,12 +140,19 @@ class DeviceManager(QGroupBox):
             *self.sources,
             *self.peers,
         }
+        settings = self.hub.settings_repository
+        hidden = {value for value in identities if value != local and is_hidden(settings, value)}
+        self.show_hidden.setText(f"Show hidden devices ({len(hidden)})")
+        self.show_hidden.setVisible(bool(hidden))
+        if not self.show_hidden.isChecked():
+            identities -= hidden
         with QSignalBlocker(self.devices):
             self.devices.clear()
             for identity in sorted(identities, key=lambda value: (value != local, value)):
                 fallback = self.fallback(identity)
-                name = device_name(self.hub.settings_repository, identity, fallback)
-                self.devices.addItem(f"{name} · ID {identity[:12]}", identity)
+                name = device_name(settings, identity, fallback)
+                suffix = " · hidden" if identity in hidden else ""
+                self.devices.addItem(f"{name} · ID {identity[:12]}{suffix}", identity)
             self.devices.setCurrentIndex(max(0, self.devices.findData(current)))
         self.selected()
 
@@ -174,6 +192,12 @@ class DeviceManager(QGroupBox):
         self.summary_label.setVisible(bool(source))
         self.summary_metric.setVisible(bool(source))
         self.summary_metric.setEnabled(bool(source and not source.revoked))
+        self.hide_button.setEnabled(not local)
+        self.hide_button.setText(
+            "Show in this list"
+            if is_hidden(self.hub.settings_repository, identity)
+            else "Hide from this list"
+        )
         self.remove_button.setEnabled(not local)
         self.remove_button.setText("Remove source and history…" if source else "Remove device…")
 
@@ -190,6 +214,19 @@ class DeviceManager(QGroupBox):
         self.owner._refresh_connection_status()
         self.status.setText(
             "Device settings saved on this PC. Import changes apply to the next sync."
+        )
+
+    def toggle_hidden(self):
+        identity = self.devices.currentData()
+        if not identity or identity == self.hub.sync_service.device_id():
+            return
+        hidden = not is_hidden(self.hub.settings_repository, identity)
+        set_hidden(self.hub.settings_repository, identity, hidden)
+        self.refresh()
+        self.status.setText(
+            "Hidden from this list. Its history, imports and summaries are unchanged."
+            if hidden
+            else "Shown in this list again."
         )
 
     def primary(self):
@@ -219,10 +256,15 @@ class DeviceManager(QGroupBox):
         source = self.sources.get(identity)
         if source:
             counts = self.hub.metrics_repository.delete_source(identity)
-            text = ", ".join(f"{value} {key.replace('_', ' ')}" for key, value in counts.items())
+            text = ", ".join(
+                f"{value} hour(s) of unlocks and app switches"
+                if key == "usage_events"
+                else f"{value} {key.replace('_', ' ')}"
+                for key, value in counts.items()
+            )
             text = (
                 f"Remove {self.devices.currentText()} and {text}? This revokes local receipt access "
-                "and deletes this source's received measurements, locations and phone app totals. "
+                "and deletes this source's received measurements, locations, phone app totals, unlocks and app switches. "
                 "Shared deletion propagates for enabled categories. Phone originals and backups remain."
             )
             if identity in self.peers:
@@ -243,6 +285,7 @@ class DeviceManager(QGroupBox):
         if source:
             self.hub.metrics_receiver.delete_source(identity)
             self.hub.settings_repository.delete(name_key(identity))
+            self.hub.settings_repository.delete(hidden_key(identity))
         if not source or identity in self.peers:
             self.hub.settings_repository.set(REMOVED_PREFIX + identity, True)
         self.refresh()

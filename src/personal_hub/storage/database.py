@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import RLock
+from threading import RLock, local
 from typing import Any, ClassVar
 
 from sqlalchemy import (
@@ -24,6 +24,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -36,6 +37,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.schema import CreateTable
+
+from personal_hub.storage.archives import compress_backup_file, expanded_backup, files_equal
 
 
 def _now() -> datetime:
@@ -79,6 +83,283 @@ class HubSchemaVersionRow(HubBase):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class HubSyncV2StreamRow(HubBase):
+    """Independent local sequence, prepared, published and received positions."""
+
+    __tablename__ = "hub_sync_v2_streams"
+    stream_key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    identity_json: Mapped[str] = mapped_column(Text, nullable=False)
+    profile_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    incarnation_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    collection: Mapped[str] = mapped_column(String(32), nullable=False)
+    local_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prepared_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prepared_commit_id: Mapped[str | None] = mapped_column(String(32))
+    published_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    published_commit_id: Mapped[str | None] = mapped_column(String(32))
+    received_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    received_commit_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class HubSyncV2OperationRow(HubBase):
+    __tablename__ = "hub_sync_v2_operations"
+    stream_key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    operation_json: Mapped[str] = mapped_column(Text, nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    local: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    __table_args__ = (
+        Index("ix_hub_sync_v2_record_versions", "stream_key", "record_id", "sequence"),
+        {"sqlite_with_rowid": False},
+    )
+
+
+class HubSyncV2OutboxRow(HubBase):
+    __tablename__ = "hub_sync_v2_outbox"
+    commit_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    stream_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    previous_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    previous_commit_id: Mapped[str | None] = mapped_column(String(32))
+    commit_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    index_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    __table_args__ = (
+        UniqueConstraint("stream_key", "previous_sequence"),
+        Index(
+            "ix_hub_sync_v2_pending_publications", "published", "stream_key", "previous_sequence"
+        ),
+    )
+
+
+class HubSyncV2OutboxObjectRow(HubBase):
+    __tablename__ = "hub_sync_v2_outbox_objects"
+    object_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    commit_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("hub_sync_v2_outbox.commit_id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    __table_args__ = (UniqueConstraint("commit_id", "position"),)
+
+
+class HubSyncV2ReceiptRow(HubBase):
+    __tablename__ = "hub_sync_v2_receipts"
+    commit_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    stream_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class HubSyncV2HeadRow(HubBase):
+    """Current causal branches for one record, without discarding concurrent writing."""
+
+    __tablename__ = "hub_sync_v2_heads"
+    profile_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    collection: Mapped[str] = mapped_column(String(32), primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    stream_key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    semantic_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    __table_args__ = (
+        Index("ix_hub_sync_v2_head_kind", "profile_id", "kind", "collection", "record_id"),
+        {"sqlite_with_rowid": False},
+    )
+
+
+class HubSyncV2ConflictRow(HubBase):
+    """Small materialized review index; idle status never reads record payloads."""
+
+    __tablename__ = "hub_sync_v2_conflicts"
+    profile_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    collection: Mapped[str] = mapped_column(String(32), primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    byte_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    __table_args__ = {"sqlite_with_rowid": False}
+
+
+class HubSyncV2ControlRow(HubBase):
+    __tablename__ = "hub_sync_v2_control"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    incarnation_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    importing: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    transaction_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class HubSyncV2PermissionRow(HubBase):
+    __tablename__ = "hub_sync_v2_permissions"
+    collection: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class HubSyncV2ChangeRow(HubBase):
+    """Original native change image, captured by SQLite in its native transaction."""
+
+    __tablename__ = "hub_sync_v2_changes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    transaction_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    collection: Mapped[str] = mapped_column(String(32), nullable=False)
+    table_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    key_json: Mapped[str] = mapped_column(Text, nullable=False)
+    row_json: Mapped[str] = mapped_column(Text, nullable=False)
+    parents_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+    previous_change_id: Mapped[int | None] = mapped_column(Integer)
+    changed_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    __table_args__ = (
+        Index("ix_hub_sync_v2_change_transaction", "transaction_id", "id"),
+        Index("ix_hub_sync_v2_change_native_key", "collection", "key_json", "id"),
+        {"sqlite_autoincrement": True},
+    )
+
+
+class HubSyncV2RawReceiptRow(HubBase):
+    __tablename__ = "hub_sync_v2_raw_receipts"
+    change_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    stream_key: Mapped[str | None] = mapped_column(String(512))
+    sequence: Mapped[int | None] = mapped_column(Integer)
+
+
+class HubSyncV2FamilyRow(HubBase):
+    __tablename__ = "hub_sync_v2_families"
+    family_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
+    encoded: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+class HubSyncV2BackfillRow(HubBase):
+    __tablename__ = "hub_sync_v2_backfill"
+    collection: Mapped[str] = mapped_column(String(32), primary_key=True)
+    after_key_json: Mapped[str | None] = mapped_column(Text)
+    boundary_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    snapshot_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    phase: Mapped[str] = mapped_column(String(16), nullable=False, default="native")
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class HubSyncV2RegistrationRow(HubBase):
+    __tablename__ = "hub_sync_v2_registrations"
+    registration_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
+    encoded: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class HubSyncV2InboxRow(HubBase):
+    __tablename__ = "hub_sync_v2_inbox"
+    commit_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    stream_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    previous_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    cursor_json: Mapped[str] = mapped_column(Text, nullable=False)
+    operations_json: Mapped[str] = mapped_column(Text, nullable=False)
+    byte_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    family_id: Mapped[str | None] = mapped_column(String(32))
+    __table_args__ = (UniqueConstraint("stream_key", "previous_sequence"),)
+
+
+class HubSyncV2AckRow(HubBase):
+    __tablename__ = "hub_sync_v2_ack_outbox"
+    acknowledgement_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
+    encoded: Mapped[bytes | None] = mapped_column(LargeBinary)
+    published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class HubSyncV2PeerProgressRow(HubBase):
+    __tablename__ = "hub_sync_v2_peer_progress"
+    peer_device_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    peer_incarnation_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    stream_key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    commit_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class HubSyncV2ReplicaObjectRow(HubBase):
+    __tablename__ = "hub_sync_v2_replica_objects"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    object_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    profile_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    collection: Mapped[str | None] = mapped_column(String(32))
+    commit_id: Mapped[str | None] = mapped_column(String(32))
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    __table_args__ = (UniqueConstraint("kind", "object_id"),)
+
+
+class HubSyncV2CheckpointRow(HubBase):
+    __tablename__ = "hub_sync_v2_checkpoints"
+    checkpoint_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    incarnation_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    collections_json: Mapped[str] = mapped_column(Text, nullable=False)
+    manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
+    manifest_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    announcement_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    announcement_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    previous_checkpoint_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_now)
+    published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class HubSyncV2CheckpointItemRow(HubBase):
+    __tablename__ = "hub_sync_v2_checkpoint_items"
+    checkpoint_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    cache_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    copied: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    archive_checkpoint_id: Mapped[str | None] = mapped_column(String(32))
+    __table_args__ = {"sqlite_with_rowid": False}
+
+
+class HubSyncV2CheckpointPageRow(HubBase):
+    __tablename__ = "hub_sync_v2_checkpoint_pages"
+    object_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    checkpoint_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    copied: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class HubSyncV2LegacyDeletionRow(HubBase):
+    __tablename__ = "hub_sync_v2_legacy_deletions"
+    profile_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    collection: Mapped[str] = mapped_column(String(32), primary_key=True)
+    record_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    __table_args__ = {"sqlite_with_rowid": False}
+
+
+class HubSyncV2RetirementRow(HubBase):
+    __tablename__ = "hub_sync_v2_retirements"
+    retirement_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_device_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_incarnation_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
+    encoded: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    local: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    __table_args__ = (
+        Index(
+            "ix_hub_sync_v2_retired_writer",
+            "profile_id",
+            "target_device_id",
+            "target_incarnation_id",
+        ),
+    )
+
+
 class HubPlaybackRow(HubBase):
     __tablename__ = "hub_playback_intervals"
     session_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -88,6 +369,17 @@ class HubPlaybackRow(HubBase):
     end: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     __table_args__ = (Index("ix_hub_playback_day_device", "end", "start", "device_id"),)
+
+
+class HubUsageEventRow(HubBase):
+    """Unlocks and app switches for one device and UTC hour."""
+
+    __tablename__ = "hub_usage_events"
+    record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    hour_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    __table_args__ = (Index("ix_hub_usage_events_hour", "hour_ms", "device_id"),)
 
 
 class HubHistorySyncRow(HubBase):
@@ -103,6 +395,7 @@ class HubHistorySyncRow(HubBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     restored_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    __table_args__ = {"sqlite_with_rowid": False}
 
 
 class HubPhoneUsageRow(HubBase):
@@ -753,7 +1046,8 @@ class HubDatabase:
     # Version 17 adds focus sessions; version 18 adds local screen-time intervals.
     # Version 21 adds hidden device deletion markers without changing the wire contract.
     # Version 23 records origin devices for tasks, calendars, Activity, Reflection and place history.
-    CURRENT_SCHEMA_VERSION: ClassVar[int] = 24
+    # Version 25 stores history metadata in its composite primary-key B-tree.
+    CURRENT_SCHEMA_VERSION: ClassVar[int] = 27
     REQUIRED_TABLES: ClassVar[frozenset[str]] = frozenset(
         {
             "hub_schema_migrations",
@@ -898,10 +1192,43 @@ class HubDatabase:
     }
     REQUIRED_TABLES_BY_VERSION[23] = REQUIRED_TABLES_BY_VERSION[22]
     REQUIRED_TABLES_BY_VERSION[24] = REQUIRED_TABLES_BY_VERSION[23] | {"hub_playback_intervals"}
-    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[24]
+    REQUIRED_TABLES_BY_VERSION[25] = REQUIRED_TABLES_BY_VERSION[24]
+    REQUIRED_TABLES_BY_VERSION[26] = REQUIRED_TABLES_BY_VERSION[25] | {
+        "hub_sync_v2_streams",
+        "hub_sync_v2_operations",
+        "hub_sync_v2_outbox",
+        "hub_sync_v2_outbox_objects",
+        "hub_sync_v2_receipts",
+        "hub_sync_v2_heads",
+        "hub_sync_v2_control",
+        "hub_sync_v2_permissions",
+        "hub_sync_v2_changes",
+        "hub_sync_v2_families",
+        "hub_sync_v2_backfill",
+        "hub_sync_v2_registrations",
+        "hub_sync_v2_inbox",
+        "hub_sync_v2_ack_outbox",
+        "hub_sync_v2_raw_receipts",
+        "hub_sync_v2_peer_progress",
+        "hub_sync_v2_replica_objects",
+        "hub_sync_v2_checkpoints",
+        "hub_sync_v2_checkpoint_items",
+        "hub_sync_v2_checkpoint_pages",
+        "hub_sync_v2_legacy_deletions",
+        "hub_sync_v2_conflicts",
+        "hub_sync_v2_retirements",
+    }
+    REQUIRED_TABLES_BY_VERSION[27] = REQUIRED_TABLES_BY_VERSION[26] | {"hub_usage_events"}
+    REQUIRED_TABLES = REQUIRED_TABLES_BY_VERSION[27]
 
     def __init__(self, path: Path | str) -> None:
         self.operation_lock = RLock()
+        self._ambient_transaction = local()
+        self._sync_capture_enabled = False
+        self._capture_triggers_installed = False
+        self.sync_change_revision = 0
+        self.commit_revision = 0
+        self.settings_revision = 0
         self.path = Path(path).expanduser().resolve(strict=False)
         self._assert_not_assistant_path(self.path)
         self.url = f"sqlite:///{self.path.as_posix()}"
@@ -918,7 +1245,41 @@ class HubDatabase:
             connect_args={"check_same_thread": False, "timeout": 30},
         )
         event.listen(engine, "connect", self._configure_sqlite)
+        event.listen(
+            engine,
+            "begin",
+            lambda connection: connection.info.update(
+                v2_wrote=False,
+                settings_wrote=False,
+                write_baseline=connection.connection.driver_connection.total_changes,
+            ),
+        )
+        event.listen(engine, "commit", self._committed_write)
+        event.listen(engine, "before_cursor_execute", self._track_v2_write)
         return engine
+
+    def _track_v2_write(self, connection, _cursor, statement, _parameters, _context, _many):
+        words = statement.lstrip().split(None, 1)
+        if words and words[0].upper() in {
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "REPLACE",
+            "WITH",
+        }:
+            connection.info["v2_wrote"] = True
+            if "hub_settings" in statement.lower():
+                connection.info["settings_wrote"] = True
+
+    def _committed_write(self, connection):
+        # Conservative invalidation for a reviewed private recovery candidate.
+        # It also covers device-local writes outside the sharing allowlist.
+        if connection.connection.driver_connection.total_changes != connection.info.get(
+            "write_baseline"
+        ):
+            self.commit_revision += 1
+            if connection.info.get("settings_wrote"):
+                self.settings_revision += 1
 
     @staticmethod
     def _configure_sqlite(dbapi_connection: Any, _: Any) -> None:
@@ -936,7 +1297,10 @@ class HubDatabase:
     @staticmethod
     def _assert_not_assistant_path(path: Path) -> None:
         components = {component.casefold() for component in path.parts}
-        if path.name.casefold() == "assistant.db" or "localassistant" in components:
+        if (
+            path.name.casefold().removesuffix(".gz") == "assistant.db"
+            or "localassistant" in components
+        ):
             raise ValueError("Personal Hub storage cannot target Local Assistant data")
 
     def migrate(self) -> None:
@@ -964,8 +1328,25 @@ class HubDatabase:
         self._ensure_task_columns()
         self._ensure_calendar_import_columns()
         self._ensure_metric_source_columns()
+        checkpoint_columns = {
+            column["name"]
+            for column in sqlalchemy_inspect(self.engine).get_columns(
+                "hub_sync_v2_checkpoint_items"
+            )
+        }
+        if "archive_checkpoint_id" not in checkpoint_columns:
+            with self.engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "ALTER TABLE hub_sync_v2_checkpoint_items ADD COLUMN archive_checkpoint_id VARCHAR(32)"
+                )
 
         with self.session() as session:
+            # Explicit BEGIN also makes SQLite DDL transactional on Python's
+            # legacy sqlite3 transaction mode, including a table rebuild failure.
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            from personal_hub.sync.v2.capture import drop_capture_triggers, install_capture_triggers
+
+            drop_capture_triggers(session)
             row = session.get(HubSchemaVersionRow, 1)
             if row is None:
                 session.add(HubSchemaVersionRow(id=1, version=self.CURRENT_SCHEMA_VERSION))
@@ -973,6 +1354,11 @@ class HubDatabase:
                 raise RuntimeError("Personal Hub database uses a newer schema version")
             elif row.version < self.CURRENT_SCHEMA_VERSION:
                 self._run_migrations(session, row.version)
+            control = session.get(HubSyncV2ControlRow, 1)
+            self._sync_capture_enabled = bool(control and control.enabled)
+            if self._sync_capture_enabled:
+                install_capture_triggers(session)
+            self._capture_triggers_installed = self._sync_capture_enabled
 
     def _ensure_feed_subscription_columns(self) -> None:
         inspector = sqlalchemy_inspect(self.engine)
@@ -1068,15 +1454,63 @@ class HubDatabase:
                 from personal_hub.logging.repository import backfill_completions
 
                 backfill_completions(session)
+            if version == 25:
+                self._compact_history_schema(session)
         row = session.get(HubSchemaVersionRow, 1)
         if row is None:
             raise RuntimeError("Personal Hub schema version record is missing")
         row.version = version
 
+    def _compact_history_schema(self, session: Session) -> None:
+        connection = session.connection()
+        tables = connection.exec_driver_sql("PRAGMA table_list").fetchall()
+        if any(row[1] == "hub_history_sync" and row[4] == 1 for row in tables):
+            return
+        table = HubHistorySyncRow.__table__
+        # Both DDL and identifiers come from our fixed schema, never external data.
+        ddl = str(CreateTable(table).compile(dialect=self.engine.dialect))
+        connection.exec_driver_sql(
+            ddl.replace("CREATE TABLE hub_history_sync", "CREATE TABLE hub_history_sync_compact", 1)
+        )
+        columns = ", ".join(column.name for column in table.columns)
+        connection.exec_driver_sql(
+            f"INSERT INTO hub_history_sync_compact ({columns}) "
+            f"SELECT {columns} FROM hub_history_sync"
+        )
+        connection.exec_driver_sql("DROP TABLE hub_history_sync")
+        connection.exec_driver_sql(
+            "ALTER TABLE hub_history_sync_compact RENAME TO hub_history_sync"
+        )
+
     @contextmanager
     def session(self) -> Iterator[Session]:
+        ambient = getattr(self._ambient_transaction, "session", None)
+        if ambient is not None:
+            yield ambient
+            return
         with self.operation_lock, self._session() as session:
             yield session
+
+    @contextmanager
+    def atomic_session(self, *, suppress_sync_capture: bool = False) -> Iterator[Session]:
+        """Share one native transaction across existing repositories on this thread."""
+        if getattr(self._ambient_transaction, "session", None) is not None:
+            raise RuntimeError("A native transaction is already active.")
+        with self.operation_lock, self._session() as session:
+            self._ambient_transaction.session = session
+            control = session.get(HubSyncV2ControlRow, 1) if suppress_sync_capture else None
+            was_importing = bool(control and control.importing)
+            try:
+                if control:
+                    control.importing = True
+                    session.flush()
+                yield session
+                session.flush()
+                if control:
+                    control.importing = was_importing
+                    session.flush()
+            finally:
+                self._ambient_transaction.session = None
 
     @contextmanager
     def _session(self) -> Iterator[Session]:
@@ -1084,7 +1518,19 @@ class HubDatabase:
         session = self.sessions()
         try:
             yield session
+            session.flush()
+            native_changed = False
+            if self._sync_capture_enabled and session.connection().info.get("v2_wrote"):
+                native_changed = bool(
+                    session.connection()
+                    .exec_driver_sql(
+                        "UPDATE hub_sync_v2_control SET transaction_id=NULL WHERE transaction_id IS NOT NULL"
+                    )
+                    .rowcount
+                )
             session.commit()
+            if native_changed:
+                self.sync_change_revision += 1
         except Exception:
             session.rollback()
             raise
@@ -1092,19 +1538,21 @@ class HubDatabase:
             session.close()
 
     @staticmethod
-    def _readonly_connection(path: Path) -> sqlite3.Connection:
+    def _readonly_connection(path: Path, *, immutable: bool = False) -> sqlite3.Connection:
         # ``mode=ro`` prevents integrity/restore validation from creating a
         # missing or malformed source file as a side effect.
-        uri = f"file:{path.as_posix()}?mode=ro"
+        uri = (
+            path.resolve(strict=False).as_uri() + "?mode=ro" + ("&immutable=1" if immutable else "")
+        )
         return sqlite3.connect(uri, uri=True, timeout=1)
 
     @classmethod
-    def _validate_database_file(cls, path: Path) -> int:
+    def _validate_database_file(cls, path: Path, *, immutable: bool = False) -> int:
         if not path.is_file():
             raise ValueError(f"Hub database source does not exist: {path}")
         connection: sqlite3.Connection | None = None
         try:
-            connection = cls._readonly_connection(path)
+            connection = cls._readonly_connection(path, immutable=immutable)
             result = connection.execute("PRAGMA integrity_check").fetchone()
             if result is None or result[0] != "ok":
                 raise ValueError("Hub database integrity check failed")
@@ -1161,6 +1609,9 @@ class HubDatabase:
             destination_connection = sqlite3.connect(str(destination), timeout=30)
             source_connection.backup(destination_connection)
             destination_connection.commit()
+            # A portable backup must be self-contained, without WAL/SHM files
+            # created by subsequent read-only validation or an archive operation.
+            destination_connection.execute("PRAGMA journal_mode=DELETE")
         finally:
             if destination_connection is not None:
                 destination_connection.close()
@@ -1179,26 +1630,140 @@ class HubDatabase:
         return True
 
     def backup(self, destination: Path | str) -> Path:
-        """Write and verify a consistent SQLite backup using SQLite's backup API."""
+        """Write a verified online backup; a .gz suffix selects lossless compression."""
+
+        with self.operation_lock:
+            return self._backup(destination)
+
+    def _backup(self, destination: Path | str) -> Path:
 
         self._ensure_open()
         self._validate_database_file(self.path)
         resolved = Path(destination).expanduser().resolve(strict=False)
         self._assert_not_assistant_path(resolved)
-        if resolved == self.path:
+        if resolved in {self.path, Path(f"{self.path}-wal"), Path(f"{self.path}-shm")}:
             raise ValueError("Backup destination must differ from the active Hub database")
         resolved.parent.mkdir(parents=True, exist_ok=True)
         temporary = self._temporary_path(resolved.parent, ".personal-hub-backup-")
+        archive = None
         try:
             self._online_copy(self.path, temporary)
             self._validate_database_file(temporary)
-            os.replace(temporary, resolved)
+            if resolved.suffix.casefold() == ".gz":
+                archive = self._temporary_path(resolved.parent, ".personal-hub-archive-")
+                compress_backup_file(temporary, archive)
+                self._verify_archive(temporary, archive)
+                os.replace(archive, resolved)
+            else:
+                os.replace(temporary, resolved)
         finally:
             with suppress(FileNotFoundError):
                 temporary.unlink()
+            self._remove_sidecars(temporary)
+            if archive is not None:
+                archive.unlink(missing_ok=True)
         return resolved
 
-    def restore(self, source: Path | str, *, destination: Path | str | None = None) -> Path:
+    def restore(
+        self,
+        source: Path | str,
+        *,
+        destination: Path | str | None = None,
+        check_before_install=None,
+    ) -> Path:
+        """Restore a raw or bounded compressed backup under the database operation lock."""
+        with self.operation_lock:
+            self._ensure_open()
+            if check_before_install:
+                check_before_install()
+            source_path = Path(source).expanduser().resolve(strict=False)
+            self._assert_not_assistant_path(source_path)
+            target = (
+                self.path
+                if destination is None
+                else Path(destination).expanduser().resolve(strict=False)
+            )
+            self._assert_not_assistant_path(target)
+            if source_path == target:
+                raise ValueError("Restore source must differ from the active Hub database")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with expanded_backup(source_path, target.parent) as prepared:
+                return self._restore(
+                    prepared, destination=target, check_before_install=check_before_install
+                )
+
+    @classmethod
+    def _verify_archive(cls, original: Path, archive: Path) -> None:
+        with expanded_backup(archive, archive.parent) as expanded:
+            if not files_equal(original, expanded):
+                raise ValueError("Compressed backup verification failed")
+            cls._validate_database_file(expanded, immutable=True)
+
+    def archive_backup(self, source: Path | str) -> Path:
+        """Replace an unchanged, verified historical backup with its gzip archive."""
+        with self.operation_lock:
+            return self._archive_backup(source)
+
+    def _archive_backup(self, source: Path | str) -> Path:
+        self._ensure_open()
+        original = Path(source).expanduser().absolute()
+        self._assert_not_assistant_path(original.resolve(strict=False))
+        if original.is_symlink() or original.resolve() == self.path:
+            raise ValueError("Only regular historical backups can be archived")
+        if original.suffix.casefold() not in {".db", ".sqlite", ".sqlite3"}:
+            raise ValueError("Choose a raw SQLite backup")
+        before = original.stat()
+        # A backup with active SQLite writers is not a static archive candidate.
+        if any(Path(f"{original}{suffix}").exists() for suffix in ("-wal", "-shm", "-journal")):
+            raise ValueError("Backup is in use; keep its original files")
+        self._validate_database_file(original, immutable=True)
+        target = original.with_name(original.name + ".gz")
+        if target.is_symlink():
+            raise ValueError("Backup archive cannot be a symbolic link")
+        temporary = self._temporary_path(original.parent, ".personal-hub-archive-")
+        try:
+            if target.exists():
+                # Never overwrite a different recovery copy at the chosen name.
+                self._verify_archive(original, target)
+            else:
+                compress_backup_file(original, temporary)
+                self._verify_archive(original, temporary)
+                # Exclusive publication cannot replace an archive created meanwhile.
+                os.link(temporary, target)
+            after = original.stat()
+            if (before.st_size, before.st_mtime_ns, before.st_ino) != (
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ino,
+            ):
+                raise ValueError("Backup changed during compression; original retained")
+            original.unlink()
+        finally:
+            temporary.unlink(missing_ok=True)
+        return target
+
+    def compact(self) -> tuple[int, int]:
+        """Repack SQLite in place, serializing local writers without replacing the file."""
+        with self.operation_lock:
+            self._ensure_open()
+            before = self.path.stat().st_size
+            with self.engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as connection:
+                busy, *_ = connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()
+                if busy:
+                    raise ValueError("Database is in use by another reader; retry compaction later")
+                connection.exec_driver_sql("VACUUM")
+                connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+            return before, self.path.stat().st_size
+
+    def _restore(
+        self,
+        source: Path | str,
+        *,
+        destination: Path | str | None = None,
+        check_before_install=None,
+    ) -> Path:
         """Verify a source backup, then atomically restore it into the active DB."""
 
         self._ensure_open()
@@ -1218,6 +1783,8 @@ class HubDatabase:
         try:
             self._online_copy(source_path, temporary)
             self._validate_database_file(temporary)
+            if check_before_install:
+                check_before_install()
             if target == self.path:
                 # Dispose every pooled connection before replacing the file, and
                 # recreate the engine regardless of whether replacement fails.
@@ -1225,6 +1792,8 @@ class HubDatabase:
                 self._remove_sidecars(target)
                 try:
                     os.replace(temporary, target)
+                    self.settings_revision += 1
+                    self.commit_revision += 1
                 except BaseException:
                     self.engine = self._create_engine()
                     self.sessions = sessionmaker(self.engine, expire_on_commit=False)

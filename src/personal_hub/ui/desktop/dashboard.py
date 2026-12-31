@@ -54,7 +54,7 @@ SECTION_DESTINATIONS: Final[dict[str, str]] = {
     "watch_alerts": "Watchlists",
     "watchlist": "Watchlists",
     "watchlists": "Watchlists",
-    "news": "Watchlists",
+    "news": "News",
     "source_problems": "Sources",
     "sources": "Sources",
 }

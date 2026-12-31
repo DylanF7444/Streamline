@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import suppress
 from datetime import UTC, date, datetime
 from threading import RLock
 from zoneinfo import ZoneInfo
@@ -18,6 +19,8 @@ from personal_hub.metrics.contracts import (
     MetricSource,
     MetricSummary,
 )
+from personal_hub.phone_app_icons import PhoneAppIconStore
+from personal_hub.screen_time.events import erase_device
 from personal_hub.storage.database import (
     HubHistorySyncRow,
     HubLocationPermissionRow,
@@ -27,6 +30,7 @@ from personal_hub.storage.database import (
     HubMetricSourceRow,
     HubPhoneUsageRow,
     HubSettingRow,
+    HubUsageEventRow,
 )
 
 
@@ -162,6 +166,13 @@ class MetricsRepository:
             )
             if usage_count:
                 counts["phone_usage"] = usage_count
+            event_hours = session.scalar(
+                select(func.count())
+                .select_from(HubUsageEventRow)
+                .where(HubUsageEventRow.device_id == source_id)
+            )
+            if event_hours:
+                counts["usage_events"] = event_hours
             if not apply:
                 return counts
             _invalidate_cloud_pairing(session, source_id)
@@ -188,6 +199,9 @@ class MetricsRepository:
                 .where(HubPhoneUsageRow.source_id == source_id)
                 .values(suppressed=True, payload=None, day="")
             )
+            erase_device(session, source_id)
+            with suppress(OSError):
+                PhoneAppIconStore(self.database.path.parent).clear_source(source_id)
             session.execute(
                 delete(HubLocationPermissionRow).where(
                     HubLocationPermissionRow.source_id == source_id
@@ -257,13 +271,7 @@ class MetricsRepository:
                     if not allowed():
                         raise ValueError("ingestion is paused")
                     if record.metric_id == "steps":
-                        if (
-                            source.reporting_timezone is not None
-                            and source.reporting_timezone != record.timezone
-                        ):
-                            raise ValueError(
-                                "a step source must keep its original reporting timezone"
-                            )
+                        # Older day reports retain their zone after the phone changes it.
                         source = source.model_copy(update={"reporting_timezone": record.timezone})
                     if record.metric_id not in source.metric_ids:
                         raise ValueError("source cannot report this metric")

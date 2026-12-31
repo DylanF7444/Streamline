@@ -5,22 +5,27 @@ continue to work. The metadata table stores only opaque identities, ownership, h
 and change clocks. History deletion is permanent for that record identity across peers.
 """
 
+import base64
 import hashlib
 import json
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from sqlalchemy import delete, func, select, tuple_, update
 
 from personal_hub.browser_time.contracts import BrowserTimeSession
+from personal_hub.browser_time.favicons import FaviconStore, decode_favicon
 from personal_hub.location_history.contracts import LocationSample
 from personal_hub.metrics.contracts import Contract, Measurement, MetricDefinition, MetricSource
+from personal_hub.phone_app_icons import validate_app_label
 from personal_hub.phone_usage import PhoneUsage
 from personal_hub.places.contracts import MAX_PLACES, MAX_VISITS, Place, Visit
 from personal_hub.playback.contracts import MAX_PLAYBACK_RECORDS, PlaybackInterval
 from personal_hub.screen_time.contracts import ScreenTimeSession
+from personal_hub.screen_time.events import UsageEventHour, erase_device
 from personal_hub.storage.database import (
     HubBrowserTimeRow,
     HubHistorySyncRow,
@@ -34,12 +39,13 @@ from personal_hub.storage.database import (
     HubPlaybackRow,
     HubScreenTimeRow,
     HubSettingRow,
+    HubUsageEventRow,
     HubVisitRow,
 )
 from personal_hub.sync.contracts import SyncRecord, SyncTombstone
 
 CATEGORIES = {
-    "usage": ("app_usage", "site_usage", "phone_usage"),
+    "usage": ("app_usage", "site_usage", "phone_usage", "usage_events"),
     "metrics": ("measurements",),
     "travel": ("locations",),
     "places": ("places", "visits"),
@@ -62,6 +68,20 @@ class HistoryPayload(Contract):
     source_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
     data: dict
     restored_at: datetime | None = None
+    icon_rgba: str | None = Field(default=None, min_length=5464, max_length=5464, strict=True)
+    app_label: str | None = Field(default=None, min_length=1, max_length=160, strict=True)
+
+    @field_validator("app_label")
+    @classmethod
+    def valid_app_label(cls, value):
+        return validate_app_label(value) if value is not None else None
+
+    @field_validator("icon_rgba")
+    @classmethod
+    def valid_icon(cls, value):
+        if value is not None:
+            decode_favicon(value)
+        return value
 
 
 SPECS = {
@@ -73,10 +93,13 @@ SPECS = {
     "site_usage": (HubBrowserTimeRow, BrowserTimeSession, "payload_json", "session_id"),
     "media_usage": (HubPlaybackRow, PlaybackInterval, "payload_json", "session_id"),
     "phone_usage": (HubPhoneUsageRow, PhoneUsage, "payload", "record_id"),
+    "usage_events": (HubUsageEventRow, UsageEventHour, "payload_json", "record_id"),
     "places": (HubPlaceRow, Place, "payload_json", "place_id"),
     "visits": (HubVisitRow, Visit, "payload_json", "visit_id"),
 }
 SOURCED = frozenset({"measurements", "locations", "phone_usage"})
+# Their payload names the device that observed them, which must also be the origin.
+DEVICE_OWNED = frozenset({"media_usage", "usage_events"})
 
 
 def identity(collection, key):
@@ -195,6 +218,8 @@ class HistorySync:
 
     def export(self, now):
         selected, records, tombstones = self.selected(), [], []
+        decorated = set()
+        site_icons = FaviconStore(self.hub.settings.data_dir)
         device = self.hub.sync_service.device_id()
         with self.hub.metrics_repository.lock, self.hub.database.session() as session:
             metadata = {
@@ -207,7 +232,11 @@ class HistorySync:
             for collection in sorted(selected):
                 row_type, model, payload_column, id_column = SPECS[collection]
                 # Never silently publish a partial snapshot: absence means deletion.
-                rows = list(session.scalars(select(row_type).limit(50_001)))
+                rows = list(
+                    session.scalars(
+                        select(row_type).order_by(*row_type.__table__.primary_key).limit(50_001)
+                    )
+                )
                 if len(rows) > 50_000:
                     raise ValueError("Shared history exceeds the 50,000-record sync limit")
                 for native in rows:
@@ -266,6 +295,23 @@ class HistorySync:
                         if meta.restored_at
                         else None,
                     }
+                    if collection == "phone_usage":
+                        icons = self.hub.phone_usage_repository.icons
+                        icon_key = icons.key(origin, value["app"])
+                        if icon_key not in decorated:
+                            decorated.add(icon_key)
+                            pixels = icons.read(icon_key)
+                            if pixels is not None:
+                                payload["icon_rgba"] = base64.b64encode(pixels).decode("ascii")
+                            if label := icons.read_label(icon_key):
+                                payload["app_label"] = label
+                    elif collection == "site_usage":
+                        icon_key = (collection, value["domain"])
+                        if icon_key not in decorated:
+                            decorated.add(icon_key)
+                            pixels = site_icons.read(value["domain"])
+                            if pixels is not None:
+                                payload["icon_rgba"] = base64.b64encode(pixels).decode("ascii")
                     fingerprint = digest(payload)
                     if meta.digest != fingerprint:
                         meta.updated_at = max(
@@ -312,14 +358,21 @@ class HistorySync:
             if record.collection not in selected:
                 raise ValueError("history category was not approved on this device")
             wrapper = HistoryPayload.model_validate(record.payload)
+            if wrapper.app_label is not None and record.collection != "phone_usage":
+                raise ValueError("App labels require phone app history")
+            if wrapper.icon_rgba is not None and record.collection not in {
+                "phone_usage",
+                "site_usage",
+            }:
+                raise ValueError("Usage icons require phone app or website history")
             if wrapper.restored_at and wrapper.restored_at.utcoffset() is None:
                 raise ValueError("shared restoration requires a timezone")
             _, model, _, id_column = SPECS[record.collection]
             value = model.model_validate_json(json.dumps(wrapper.data))
-            if record.collection == "media_usage" and (
+            if record.collection in DEVICE_OWNED and (
                 wrapper.source_id is not None or wrapper.origin != value.device_id
             ):
-                raise ValueError("Playback must retain its original device identity")
+                raise ValueError("Shared history must retain its original device identity")
             key = ([wrapper.source_id] if record.collection in SOURCED else []) + [
                 str(getattr(value, id_column))
             ]
@@ -343,13 +396,6 @@ class HistorySync:
                 raise ValueError("shared source requires matching metric definitions")
             if record.collection == "metric_sources" and value.reporting_timezone:
                 ZoneInfo(value.reporting_timezone)
-                current_source = self.hub.metrics_repository.source(value.source_id)
-                if (
-                    current_source
-                    and current_source.reporting_timezone
-                    and current_source.reporting_timezone != value.reporting_timezone
-                ):
-                    raise ValueError("shared step source cannot change reporting timezone")
             if record.collection == "measurements":
                 definition = definitions.get(value.metric_id)
                 if definition is None or value.unit != definition.unit:
@@ -407,6 +453,16 @@ class HistorySync:
                     old = PlaybackInterval.model_validate_json(native.payload_json)
                     if old.model_dump(exclude={"end"}) != value.model_dump(exclude={"end"}):
                         raise ValueError("Shared playback interval identity changed")
+                if collection == "usage_events" and native:
+                    old = UsageEventHour.model_validate_json(native.payload_json)
+                    if (old.device_id, old.platform, old.hour) != (
+                        value.device_id,
+                        value.platform,
+                        value.hour,
+                    ):
+                        raise ValueError("Shared usage events cannot change identity")
+                    if value.revision == old.revision and value != old:
+                        raise ValueError("Shared usage event revision conflict")
                 if (
                     collection in SOURCED
                     and wrapper.source_id not in incoming_sources
@@ -445,7 +501,15 @@ class HistorySync:
         return parsed
 
     def apply(self, snapshot, parsed):
+        # Keep deletion serialized through the post-commit derived-cache writes.
+        with self.hub.metrics_repository.lock, self.hub.database.operation_lock:
+            self._apply(snapshot, parsed)
+
+    def _apply(self, snapshot, parsed):
         selected = self.selected()
+        icons_to_save = {}
+        labels_to_save = {}
+        sites_to_save = {}
         with self.hub.metrics_repository.lock, self.hub.database.session() as session:
             for tombstone in snapshot.tombstones:
                 if tombstone.collection not in selected:
@@ -517,8 +581,8 @@ class HistorySync:
                                 "metric_ids": value.metric_ids
                                 if current_source.history_only
                                 else current_source.metric_ids,
-                                "reporting_timezone": current_source.reporting_timezone
-                                or value.reporting_timezone,
+                                "reporting_timezone": value.reporting_timezone
+                                or current_source.reporting_timezone,
                             }
                         )
                 elif collection in SOURCED:
@@ -579,6 +643,19 @@ class HistorySync:
                         native.app = value.app
                     else:
                         native.domain, native.browser = value.domain, value.browser
+                elif collection == "usage_events":
+                    # A removed phone's late records must not restore its history.
+                    source = session.get(HubMetricSourceRow, value.device_id)
+                    if source is not None and source.deleted:
+                        continue
+                    if native is None:
+                        native = row_type(record_id=key[0])
+                    elif (
+                        UsageEventHour.model_validate_json(native.payload_json).revision
+                        > value.revision
+                    ):
+                        continue
+                    native.device_id, native.hour_ms = value.device_id, value.hour_ms
                 elif collection == "places":
                     if native is None:
                         native = row_type(place_id=key[0])
@@ -604,6 +681,12 @@ class HistorySync:
                     native.place_id, native.visited_on = str(value.place_id), str(value.visited_on)
                 setattr(native, payload_column, value.model_dump_json())
                 session.add(native)
+                if collection == "phone_usage" and wrapper.icon_rgba is not None:
+                    icons_to_save[(wrapper.source_id, value.app)] = wrapper.icon_rgba
+                elif collection == "site_usage" and wrapper.icon_rgba is not None:
+                    sites_to_save[value.domain] = wrapper.icon_rgba
+                if collection == "phone_usage" and wrapper.app_label is not None:
+                    labels_to_save[(wrapper.source_id, value.app)] = wrapper.app_label
                 if meta is None:
                     meta = HubHistorySyncRow(collection=collection, record_id=record.record_id)
                 meta.origin, meta.key_json, meta.digest = (
@@ -628,9 +711,25 @@ class HistorySync:
                 session.scalar(select(func.count()).select_from(HubPlaybackRow)) or 0
             ) > MAX_PLAYBACK_RECORDS:
                 raise ValueError("Shared playback exceeds its storage limit")
+        # Decoration is derived data; failed writes must never interrupt usage receipt.
+        icons = self.hub.phone_usage_repository.icons
+        for (source, app), label in labels_to_save.items():
+            with suppress(OSError):
+                key = icons.key(source, app)
+                if icons.read_label(key) != label:
+                    icons.save_label(key, label)
+        for (source, app), pixels in icons_to_save.items():
+            with suppress(OSError):
+                key = icons.key(source, app)
+                if icons.read(key) != decode_favicon(pixels):
+                    icons.save(key, pixels)
+        site_icons = FaviconStore(self.hub.settings.data_dir)
+        for domain, pixels in sites_to_save.items():
+            with suppress(OSError):
+                if site_icons.read(domain) != decode_favicon(pixels):
+                    site_icons.save(domain, pixels)
 
-    @staticmethod
-    def _erase(session, meta):
+    def _erase(self, session, meta):
         key = json.loads(meta.key_json)
         if not key:
             return
@@ -638,6 +737,14 @@ class HistorySync:
         row = session.get(row_type, tuple(key) if len(key) > 1 else key[0])
         if row is None or meta.collection == "metric_definitions":
             return
+        if (meta.collection == "phone_usage" and not row.suppressed) or (
+            meta.collection == "metric_sources" and not row.deleted
+        ):
+            with suppress(OSError):
+                self.hub.phone_usage_repository.icons.clear_source(row.source_id)
+        elif meta.collection == "site_usage":
+            with suppress(OSError):
+                FaviconStore(self.hub.settings.data_dir).path(row.domain).unlink(missing_ok=True)
         if meta.collection in SOURCED:
             row.suppressed = True
             row.payload = "{}" if meta.collection == "measurements" else None
@@ -656,6 +763,7 @@ class HistorySync:
             row.payload = source.model_copy(
                 update={"name": "Deleted device", "revoked": True}
             ).model_dump_json()
+            erase_device(session, row.source_id)
             for model, values in (
                 (
                     HubMeasurementRow,

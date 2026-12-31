@@ -17,6 +17,11 @@ class FocusPanel(QFrame):
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setWordWrap(True)
         layout.addWidget(self.title)
+        self.clock = QLabel("00:00:00")
+        self.clock.setObjectName("focusClock")
+        self.clock.setAccessibleName("Task timer remaining time")
+        self.clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.clock)
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setAccessibleName("Task time progress")
@@ -25,6 +30,7 @@ class FocusPanel(QFrame):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         controls = QGridLayout()
+        self.controls = controls
         self.buttons = {}
         for action, label in (
             ("pause", "Pause"),
@@ -54,6 +60,7 @@ class FocusPanel(QFrame):
         self.private = private
         if private:
             self.title.clear()
+            self.clock.clear()
             self.status.clear()
             self.task_id = None
             self.hide()
@@ -70,6 +77,7 @@ class FocusPanel(QFrame):
         self.progress.setValue(min(1000, state.elapsed_seconds * 1000 // state.target_seconds))
         remaining = max(0, state.target_seconds - state.elapsed_seconds)
         clock = f"{remaining // 3600:02}:{remaining // 60 % 60:02}:{remaining % 60:02}"
+        self.clock.setText(clock)
         self.status.setText(
             "Time goal reached. Task completed."
             if completed
@@ -85,3 +93,10 @@ class FocusPanel(QFrame):
         self.buttons["resume"].setVisible(not state.running and not completed)
         self.buttons["resume"].setText("Keep working" if state.reached else "Resume")
         self.show()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for index, button in enumerate(self.buttons.values()):
+            self.controls.removeWidget(button)
+            columns = 1 if self.width() < 650 else 3
+            self.controls.addWidget(button, index // columns, index % columns)

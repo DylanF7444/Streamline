@@ -40,6 +40,24 @@ data class UsageResult(
 
 /** Only the most recently resumed activity counts; overlapping apps never double count. */
 object ScreenTimeMath {
+    /** The foreground app and lock state after one Android signal. */
+    fun step(cursor: UsageCursor, event: UsageSignal): UsageCursor =
+        when (event.kind) {
+            UsageKind.RESUME -> cursor.copy(app = event.app, activity = event.activity)
+            UsageKind.PAUSE ->
+                if (
+                    cursor.app == event.app &&
+                        (cursor.activity == event.activity || event.activity == null)
+                )
+                    cursor.copy(app = null, activity = null)
+                else cursor
+            UsageKind.SCREEN_OFF -> cursor.copy(app = null, activity = null, interactive = false)
+            UsageKind.SCREEN_ON -> cursor.copy(interactive = true)
+            UsageKind.LOCK -> cursor.copy(app = null, activity = null, unlocked = false)
+            UsageKind.UNLOCK -> cursor.copy(unlocked = true)
+            UsageKind.SHUTDOWN -> UsageCursor(event.at, interactive = false, unlocked = false)
+        }
+
     fun accumulate(
         initial: UsageCursor,
         events: List<UsageSignal>,
@@ -72,24 +90,7 @@ object ScreenTimeMath {
         for (event in events.sortedBy { it.at }) {
             if (event.at < cursor.at || event.at >= end) continue
             advance(event.at)
-            cursor =
-                when (event.kind) {
-                    UsageKind.RESUME -> cursor.copy(app = event.app, activity = event.activity)
-                    UsageKind.PAUSE ->
-                        if (
-                            cursor.app == event.app &&
-                                (cursor.activity == event.activity || event.activity == null)
-                        )
-                            cursor.copy(app = null, activity = null)
-                        else cursor
-                    UsageKind.SCREEN_OFF ->
-                        cursor.copy(app = null, activity = null, interactive = false)
-                    UsageKind.SCREEN_ON -> cursor.copy(interactive = true)
-                    UsageKind.LOCK -> cursor.copy(app = null, activity = null, unlocked = false)
-                    UsageKind.UNLOCK -> cursor.copy(unlocked = true)
-                    UsageKind.SHUTDOWN ->
-                        UsageCursor(event.at, interactive = false, unlocked = false)
-                }
+            cursor = step(cursor, event)
         }
         advance(end)
         return UsageResult(cursor, totals, intervals)

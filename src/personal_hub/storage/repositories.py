@@ -699,6 +699,51 @@ class AuditRepository:
     record = append
     add = append
 
+    def append_coalesced(
+        self,
+        event: AuditEvent,
+        *,
+        repeat_after: timedelta = timedelta(hours=1),
+        metadata_keys: tuple[str, ...] | None = None,
+    ) -> bool:
+        """Sample repeated operational state, retaining transitions and source identity.
+
+        The retained timestamp stays fixed so continuous polling cannot postpone
+        the next hourly sample. Read the prior event from SQLite to survive restart.
+        Explicit actions and actual failures use append instead.
+        """
+        if not isinstance(event, AuditEvent):
+            raise TypeError("append_coalesced expects AuditEvent")
+        if repeat_after <= timedelta(0):
+            raise ValueError("Audit repeat interval must be positive")
+        values = self._row(event)
+        with self.database.session() as session:
+            previous = session.scalar(
+                select(HubAuditEventRow)
+                .where(
+                    HubAuditEventRow.event_type == event.event_type,
+                    HubAuditEventRow.source_type == event.source_type,
+                    HubAuditEventRow.source_id == event.source_id,
+                )
+                .order_by(HubAuditEventRow.occurred_at.desc(), HubAuditEventRow.audit_id)
+                .limit(1)
+            )
+            if previous is not None:
+                old_metadata = _json_object(previous.metadata_json)
+                keys = (
+                    metadata_keys
+                    if metadata_keys is not None
+                    else old_metadata.keys() | event.metadata.keys()
+                )
+                if (
+                    previous.outcome == event.outcome
+                    and all(old_metadata.get(key) == event.metadata.get(key) for key in keys)
+                    and timedelta(0) <= values.occurred_at - previous.occurred_at < repeat_after
+                ):
+                    return False
+            session.add(values)
+        return True
+
     def list(self, *, limit: int = 100) -> list[AuditEvent]:
         if not 1 <= limit <= 1_000:
             raise ValueError("Audit limit must be between 1 and 1000")

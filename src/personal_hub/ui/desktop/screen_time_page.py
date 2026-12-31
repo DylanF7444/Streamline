@@ -1,5 +1,6 @@
 """Accessible screen-time review, explicit recording consent and local controls."""
 
+from contextlib import suppress
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,7 @@ from personal_hub.screen_time.categories import usage_label
 from personal_hub.screen_time.collector import Observation, ScreenTimeRecorder, WindowsObserver
 from personal_hub.screen_time.contracts import AppRule, ScreenTimeSettings
 from personal_hub.screen_time.repository import bounds
+from personal_hub.screen_time.switches import SwitchRecorder
 from personal_hub.ui.desktop.browser_time_panel import BrowserTimePanel
 from personal_hub.ui.desktop.controls import WheelSafeDateEdit, WheelSafeSpinBox
 from personal_hub.ui.desktop.database_access import try_database_access
@@ -89,7 +91,7 @@ class ScreenTimePage(QScrollArea):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.addRow(
             text_label(
-                "Records app names and durations while Hub runs, including in the tray. Window titles, text, screenshots and website addresses are excluded. Idle and unavailable periods leave gaps."
+                "Records app names, durations and the time of each app switch while Hub runs, including in the tray. A switch counts after the new app stays in front for one second. Window titles, text, screenshots and website addresses are excluded. Idle and unavailable periods leave gaps."
             )
         )
         self.startup = QCheckBox("Start recording when Hub opens")
@@ -147,6 +149,10 @@ class ScreenTimePage(QScrollArea):
         self.timer = QTimer(self)
         self.timer.setInterval(5000)
         self.timer.timeout.connect(self.tick)
+        # Foreground changes are observed immediately, then confirmed after one second.
+        self.switch_timer = QTimer(self)
+        self.switch_timer.setSingleShot(True)
+        self.switch_timer.timeout.connect(self.observe_switch)
 
     def open_combined_metrics(self):
         if self.window and not self.private and not self.locked:
@@ -156,6 +162,7 @@ class ScreenTimePage(QScrollArea):
 
     def bind(self, controller, window):
         self.controller, self.window = controller, window
+        self.icon_cache.phone_store = controller.phone_usage_repository.icons
         try:
             self.settings = ScreenTimeSettings.model_validate(
                 controller.settings_repository.get("screen_time.settings", {})
@@ -178,6 +185,9 @@ class ScreenTimePage(QScrollArea):
         self.exclusions.setText(", ".join(self.settings.excluded_apps))
         self.observer = WindowsObserver()
         self.recorder = ScreenTimeRecorder(controller.screen_time_repository, self.settings)
+        self.switches = SwitchRecorder(
+            controller.usage_event_repository, controller.sync_service.device_id(), self.settings
+        )
         controller.screen_time_runtime = self.recorder
         self.browser.bind(controller)
         self.tray_action = QAction("Start screen-time recording", window)
@@ -196,6 +206,7 @@ class ScreenTimePage(QScrollArea):
         self.startup.toggled.connect(self.save_startup_preference)
         if self.settings.start_on_open and self.observer.supported and not window.locked:
             self.recorder.running = True
+        self.observer.watch(lambda: self.switch_timer.start(0))
         self.timer.start()
         self.tick()
 
@@ -230,6 +241,29 @@ class ScreenTimePage(QScrollArea):
             return
         self.tick()
 
+    def observe_switch(self, observation=None):
+        """In-memory only, so a busy database never delays or loses a switch time."""
+        if not self.controller or self.controller.is_closed:
+            return
+        self.switches.settings = self.settings
+        if not self.recorder.running:
+            self.switches.stop()
+            return
+        if self.window.locked:
+            self.switches.interrupt()
+            return
+        try:
+            wait = self.switches.observe(observation or self.observer.sample())
+        except OSError:
+            self.switches.interrupt()
+            return
+        if wait is not None:
+            self.switch_timer.start(int(wait * 1000) + 50)
+
+    def save_switches(self):
+        if self.switches.due() or not self.recorder.running or self.workspace.wants(4):
+            self.switches.flush()
+
     def tick(self):
         if not self.controller or self.controller.is_closed:
             return
@@ -255,6 +289,8 @@ class ScreenTimePage(QScrollArea):
                             observation.app, observation.executable_path
                         )
                     self.recorder.observe(observation)
+            self.observe_switch(observation)
+            self.save_switches()
             self.browser.tick(observation)
             self.refresh(background=True)
         except (OSError, ValueError, SQLAlchemyError):
@@ -410,8 +446,15 @@ class ScreenTimePage(QScrollArea):
     def _refresh(self, *, background=False):
         if not self.controller or self.controller.is_closed:
             return
+        if not background or self.private or self.locked:
+            # Navigation, filters and edits always show freshly queried history;
+            # phone totals and imports can change completed days at any time.
+            self.workspace.clear_caches()
         if not self.private and not self.locked and (not background or self.isVisible()):
-            self.workspace.refresh_sources()
+            if background:
+                self.workspace.refresh_sources_if_stale()
+            else:
+                self.workspace.refresh_sources()
         self.browser.refresh(background=background)
         self.indicator.update()
         running = self.recorder.running
@@ -446,6 +489,12 @@ class ScreenTimePage(QScrollArea):
             if not background and hasattr(self, "shared_usage"):
                 self.shared_usage.refresh()
             return
+        if self.workspace.wants(4):
+            # Long ranges take noticeably longer to read, so only explicit refreshes do it.
+            days = self.start_date.date().daysTo(self.end_date.date())
+            if not background or days <= 31:
+                self.workspace.usage_events.refresh()
+            return
         if self.workspace.mode == "settings":
             return
         if background and not (self.workspace.wants(0) or self.workspace.wants(0, history=True)):
@@ -465,7 +514,7 @@ class ScreenTimePage(QScrollArea):
         zone = ZoneInfo(zone_name)
 
         def label(app):
-            return usage_label(app, self.settings.rules)
+            return self.workspace.application_label(app)
 
         query = self.filter.text().casefold()
 
@@ -482,7 +531,7 @@ class ScreenTimePage(QScrollArea):
         self.fill(
             self.apps,
             [(*label(app), short_duration(seconds)) for app, seconds in top_apps],
-            icons=[self.icon_cache.application_icon(app) for app, _ in top_apps],
+            icons=[self.workspace.application_icon(app) for app, _ in top_apps],
         )
         set_usage_identities(self.apps, [app for app, _ in top_apps])
         restore_usage_selection(self.apps, selected_app)
@@ -511,14 +560,15 @@ class ScreenTimePage(QScrollArea):
                 (
                     max(r.start, lower).astimezone(zone).isoformat(timespec="seconds"),
                     min(r.end, upper).astimezone(zone).isoformat(timespec="seconds"),
-                    label(r.identity)[0],
+                    self.workspace.application_label(r.identity, r.device_id)[0],
                     self.workspace.device_labels.get(r.device_id, r.device_id),
                     duration(round((min(r.end, upper) - max(r.start, lower)).total_seconds())),
                 )
                 for r in matching_sessions
             ],
             icons=[
-                self.icon_cache.application_icon(record.identity) for record in matching_sessions
+                self.workspace.application_icon(record.identity, record.device_id)
+                for record in matching_sessions
             ],
             icon_column=2,
         )
@@ -634,23 +684,34 @@ class ScreenTimePage(QScrollArea):
             count = self.controller.screen_time_repository.delete_range(
                 start, end, zone, preview=True
             )
+            events = self.controller.usage_event_repository
+            self.switches.flush()
+            hours = events.delete_range(start, end, zone, platform="windows", preview=True)
             answer = QMessageBox.question(
                 self,
                 "Delete screen-time history",
-                f"Delete {count} complete sessions overlapping these dates? Sessions crossing "
-                "the range boundary are deleted in full. This affects screen-time history only.",
+                f"Delete {count} complete sessions and {hours} hour(s) of app switches overlapping "
+                "these dates? Sessions and hours crossing the range boundary are deleted in full. "
+                "This affects PC screen-time history only.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if answer == QMessageBox.StandardButton.Yes and not self.private:
                 self.recorder.reset()
                 self.controller.screen_time_repository.delete_range(start, end, zone)
+                events.delete_range(start, end, zone, platform="windows")
                 self.refresh()
         except (ValueError, SQLAlchemyError):
             self.status.setText("Could not delete history. Check the dates and retry.")
 
     def close_runtime(self):
         self.timer.stop()
+        self.switch_timer.stop()
+        if hasattr(self, "switches"):
+            self.observer.unwatch()
+            with suppress(OSError, ValueError, SQLAlchemyError, RuntimeError):
+                if not self.controller.is_closed:
+                    self.switches.flush()
         if hasattr(self.browser, "runtime"):
             self.browser.runtime.pause()
         if hasattr(self, "recorder"):

@@ -162,11 +162,12 @@ def test_narrow_logging_pages_are_scrollable_and_keyboard_accessible(ui, qtbot):
     window.resize(720, 460)
     window.show()
     window.activateWindow()
-    window.mode_selector.setFocus()
-    qtbot.waitUntil(window.mode_selector.hasFocus, timeout=2000)
-    qtbot.keyClick(window.mode_selector, Qt.Key.Key_End)
+    mode_button = window.mode_switch.buttons["Logging"]
+    mode_button.setFocus()
+    qtbot.waitUntil(mode_button.hasFocus, timeout=2000)
+    qtbot.keyClick(mode_button, Qt.Key.Key_Space)
     assert window.workspace_mode == "Logging"
-    qtbot.keyClick(window.mode_selector, Qt.Key.Key_Tab)
+    qtbot.keyClick(mode_button, Qt.Key.Key_Tab)
     assert window.navigation_buttons["Summary"].hasFocus(), window.focusWidget().objectName()
     qtbot.keyClick(window.navigation_buttons["Summary"], Qt.Key.Key_Tab)
     assert window.navigation_buttons["Weekly review"].hasFocus(), window.focusWidget().objectName()

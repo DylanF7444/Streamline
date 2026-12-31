@@ -2,6 +2,7 @@ package org.personalhub.metrics
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -32,10 +33,14 @@ class ScreenTimeTimelineUiTest {
         val dao = ScreenTimeDatabase.get(context).usage()
         dao.insert(AppUsage(day.toString(), "test.timeline.reader", 60_000, zone.id))
         dao.interval(AppUsageInterval(day.toString(), "test.timeline.reader", start, start + 60_000, zone.id))
+        // Home and system screens are recorded but not listed between apps.
+        dao.interval(AppUsageInterval(day.toString(), "com.android.systemui", start + 60_000, start + 90_000, zone.id))
         ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNode(hasText("Screen time") and hasClickAction()).performClick()
             compose.onNodeWithText("Review screen time and privacy").performScrollTo().performClick()
             compose.onNodeWithText("App timeline").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("60 sec", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("12:01:30", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Delete phone screen time history").performScrollTo().performClick()
             compose.onNodeWithText("Delete screen time").performClick()
             compose.waitUntil(5000) { runBlocking { dao.intervals(day.toString(), "test.timeline.reader").isEmpty() } }

@@ -11,6 +11,25 @@ from personal_hub.screen_time.repository import bounds
 from personal_hub.storage.database import HubBrowserTimeRow, HubPhoneUsageRow, HubScreenTimeRow
 from personal_hub.storage.usage_ownership import usage_ownership
 
+# Phone Home and system screens sit between almost every pair of apps. They stay in daily
+# totals but are left out of session lists. Android has no fixed name for a Home app, so
+# this lists the common ones; the phone itself asks Android.
+PHONE_HOME_SCREENS = (
+    "android",
+    "com.android.intentresolver",
+    "com.android.launcher",
+    "com.android.launcher3",
+    "com.android.permissioncontroller",
+    "com.android.systemui",
+    "com.google.android.apps.nexuslauncher",
+    "com.google.android.permissioncontroller",
+    "com.microsoft.launcher",
+    "com.miui.home",
+    "com.oneplus.launcher",
+    "com.oppo.launcher",
+    "com.sec.android.app.launcher",
+    "com.teslacoilsw.launcher",
+)
 MAX_TIMELINE_RECORDS = 10_000  # Per kind, across all devices, even at the largest page.
 
 
@@ -126,6 +145,7 @@ def device_timeline(hub, day, timezone, *, limit=200, device_id=None, start_day=
                 HubPhoneUsageRow.suppressed.is_(False),
                 HubPhoneUsageRow.day >= str((start_day or day) - timedelta(days=1)),
                 HubPhoneUsageRow.day <= str(day + timedelta(days=1)),
+                func.json_extract(HubPhoneUsageRow.payload, "$.app").not_in(PHONE_HOME_SCREENS),
                 func.julianday(end) > func.julianday(lower.isoformat()),
                 func.julianday(start) < func.julianday(upper.isoformat()),
             )

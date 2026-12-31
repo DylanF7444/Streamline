@@ -1,5 +1,77 @@
 # Desktop responsiveness — December 12, 2026
 
+## Continuous sync and tab-switch freezes — December 31, 2026
+
+Reported: periodic freezing and noticeable delay when switching tabs. Measured with a
+read-only SQLite backup of the live database (760 MB; 8,151 app and 5,502 website
+intervals; 58,262 ownership rows) in an isolated data directory, with network paused and
+sync redirected to an empty scratch folder. A watchdog sampled the UI thread whenever the
+Qt event loop stalled for more than 60 ms.
+
+**Self-sustaining sync loop.** Sampling the live database's setting timestamps (read-only)
+for 40 seconds showed a full incremental sync slice about every **7 seconds**, although
+the configured interval was 1 minute. Each automatic completion ran `render_all()` on the
+UI thread (**1.7 s** on the snapshot). `render_all()` restored the saved calendar mode;
+`set_calendar_mode` emitted `calendar_mode_changed` even when unchanged, and the
+coordinator re-saved `calendar_view_mode`. That key is a shared setting whose capture
+trigger compares `updated_at`, so the redundant save counted as a native change. The
+change revision then scheduled the next slice after the 3-second debounce, bypassing
+the interval. Independently, screen-time recording checkpoints every 5 seconds and
+would keep the same path busy.
+
+Changes:
+
+- Change-triggered automatic slices keep the 3-second debounce but start at most once
+  every **30 seconds** (`CHANGE_SYNC_MIN_SPACING_SECONDS`); the periodic interval and
+  catch-up continuation are unchanged.
+- An automatic incremental slice re-renders the desktop only when it applied peer
+  operations (`SyncResult.record_count > 0`). Snapshot (v1) sync and every explicit
+  request (Sync now, setup, upgrade, recovery, retirement, rejoin) still re-render.
+- `calendar_mode_changed` is emitted only for a real mode change, and the coordinator
+  skips writing an unchanged `calendar_view_mode`. Navigation skips rewriting an
+  unchanged `workspace_modes` (previously ~7.5 ms of write per tab switch).
+- `render_settings` applies network pause and privacy masking only when the value
+  changes. Re-applying unchanged masking rebuilt every page and cleared the Screen time
+  filter text and tables after each sync.
+- Local storage is measured only while Settings is the active page.
+
+**Recurring and navigation work.**
+
+- Screen time: background ticks reuse completed-day usage summaries for 60 seconds and
+  ranges that include today for 1 second (one refresh pass). Navigation, filter, date,
+  rule and deletion refreshes, and any sync that applied peer data, clear the cache;
+  reusing completed days on navigation was rejected because companion phone totals can
+  arrive for them at any time. Phone app labels are cached for 60 seconds
+  instead of being re-read from disk hundreds of times per refresh. Background ticks
+  re-list devices once a minute instead of every 5 seconds.
+- Day Replay (Summary) is built only while Summary is the active page; navigation builds
+  it, and the cheap daily facts still refresh in the background. Each usage provider's
+  interval count is computed once per projection instead of twice, and a new day renders
+  the cursor panels once instead of twice.
+- Device-sync status, progress and the snapshot table refresh only while their Settings
+  panel is visible (and once after unmasking), instead of every second.
+- Calendar navigation rebuilds the four views only when the saved calendar-view filter
+  or the local date changed; every calendar data change already renders immediately.
+
+Measured on the same snapshot (second navigation round, offscreen Qt, one run each):
+
+| Work on the UI thread | Before | After |
+| --- | ---: | ---: |
+| After an automatic slice that applied nothing | 1,687 ms `render_all` | none |
+| `render_all` when peer data arrives | 1,687 ms | 336 ms |
+| Screen time ticks, 15 s idle on the page | 854 ms | 147 ms |
+| Device-sync status tick while Settings is hidden | ~16 ms every second | skipped |
+| Switch to Calendar | 175 ms | 58 ms |
+| Switch to Summary | 354 ms | 307 ms |
+| Switch to Screen time | 321 ms | 274 ms |
+
+These numbers come from the snapshot harness, not the running installed app; the live
+loop cadence was observed before the change only.
+
+A rewrite of the ownership CTE that skipped this PC's own undeleted rows was measured and
+rejected: without planner statistics SQLite dropped the automatic index and the device
+list query took **1.25 s** instead of ~45 ms.
+
 ## Shared-folder sync stalls — December 15, 2026
 
 The laptop report describes frequent, recoverable pauses across actions. The laptop is

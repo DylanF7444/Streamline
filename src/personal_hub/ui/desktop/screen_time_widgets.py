@@ -4,8 +4,8 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from html import escape
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -352,6 +352,7 @@ class DayTimelineCanvas(QWidget):
         self.partial = False
         self.sources = ()
         self.source_labels = {}
+        self.marks = ()
         self.overlap_devices = False
         self._hover_position = self._hover_global_position = None
         self.setMouseTracking(True)
@@ -359,19 +360,32 @@ class DayTimelineCanvas(QWidget):
         self.setMinimumWidth(0)
         self.setAccessibleName("Day timeline: Apps and Websites in separate lanes")
 
-    def set_data(self, lower, upper, intervals, *, partial=False, sources=None, source_labels=None):
+    def set_data(
+        self,
+        lower,
+        upper,
+        intervals,
+        *,
+        partial=False,
+        sources=None,
+        source_labels=None,
+        marks=(),
+    ):
+        """``marks`` are (source, "unlock" or "switch", app name, time) on the Apps lanes."""
         intervals = tuple(intervals)
+        marks = tuple(marks)
         sources = tuple(sources) if sources is not None else ("",) * len(intervals)
         if len(sources) != len(intervals):
             raise ValueError("Timeline intervals require matching source identities")
         source_labels = dict(source_labels or {})
-        changed = (lower, upper, intervals, partial, sources, source_labels) != (
+        changed = (lower, upper, intervals, partial, sources, source_labels, marks) != (
             self.lower,
             self.upper,
             self.intervals,
             self.partial,
             self.sources,
             self.source_labels,
+            self.marks,
         )
         hover = self._hover_position, self._hover_global_position
         if changed:
@@ -380,6 +394,7 @@ class DayTimelineCanvas(QWidget):
         self.intervals = intervals
         self.partial = partial
         self.sources, self.source_labels = sources, source_labels
+        self.marks = marks
         self.selected = -1
         self.setAccessibleDescription(
             "\n".join(
@@ -400,6 +415,7 @@ class DayTimelineCanvas(QWidget):
         self.intervals = ()
         self.sources = ()
         self.source_labels = {}
+        self.marks = ()
         self.hit_boxes = []
         self.selected = -1
         self.setAccessibleDescription("")
@@ -501,9 +517,20 @@ class DayTimelineCanvas(QWidget):
                 if start <= stamp < end
             }
             devices = tuple(sorted(devices, key=lambda source: source not in active))
+        # Marks are thinner than a pointer, so include those within a few pixels.
+        reach = timedelta(seconds=max(1, span / width * 4))
+        nearby = [mark for mark in self.marks if abs(mark[3] - stamp) <= reach]
         for source in devices[:8]:
             if self.source_labels:
                 lines.append(self.source_labels.get(source, source))
+            events = sorted((mark for mark in nearby if mark[0] == source), key=lambda m: m[3])
+            for _, event, name, at in events[:3]:
+                at = at.astimezone(getattr(self, "display_zone", lower.tzinfo))
+                lines.append(
+                    f"{at:%H:%M:%S} " + ("Unlocked" if event == "unlock" else f"Switched to {name}")
+                )
+            if len(events) > 3:
+                lines.append(f"{len(events) - 3} more events nearby")
             for kind in ("Apps", "Websites"):
                 names = list(
                     dict.fromkeys(
@@ -620,6 +647,8 @@ class DayTimelineCanvas(QWidget):
                         rect.adjusted(4, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, name
                     )
                 self.hit_boxes.append((rect, index))
+            if kind == "Apps":
+                self.paint_marks(painter, source, left, width, lower, span, top, line * 2)
         painter.setPen(palette.color(QPalette.ColorRole.Text))
         for fraction in (0, 0.25, 0.5, 0.75, 1):
             stamp = datetime.fromtimestamp(
@@ -632,6 +661,26 @@ class DayTimelineCanvas(QWidget):
                 Qt.AlignmentFlag.AlignCenter,
                 caption,
             )
+
+    def paint_marks(self, painter, source, left, width, lower, span, top, height):
+        """Keep marks outside the bars, where they stay visible against any device color."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self.palette().color(QPalette.ColorRole.Text))
+        for mark_source, event, _, at in self.marks:
+            if source is not None and mark_source != source:
+                continue
+            x = left + (at - lower).total_seconds() / span * width
+            if not left <= x <= left + width:
+                continue
+            if event == "unlock":
+                painter.drawPolygon(
+                    QPolygonF([QPointF(x - 4, top - 7), QPointF(x + 4, top - 7), QPointF(x, top)])
+                )
+            else:
+                painter.drawRect(QRectF(x - 0.5, top + height + 1, 1, 5))
+        painter.restore()
 
     def mousePressEvent(self, event):
         for rect, index in reversed(self.hit_boxes):

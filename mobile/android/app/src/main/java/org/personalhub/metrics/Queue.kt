@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
@@ -37,14 +38,17 @@ abstract class ReadingDao {
         day: LocalDate,
         zone: ZoneId,
         freshStart: Boolean = false,
+        at: Instant? = null,
     ) {
-        val delta = CounterMath.delta(if (freshStart) null else checkpoint(), sample) ?: return
+        val previous = if (freshStart) null else checkpoint()
+        val delta = CounterMath.delta(previous, sample) ?: return
         val payload = Wire.steps(day, zone, 0)
-        val old =
-            get(payload.getString("record_id"))?.let { JSONObject(it.payload).getLong("value") }
-                ?: 0
-        record(Wire.steps(day, zone, old + delta))
-        checkpoint(sample)
+        val old = get(payload.getString("record_id"))?.let { JSONObject(it.payload) }
+        val buckets = SensorStepBuckets.append(
+            SensorStepBuckets.read(old), previous, sample, at, day, zone, delta,
+        )
+        record(Wire.steps(day, zone, (old?.getLong("value") ?: 0) + delta, buckets))
+        checkpoint(sample.copy(observedAt = at?.toString(), timezone = zone.id))
     }
 
     @Query("SELECT * FROM readings WHERE recordId = :id")
@@ -78,7 +82,7 @@ abstract class ReadingDao {
     }
 }
 
-@Database(entities = [Reading::class, CounterCheckpoint::class], version = 2, exportSchema = false)
+@Database(entities = [Reading::class, CounterCheckpoint::class], version = 3, exportSchema = false)
 abstract class QueueDatabase : RoomDatabase() {
     abstract fun readings(): ReadingDao
 
@@ -93,6 +97,13 @@ abstract class QueueDatabase : RoomDatabase() {
                     )
                 }
             }
+        val timingMigration =
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE counter_checkpoint ADD COLUMN observedAt TEXT")
+                    db.execSQL("ALTER TABLE counter_checkpoint ADD COLUMN timezone TEXT")
+                }
+            }
 
         fun phone(context: Context): QueueDatabase =
             phoneInstance
@@ -103,7 +114,8 @@ abstract class QueueDatabase : RoomDatabase() {
                                 QueueDatabase::class.java,
                                 "personal-hub-phone-steps.db",
                             )
-                            .addMigrations(migration)
+                            .addMigrations(migration, timingMigration)
+                            .addCallback(SyncV2NativeCapture.callback("steps"))
                             .build()
                             .also { phoneInstance = it }
                 }
@@ -117,7 +129,8 @@ abstract class QueueDatabase : RoomDatabase() {
                                 QueueDatabase::class.java,
                                 "personal-hub-metrics.db",
                             )
-                            .addMigrations(migration)
+                            .addMigrations(migration, timingMigration)
+                            .addCallback(SyncV2NativeCapture.callback("steps"))
                             .build()
                             .also { instance = it }
                 }

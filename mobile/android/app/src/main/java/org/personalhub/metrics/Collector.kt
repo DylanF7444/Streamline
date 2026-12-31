@@ -28,7 +28,7 @@ data class StepTimeBucket(val start: Instant, val end: Instant, val count: Long)
 
 class HealthStepAccess(private val context: Context) : StepAccess {
     override suspend fun buckets(day: LocalDate, zone: ZoneId): List<StepTimeBucket> {
-        val start = day.atStartOfDay(zone).toInstant()
+        val start = maxOf(day.atStartOfDay(zone).toInstant(), reportingStart())
         val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant()
         val now = Instant.now()
         if (now <= start) return emptyList()
@@ -47,6 +47,10 @@ class HealthStepAccess(private val context: Context) : StepAccess {
         }
     }
 
+    private fun reportingStart(): Instant = Instant.ofEpochMilli(
+        context.getSharedPreferences("metrics", Context.MODE_PRIVATE).getLong("timezone_changed_at", 0)
+    )
+
     override suspend fun requireAccess(background: Boolean) {
         check(HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE) {
             "Install or update Health Connect and configure a step-recording source."
@@ -60,6 +64,9 @@ class HealthStepAccess(private val context: Context) : StepAccess {
     }
 
     override suspend fun total(day: LocalDate, zone: ZoneId): Long? {
+        val start = maxOf(day.atStartOfDay(zone).toInstant(), reportingStart())
+        val end = day.plusDays(1).atStartOfDay(zone).toInstant()
+        if (start >= end) return null
         val response =
             HealthConnectClient.getOrCreate(context)
                 .aggregate(
@@ -67,7 +74,7 @@ class HealthStepAccess(private val context: Context) : StepAccess {
                         metrics = setOf(StepsRecord.COUNT_TOTAL),
                         timeRangeFilter =
                             TimeRangeFilter.between(
-                                day.atStartOfDay(zone).toInstant(),
+                                start,
                                 day.plusDays(1).atStartOfDay(zone).toInstant(),
                             ),
                     )
@@ -93,16 +100,30 @@ class Collector(
         else "Collection complete; ${dao.pendingCount()} pending records."
     }
 
-    private suspend fun collectHealth(background: Boolean) {
+    private suspend fun collectHealth(background: Boolean) = AppTimezone.mutex.withLock {
         access.requireAccess(background)
-        val zone = ZoneId.of(prefs.getString("timezone", ZoneId.systemDefault().id))
+        val zone = AppTimezone.zone(context)
         val today = fixedToday ?: LocalDate.now(zone)
         val reconcile = prefs.getString("reconciled", "") != today.toString()
         for (daysAgo in (if (reconcile) 29 else 0) downTo 0) {
             val day = today.minusDays(daysAgo.toLong())
+            val effective = Instant.ofEpochMilli(prefs.getLong("timezone_changed_at", 0))
+            if (day.plusDays(1).atStartOfDay(zone).toInstant() <= effective) continue
             val buckets = access.buckets(day, zone)
             val total = access.total(day, zone)
-            if (total != null) dao.record(Wire.steps(day, zone, total, buckets))
+            if (total != null) {
+                val baseline = prefs.getString("timezone_health_baseline", null)
+                    ?.let { org.json.JSONObject(it) }
+                    ?.takeIf { it.getString("record_id") == Wire.steps(day, zone, 0).getString("record_id") }
+                val savedBuckets = baseline?.optJSONArray("step_buckets")
+                val previous = (0 until (savedBuckets?.length() ?: 0)).map { index ->
+                    val bucket = savedBuckets!!.getJSONObject(index)
+                    StepTimeBucket(Instant.parse(bucket.getString("start")),
+                        Instant.parse(bucket.getString("end")), bucket.getLong("count"))
+                }
+                val payload = Wire.steps(day, zone, total + (baseline?.getLong("value") ?: 0), previous + buckets)
+                dao.record(payload)
+            }
         }
         prefs.edit().putString("reconciled", today.toString()).apply()
     }

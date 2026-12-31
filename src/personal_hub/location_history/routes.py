@@ -62,20 +62,29 @@ def _display_coordinates(points):
     return coordinates
 
 
-def route_features(records, timezone, *, smooth=False, max_gap_seconds=60):
-    """At most 20,000 points, split at minute gaps, coarse fixes, dates and pauses."""
-    if len(records) > 20_000:
-        raise ValueError("select a smaller location range")
-    if max_gap_seconds not in {60, 180} or (smooth and max_gap_seconds != 60):
-        raise ValueError("smoothing uses observed minute gaps; road candidates allow three minutes")
-    zone = ZoneInfo(timezone)
+def _prefer_gps(points):
+    """Omit competing network estimates only near precise GPS in this connected segment."""
+    nearby = set()
+    for ordered in (points, reversed(points)):
+        gps = None
+        for point in ordered:
+            if point.provider == "gps" and point.accuracy_m <= 50:
+                gps = point
+            elif (
+                point.provider == "network"
+                and gps is not None
+                and abs((point.recorded_at - gps.recorded_at).total_seconds()) < 120
+            ):
+                nearby.add(point.record_id)
+    return [point for point in points if point.record_id not in nearby]
+
+
+def _segments(records, zone, max_gap_seconds):
     segments, segment, previous = [], [], None
-    distance = 0.0
     for record in records:
         join = False
         if previous:
             seconds = (record.recorded_at - previous.recorded_at).total_seconds()
-            meters = distance_m(previous, record)
             join = (
                 record.session_id == previous.session_id
                 and record.recorded_at.astimezone(zone).date()
@@ -84,10 +93,9 @@ def route_features(records, timezone, *, smooth=False, max_gap_seconds=60):
                 and record.accuracy_m <= 50
                 and previous.accuracy_m <= 50
                 and abs(record.longitude - previous.longitude) <= 180
-                and meters <= 350 * seconds + record.accuracy_m + previous.accuracy_m
+                and distance_m(previous, record)
+                <= 350 * seconds + record.accuracy_m + previous.accuracy_m
             )
-            if join and meters > max(previous.accuracy_m, record.accuracy_m):
-                distance += meters
         if not join and segment:
             segments.append(segment)
             segment = []
@@ -95,6 +103,113 @@ def route_features(records, timezone, *, smooth=False, max_gap_seconds=60):
         previous = record
     if segment:
         segments.append(segment)
+    return segments
+
+
+def precise_gps(record):
+    return record.provider == "gps" and record.accuracy_m <= 50 and not record.mocked
+
+
+def latest_location(records, *, at=None):
+    """Prefer fresh precise GPS; otherwise show the best recent approximate observation."""
+    observed = [r for r in records if not r.mocked and (at is None or r.recorded_at <= at)]
+    if not observed:
+        return None
+    last = observed[-1]
+    recent = [
+        r
+        for r in observed
+        if r.session_id == last.session_id
+        and 0 <= (last.recorded_at - r.recorded_at).total_seconds() < 30
+    ]
+    anchor = at or last.recorded_at
+    precise = [
+        r for r in recent if precise_gps(r) and 0 <= (anchor - r.recorded_at).total_seconds() < 30
+    ]
+    if precise:
+        return precise[-1]
+    if precise_gps(last):
+        return last
+    approximate = [r for r in recent if not precise_gps(r)]
+    return (
+        min(approximate, key=lambda r: (r.accuracy_m, -r.recorded_at.timestamp(), str(r.record_id)))
+        if approximate
+        else last
+    )
+
+
+def review_route_features(records, timezone, *, smooth=True):
+    """Precise GPS lines plus isolated approximate observations, never provider spokes."""
+    features, distance = route_features(records, timezone, smooth=smooth, gps_only=True)
+    zone, recent = ZoneInfo(timezone), None
+    for record in records:
+        if precise_gps(record):
+            recent = record
+            continue
+        if record.mocked:
+            continue
+        if (
+            record.provider != "gps"
+            and recent is not None
+            and recent.session_id == record.session_id
+            and 0 <= (record.recorded_at - recent.recorded_at).total_seconds() < 30
+        ):
+            continue
+        features["features"].append(
+            {
+                "type": "Feature",
+                "properties": {
+                    "day": str(record.recorded_at.astimezone(zone).date()),
+                    "color": 0,
+                    "approximate": True,
+                    "provider": record.provider,
+                    "accuracy_m": record.accuracy_m,
+                    "presentation": "approximate_observation",
+                },
+                "geometry": {"type": "Point", "coordinates": [record.longitude, record.latitude]},
+            }
+        )
+    return features, distance
+
+
+def route_features(
+    records, timezone, *, smooth=False, prefer_gps=False, gps_only=False, max_gap_seconds=60
+):
+    """At most 20,000 points, split at minute gaps, coarse fixes, dates and pauses."""
+    if len(records) > 20_000:
+        raise ValueError("select a smaller location range")
+    if max_gap_seconds not in {60, 180} or (smooth and max_gap_seconds != 60):
+        raise ValueError("smoothing uses observed minute gaps; road candidates allow three minutes")
+    zone = ZoneInfo(timezone)
+    if gps_only:
+        # Ignore network centroids entirely, including ones isolated by an impossible
+        # provider jump. Poor GPS remains a barrier; omitted fixes never bridge time gaps.
+        groups, group = [], []
+        for record in records:
+            if precise_gps(record):
+                group.append(record)
+            elif record.provider == "gps" and group:
+                groups.append(group)
+                group = []
+        if group:
+            groups.append(group)
+        segments = [s for group in groups for s in _segments(group, zone, max_gap_seconds)]
+    else:
+        segments = _segments(records, zone, max_gap_seconds)
+    if smooth or prefer_gps:
+        # Split first to preserve every existing pause/coarse-fix barrier. Split again
+        # after selection so removing network estimates never bridges a longer GPS gap.
+        segments = [
+            selected
+            for points in segments
+            for selected in _segments(_prefer_gps(points), zone, max_gap_seconds)
+        ]
+    distance = 0.0
+    for points in segments:
+        for previous, record in zip(points, points[1:], strict=False):
+            meters = distance_m(previous, record)
+            if meters > max(previous.accuracy_m, record.accuracy_m):
+                distance += meters
     features = []
     for index, points in enumerate(segments):
         day = points[0].recorded_at.astimezone(zone).date()

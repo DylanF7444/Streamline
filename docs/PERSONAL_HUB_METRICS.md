@@ -1,5 +1,12 @@
 # Personal metrics center
 
+December 28, 2026: Companion **0.11.5 (31)** adds phone-sensor replay intervals in metrics
+v2 using the existing shared-folder transfer. Adjacent observed differences ending in one
+UTC minute are grouped, with actual endpoints and no interpolation. Daily totals and
+revisions remain authoritative; old or ambiguous timing stays daily-only. Windows replay
+already consumes these buckets, including partial coverage and batch-duration details.
+See [sensor daily replay](PERSONAL_HUB_ANDROID_STEPS.md).
+
 December 12, 2026 shared-folder-only update: current phone setup uses the shared folder in
 [Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md). Metrics → Shared folder replaces
 Devices and transfer. Registration, pairing, per-source upload permission controls and paired
@@ -223,6 +230,8 @@ Steps are consolidated totals for a complete reporting day, with a fixed identit
 The start and end represent local midnights, including 23- and 25-hour DST days. The current
 day may be incomplete and is still revised under the same identity. Reporting dates retain
 their recorded timezone; charts do not silently redistribute totals into another timezone.
+If the phone changes its reporting timezone, earlier day reports keep their original zone
+and the source metadata can show the new zone without resetting its identity.
 
 Every source owns its record IDs and monotonic positive revisions. Identical retries and
 older revisions are harmless. Conflicting content at the same revision fails the entire

@@ -1,5 +1,48 @@
 # Screen time
 
+January 1, 2027: **Unlocks & switches** adds exact PC app-switch times and received phone
+unlock and app-switch times. Windows announces each foreground change; the app is sampled
+through the existing executable-name path and the switch is saved with its original time
+after the app has stayed in front for **one second**. The five-second sample is a fallback.
+Lock, idle, excluded apps and Windows surfaces (lock screen, Start, Search, shell) and
+Snipping Tool are passed over, so returning to the same app is not a switch. The first app after recording
+starts or resumes is only a starting point. Switches are held in memory and saved about once
+a minute, or at once on pause, on close and while the view is open; an abrupt stop can lose
+up to about a minute. Recording follows app recording and has no separate toggle. Apps that
+Windows hosts in a shared process appear under that process, as in app time.
+
+Timeline and exact History leave out phone Home and system screens, which otherwise appear
+between almost every pair of apps. Phone daily totals still include that time.
+
+Schema 27 stores `hub_usage_events`: one JSON record per device and UTC hour with at most
+600 unlocks and 600 switches; later events in a full hour are dropped. JSON export, backup,
+masking, lock and date/device deletion include them. Deletion removes whole hourly records.
+Reviews longer than 31 days refresh on navigation instead of every five seconds.
+
+December 30, 2026: larger shared histories now sync within 64 MiB JSON/96 MiB file bounds.
+Phone app metadata survives deletion of the daily row that first carried it when other
+shared usage for that same app/source remains. Replayed deletion markers do not repeatedly
+erase retained app icons. Labels and icons are emitted once per retained app/source;
+deleted usage is never recreated. See `PERSONAL_HUB_DEVICE_SYNC.md` for update requirements.
+
+December 28, 2026: Android display names received from Companion **0.11.3 (29)** replace
+package IDs in Apps, exact History and Timeline. Name search and original-device filtering
+use the same source-specific cache; local user aliases remain authoritative. The package ID
+continues to identify usage and rules. Update the companion and Windows PCs, then exchange
+the shared folder to receive names and actual phone icons. Unavailable metadata keeps the
+existing fallback. No usage durations, record revisions or collection permissions change.
+
+December 22, 2026: Apps, exact History and Timeline rows show Android app icons
+received from Companion **0.10.2 (23)** through approved shared-folder usage sharing.
+The source-specific, fixed-size pixel cache refreshes the view as icons arrive or
+change. Device filters choose that phone's icon; All devices uses an available
+contributing phone. Website rows also show browser-cached icons, including those
+received with approved website history. Missing or unavailable icons retain initials.
+No icon service is contacted. Masking/lock clears in-memory icons and source mappings;
+history/source deletion clears the corresponding derived pixels. Database restore
+clears both disk icon caches. See the browser and Android screen-time documents for
+update instructions and cache bounds.
+
 December 21, 2026: updated Android companions supply exact phone app intervals through
 approved usage sharing. Timeline and exact History align them with PCs using source
 filtering, bounded paging, reporting-timezone clipping and privacy clearing. Legacy

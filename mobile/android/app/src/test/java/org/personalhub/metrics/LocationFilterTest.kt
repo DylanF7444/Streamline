@@ -18,93 +18,128 @@ class LocationFilterTest {
         ) // approximate consent is honored
     }
 
-    @Test
-    fun samplingDropsJitterAndOutOfOrderFixesButKeepsMovementAndHeartbeat() {
-        assertTrue(LocationFilter.keep(null, start, 120))
-        assertFalse(LocationFilter.keep(start, start.copy(latitude = 42.0), 120))
-        assertFalse(
-            LocationFilter.keep(
-                start,
-                start.copy(
-                    atMillis = start.atMillis + 120000,
-                    elapsedNanos = start.elapsedNanos + 120000000000,
-                ),
-                120,
-            )
-        )
-        assertTrue(
-            LocationFilter.keep(
-                start,
-                start.copy(
-                    latitude = 41.89,
-                    atMillis = start.atMillis + 120000,
-                    elapsedNanos = start.elapsedNanos + 120000000000,
-                ),
-                120,
-            )
-        )
-        assertTrue(
-            LocationFilter.keep(
-                start,
-                start.copy(
-                    atMillis = start.atMillis + 600000,
-                    elapsedNanos = start.elapsedNanos + 600000000000,
-                ),
-                120,
-            )
-        )
-    }
+    private fun after(seconds: Double, fix: LocationFix = start): LocationFix = fix.copy(
+        atMillis = start.atMillis + (seconds * 1000).toLong(),
+        elapsedNanos = start.elapsedNanos + (seconds * 1_000_000_000).toLong(),
+    )
 
     @Test
-    fun detailedSamplingKeepsWalkingCornersWithoutStationaryJitter() {
+    fun detailedCadenceSavesStationaryFixesWithoutTenMinuteSuppression() {
         assertEquals(10L, LocationFilter.intervalSeconds(false))
         assertEquals(5L, LocationFilter.intervalSeconds(true))
-        val first = start.copy(accuracy = 4.0)
-        val corner = first.copy(
-            latitude = first.latitude + 0.00008,
-            atMillis = first.atMillis + 10000,
-            elapsedNanos = first.elapsedNanos + 10000000000,
-        )
-        val turn = corner.copy(
-            longitude = corner.longitude + 0.0001,
-            atMillis = corner.atMillis + 10000,
-            elapsedNanos = corner.elapsedNanos + 10000000000,
-        )
-        assertTrue(LocationFilter.keep(first, corner, 10))
-        assertTrue(LocationFilter.keep(corner, turn, 10))
-        assertFalse(LocationFilter.keep(first, corner.copy(latitude = first.latitude + 0.00001), 10))
-        val early = corner.copy(
-            atMillis = first.atMillis + 5000,
-            elapsedNanos = first.elapsedNanos + 5000000000,
-        )
-        assertFalse(LocationFilter.keep(first, early, 10))
-        assertTrue(LocationFilter.keep(first, early, 5))
+        val state = LocationSamplingState()
+        for (index in 0..24) {
+            val fix = after(index * 5.0)
+            assertTrue("stationary fix $index must be saved", state.keep(fix, 5))
+            state.saved(fix)
+        }
     }
 
     @Test
-    fun coarseNetworkFixDoesNotDisplaceRecentPreciseTrackButFallbackStillWorks() {
-        val coarse = start.copy(
-            latitude = 41.89,
-            accuracy = 1000.0,
-            provider = "network",
-            atMillis = start.atMillis + 10000,
-            elapsedNanos = start.elapsedNanos + 10000000000,
-        )
-        assertFalse(LocationFilter.keep(start, coarse, 10))
-        assertTrue(LocationFilter.keep(null, coarse, 10))
-        assertTrue(LocationFilter.keep(start, coarse.copy(
-            atMillis = start.atMillis + 120000,
-            elapsedNanos = start.elapsedNanos + 120000000000,
-        ), 10))
-        val recovery = coarse.copy(
-            accuracy = 5.0,
-            provider = "gps",
-            atMillis = coarse.atMillis + 1000,
-            elapsedNanos = coarse.elapsedNanos + 1000000000,
-        )
-        assertTrue(LocationFilter.keep(coarse, recovery, 10))
-        assertFalse(LocationFilter.keep(coarse, recovery.copy(atMillis = coarse.atMillis), 10))
-        assertFalse(LocationFilter.keep(coarse, recovery.copy(elapsedNanos = coarse.elapsedNanos), 10))
+    fun slightlyEarlyAndroidCallbacksDoNotHalveSelectedCadence() {
+        val state = LocationSamplingState()
+        for (index in 0..24) {
+            val fix = after(index * 4.999)
+            assertTrue(state.keep(fix, 5))
+            state.saved(fix)
+        }
+        assertFalse(LocationFilter.keep(start, after(4.0), 5))
+        assertFalse(LocationFilter.keep(start, after(5.0), 10))
+        assertTrue(LocationFilter.keep(start, after(9.999), 10))
+    }
+
+    @Test
+    fun changedFrequencyUsesNewCadenceOnTheNextFix() {
+        val state = LocationSamplingState()
+        state.saved(start)
+        assertFalse(state.keep(after(5.0), 10))
+        assertTrue(state.keep(after(5.0), 5))
+        state.saved(after(5.0))
+        assertFalse(state.keep(after(10.0), 10))
+        assertTrue(state.keep(after(15.0), 10))
+    }
+
+    @Test
+    fun weakGpsAndNetworkObservationsAreRetainedWithTheirActualAccuracy() {
+        for (accuracy in listOf(50.1, 100.0, 1000.0, 10000.0)) {
+            val state = LocationSamplingState()
+            for (index in 0..24) {
+                val fix = after(index * 5.0, start.copy(accuracy = accuracy))
+                assertTrue(state.keep(fix, 5))
+                state.saved(fix)
+            }
+        }
+        val network = start.copy(provider = "network", accuracy = 1000.0)
+        val state = LocationSamplingState()
+        assertTrue(state.keep(network, 5)) // No initial GPS lock required.
+        state.saved(network)
+        assertTrue(state.keep(after(5.0, network), 5))
+        assertFalse(state.keep(after(5.0, network.copy(accuracy = 10001.0)), 5))
+    }
+
+    @Test
+    fun preciseGpsWinsUntilSignalLossThenFallbackAndImmediateRecoveryWork() {
+        val state = LocationSamplingState()
+        assertTrue(state.keep(start, 5)); state.saved(start)
+        val network = start.copy(provider = "network", accuracy = 5.0, latitude = 42.0)
+        assertFalse(state.keep(after(29.0, network), 5))
+        assertTrue(state.keep(after(30.0, network), 5))
+        state.saved(after(30.0, network))
+        assertTrue(state.keep(after(31.0), 5)) // Recover before the next five-second slot.
+        state.saved(after(31.0))
+        assertFalse(state.keep(after(36.0, network), 5))
+        assertFalse(state.keep(after(30.0, network), 5)) // Delayed callback cannot displace GPS.
+    }
+
+    @Test
+    fun unsavedGpsObservationsRefreshPriorityAndPoorGpsCannotEraseRecentPreciseGps() {
+        val state = LocationSamplingState()
+        assertTrue(state.keep(start, 10)); state.saved(start)
+        assertFalse(state.keep(after(5.0), 10))
+        val network = start.copy(provider = "network", accuracy = 5.0)
+        assertFalse(state.keep(after(34.0, network), 10))
+        assertTrue(state.keep(after(35.0, network), 10))
+        assertTrue(state.keep(after(20.0, start.copy(accuracy = 500.0)), 10))
+        assertFalse(state.keep(after(25.0, network), 10))
+        assertTrue(state.keep(after(35.0, network), 10))
+    }
+
+    @Test
+    fun betterNetworkCoversWeakGpsAndGpsOnlyOptOutIsEnforced() {
+        val state = LocationSamplingState()
+        val weak = start.copy(accuracy = 500.0)
+        assertTrue(state.keep(weak, 5)); state.saved(weak)
+        val network = start.copy(provider = "network", accuracy = 80.0)
+        assertTrue(state.keep(after(5.0, network), 5))
+        assertFalse(state.keep(after(5.0, network.copy(accuracy = 1000.0)), 5))
+        assertFalse(state.keep(after(60.0, network), 5, allowNetwork = false))
+        assertTrue(state.keep(after(60.0, weak), 5, allowNetwork = false))
+        assertFalse(LocationFilter.keep(null, start.copy(provider = "fused"), 5))
+    }
+
+    @Test
+    fun delayedPreciseRecoveryStillRefreshesGpsPriority() {
+        val state = LocationSamplingState()
+        assertTrue(state.keep(start, 5)); state.saved(start)
+        val network = start.copy(provider = "network", accuracy = 5.0)
+        assertTrue(state.keep(after(30.0, network), 5))
+        state.saved(after(30.0, network))
+        assertFalse(state.keep(after(33.0, start.copy(accuracy = 1000.0)), 5))
+        assertTrue(state.keep(after(32.0), 5))
+        state.saved(after(32.0))
+        assertFalse(state.keep(after(37.0, network), 5))
+    }
+
+    @Test
+    fun timestampsMustAdvanceAndNoMissingFixesAreSynthesized() {
+        assertFalse(LocationFilter.keep(start, start, 5))
+        assertFalse(LocationFilter.keep(start, after(-5.0), 5))
+        assertFalse(LocationFilter.keep(start, after(5.0).copy(atMillis = start.atMillis), 5))
+        assertFalse(LocationFilter.keep(start, after(5.0).copy(elapsedNanos = start.elapsedNanos), 5))
+        val state = LocationSamplingState()
+        state.saved(start)
+        assertTrue(state.keep(after(30.0, start.copy(provider = "network")), 5))
+        assertTrue(state.keep(after(80.0), 5))
     }
 
     @Test

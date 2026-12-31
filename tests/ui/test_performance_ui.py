@@ -274,3 +274,77 @@ def test_readable_layout_is_cached_remeasured_and_cleared_for_privacy(qtbot):
     assert revised.toPlainText() == "Revised title"
     view.clear()
     assert not delegate._documents and not delegate._sizes
+
+
+def test_idle_sync_slices_do_not_rebuild_the_desktop(ui, monkeypatch):
+    _, _, coordinator = ui
+    sync = coordinator.device_sync_coordinator
+    render = Mock()
+    monkeypatch.setattr(coordinator, "render_all", render)
+    monkeypatch.setattr(sync.usage, "refresh", Mock())
+    sync.automation.completed = True
+    sync.automation.render_needed = False
+    sync.tick()
+    assert not render.called and not sync.automation.completed
+    sync.automation.completed = True
+    sync.automation.render_needed = True
+    sync.tick()
+    render.assert_called_once()
+
+
+def test_rerendering_unchanged_settings_neither_saves_nor_rebuilds_pages(ui, monkeypatch):
+    hub, window, coordinator = ui
+    window.set_calendar_mode("week")
+    stamps = hub.settings_repository.all_with_timestamps()
+    set_state = Mock(wraps=window.screen_time_page.set_state)
+    monkeypatch.setattr(window.screen_time_page, "set_state", set_state)
+    window.screen_time_page.filter.setText("editor")
+    coordinator.render_all()
+    after = hub.settings_repository.all_with_timestamps()
+    # A shared preference rewritten with its current value would schedule another sync.
+    for key in ("calendar_view_mode", "workspace_modes"):
+        assert after.get(key) == stamps.get(key)
+    assert after["calendar_view_mode"][0] == "week"
+    assert not set_state.called
+    assert window.screen_time_page.filter.text() == "editor"
+    window.set_privacy_masked(True)
+    coordinator.render_all()
+    assert set_state.called and not window.privacy_masked
+
+
+def test_background_ticks_reuse_completed_days_and_navigation_requeries(ui, monkeypatch):
+    import personal_hub.ui.desktop.screen_time_workspace as workspace_module
+
+    _, window, coordinator = ui
+    page = window.screen_time_page
+    window.show_destination("Screen time")
+    calls = []
+    original = workspace_module.device_usage_summary
+
+    def counted(hub, start, end, timezone, **kwargs):
+        calls.append((start, end, kwargs.get("website", False)))
+        return original(hub, start, end, timezone, **kwargs)
+
+    monkeypatch.setattr(workspace_module, "device_usage_summary", counted)
+    now = [1000.0]
+    page.workspace.clock = lambda: now[0]
+    page.refresh()
+    first = list(calls)
+    # Seven trend days plus the selected range, each read once within a pass.
+    assert len(first) == len(set(first))
+    calls.clear()
+    now[0] += 5
+    page.refresh(background=True)
+    today = page.end_date.date().toPython()
+    # Only ranges that include today are queried again on a background tick.
+    assert calls and all(end >= today for _, end, _ in calls)
+    # A sync that applied peer history drops the reused completed days.
+    coordinator.render_all()
+    calls.clear()
+    now[0] += 5
+    page.refresh(background=True)
+    assert any(end < today for _, end, _ in calls)
+    calls.clear()
+    window.show_destination("Home")
+    window.show_destination("Screen time")
+    assert any(end < today for _, end, _ in calls)

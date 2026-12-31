@@ -1,5 +1,96 @@
 # Personal Hub release runbook
 
+For incremental sync / Companion **0.13.2 (36)**, follow the acceptance matrix in
+[the sync worklog](PERSONAL_HUB_SYNC_V2_WORKLOG.md). Run the complete desktop build
+script, Python 3.12 v2 suite, shared-fixture generation/conformance, Android build script
+and emulator native/provider/UI suites. Never run destructive regression instrumentation
+on the physical phone. Run the dedicated no-restart scratch-only provider probe there.
+Exercise native two-million-point bootstrap, warm no-change exchange, more than 50,000
+native deletions, exact-byte crash/retry, conflict/undo, restored writer, pinned rejoin,
+archive reuse/repair and concurrent relay promotion. Measure staging/recovery storage.
+Do not equate accelerated reliability with actual 24-hour interruption/collection or
+seven-day growth trials. Keep the unavailable physical second-PC check pending.
+
+Build using `scripts/build_android_steps.ps1`, verify the existing signer and incremented
+versionCode, then replace only the configured stable private school-account Drive APK.
+Read back file identity/name/parent/size/checksum/private sharing and mark the local
+upload manifest verified uploaded. Physical upgrade is `adb install -r` with matching
+signer, preserving existing histories, queues, source IDs, choices and document grant.
+Installing support does not activate v2. Use the backed-up explicit migration workflow
+in [Device sync](PERSONAL_HUB_DEVICE_SYNC.md); preserve old v1 files and unavailable-peer
+reconciliation. Do not grant previously disabled collection/sharing/receiving categories.
+
+The December 31 candidate binaries/unsigned installer and release evidence are in
+`dist/sync-v2-candidate/`. The full desktop regression gate passes 1,110 tests; packaging
+was resumed separately after the running browser helper locked its normal output path.
+Use PyInstaller's `--distpath` and Inno's `/DHubBuildDirectory=<absolute candidate path>`
+when building beside an active helper. The live installer lifecycle harness modifies
+the application registry identity and must run in an isolated Windows environment,
+not against the user's active native-helper registration. The available PC and phone
+passed the explicit v2 cutover, in-place phone upgrade and initial history checks on
+December 31. The installed candidate remains unsigned; second-PC, isolated uninstall
+and actual timed-soak acceptance remain separate gates.
+
+For adaptive travel in Companion **0.12.0 (33)**, run the Android JVM suite, lint and
+`scripts/build_android_steps.ps1`. On a disposable emulator run `TravelStorageTest`,
+`TravelUiTest`, `LocationServiceTest`, `LocationQueueTest` and `PhoneFolderIdentityTest`.
+Verify schema 1→2 preserves payloads and acknowledgments, writes beyond 100,000 points,
+90-day expiry, no eviction at capacity, low-disk refusal, stationary/moving thresholds,
+weak-signal recovery, live settings and publication health. Run desktop location/mobile
+contracts and UI checks, verify the APK signature, replace the stable private school Drive
+file and read back its identity, name, folder, size, checksum and sharing before marking
+the local manifest uploaded. Windows needs no new build for these Android changes.
+On the real phone, compare an overnight stationary period, a known walk/drive, indoor GPS
+loss, motion-sensor and sensor-unavailable departure, fixed/adaptive modes and battery use.
+Confirm stationary intervals do not cause false signal warnings and check folder publication
+separately from PC receipt. The 50,000-record shared-folder bound remains; check its explicit
+failure without deleting phone originals. No unattended restart behavior is added.
+
+For sensor replay in Companion **0.11.5 (31)**, run the Android JVM suite and emulator
+`PhoneStepsTest`, `AppTimezoneTest`, `StepsUiTest` and `AutoSyncTest`. Check schema 1/2→3
+upgrades, durable timed checkpoints, acknowledged revisions, retries, pause/reboot/reset,
+midnight/timezone changes, clock discontinuities and the 1,500-interval bound on DST days.
+Run the shared sensor fixture through desktop replay, then the full Hub lane. Build with
+`scripts/build_android_steps.ps1`, verify the APK signature and replace the configured
+private school Drive file in place. Verify size/checksum/name/folder/private permissions
+and mark the local manifest uploaded. Existing Windows replay requires no new build for
+sensor intervals. Install over the companion, start counting, upload the approved shared
+folder and sync Windows. Physically compare a known walk with the phone screen off, verify
+batched delivery, pause/resume, restart recovery and daily replay. Old daily-only counts
+cannot be retimed; midnight and other ambiguous differences must remain untimed.
+
+For the December 27 workspace refactor, run the complete Hub lane and the focused
+workspace, import-review and browser-export UI suites. Check all pages and Settings
+sections at compact size, 175% text and high contrast. Verify keyboard mode switching,
+failed reflection-save navigation, global pause, privacy clearing and lock. Rebuild Hub
+and the browser helper; verify the archive includes the popup stylesheet and preserves
+the standalone dependency boundary. Re-export/reload extension 0.1.11 without changing
+browser permissions. Companion 0.11.1 (27) requires JVM, lint and emulator navigation,
+history and deletion checks, followed by in-place publication to the configured private
+school Drive file and metadata/checksum readback. Navigation must not enable collection,
+sharing or permissions. See [UI refactor evidence](PERSONAL_HUB_UI_REFACTOR.md).
+
+For the December 27 replay timeline, run replay/GIF/native replay UI tests followed by the
+complete Hub lane. Verify click/drag and keyboard scrubbing on 23/25-hour days, independent
+detail paging, per-device simultaneous app/site/media observations, exact phone intervals
+across source/display timezones, bucket-end step counters and daily-only remainders. Check
+source filtering, alias attribution, tombstone exclusion, stats-only GIFs, dense-day display
+limits, truncation refusal and atomic cancellation on masking, lock, hiding and requery.
+Rebuild the Windows executable and verify its archive/import boundary. Android is unchanged.
+Real-device collection completeness and manual screen-reader/contrast review remain external
+acceptance checks. No private GIF is automatically uploaded.
+
+For the December 24 GPS/network correction, run the location-quality, location-history,
+road-matching, Day Replay and Travel UI suites, then the full Hub lane. Build Companion
+0.10.3 (24) with `scripts/build_android_steps.ps1`, verify its debug signature and replace
+the configured private school Drive APK in place. Verify readback size, checksum, parent
+and permissions, then mark the upload manifest uploaded. On the Galaxy phone, install
+over the existing app and resume travel recording. Check stationary GPS, walking turns,
+GPS loss/network fallback and recovery, approximate-only access and screen-off collection.
+Compare Smoothed GPS with Recorded GPS after restarting the source-based Windows app;
+original records must remain present. Synthetic tests and read-only historical analysis
+do not establish physical GPS accuracy or battery behavior.
+
 For website favicons (extension 0.1.9), run browser favicon Python/Qt tests and the
 Node extension tests, then the full Hub lane. Rebuild Hub and its native helper.
 In Chrome, Edge and Brave, re-export/reload the extension, check any added favicon
@@ -229,7 +320,7 @@ the same temporary shared folder:
 
 1. Set the first device to **Provider collector**, enable the calendar, message-summary, feed, and
    watch categories, connect test accounts, then refresh its configured sources and choose **Sync
-   now**. Confirm exactly one `collector-<device-id>.relay` file is atomically replaced.
+   now**. Confirm exactly one `provider.relay` file is atomically replaced.
 2. Set the second device to **Snapshot consumer** and choose **Sync now**. Verify the selected
    calendar events, bounded message summaries, retained feed entries, watch observations/alerts,
    and alert Inbox rows appear. Verify message bodies, credentials, provider connection metadata,
@@ -244,6 +335,14 @@ the same temporary shared folder:
    without replacing a previously validated consumer cache or exposing provider payloads in logs.
 5. Turn off each receive category, sync, and confirm future content in that category is hidden.
    Confirm consumer role persists across restart and continues to force provider access off.
+6. Update/restart both Windows peers. Promote the consumer, sync it, then sync the former
+   collector. Confirm the old collector becomes a consumer, both show the new collector ID,
+   and there is one active provider file. Repeat in reverse, then demote to consumer/local
+   and verify only that PC's publication is retired. Repeat with an offline restart, pause,
+   both protection modes, legacy per-device files and interrupted publication/cleanup.
+   Run `tests/test_provider_relay_switching.py`, existing sync/device-sync/performance and
+   native sync UI suites. Preserve invalid/foreign-profile files and history shards.
+   Actual Drive propagation/concurrent edits require separate two-PC acceptance.
 
 The collector must be running and online when fresh provider data needs to be collected and
 published. It is not an always-on relay server. A cloud file provider remains the user's file

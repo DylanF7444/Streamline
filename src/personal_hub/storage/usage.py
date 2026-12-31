@@ -20,6 +20,18 @@ class LocalStorageUsage:
         return self.database_bytes + self.backups_bytes + self.other_bytes
 
 
+@dataclass(frozen=True)
+class StorageOptimizationResult:
+    before_bytes: int
+    after_bytes: int
+    archived_backups: int
+    retained_backups: int
+
+    @property
+    def bytes_saved(self) -> int:
+        return max(0, self.before_bytes - self.after_bytes)
+
+
 def measure_local_storage(data_dir: Path | str, database_path: Path | str) -> LocalStorageUsage:
     """Sum regular file sizes under the Hub data root without following symlinks."""
 

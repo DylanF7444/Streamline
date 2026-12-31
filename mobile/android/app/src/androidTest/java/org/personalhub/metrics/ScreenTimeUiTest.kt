@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -46,6 +47,7 @@ class ScreenTimeUiTest {
             ScreenTimeHistory(context).clear()
             db.usage().insert(AppUsage(day, "test.synthetic.reader", 3_900_000))
             ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNode(hasText("Screen time") and hasClickAction()).performClick()
                 compose
                     .onNodeWithText("Review screen time and privacy")
                     .performScrollTo()
@@ -95,8 +97,9 @@ class ScreenTimeUiTest {
                 AppUsage(day, "test.synthetic.reader", 3_900_000, "Asia/Ho_Chi_Minh")
             )
             ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNode(hasText("Screen time") and hasClickAction()).performClick()
                 compose
-                    .onNodeWithText("Review screen time and privacy")
+                    .onNodeWithText("Connect to Personal Hub / Settings")
                     .performScrollTo()
                     .performClick()
                 compose
@@ -110,6 +113,7 @@ class ScreenTimeUiTest {
                 compose.waitUntil(5000) {
                     runBlocking { db.usage().state()?.zone == "America/Chicago" }
                 }
+                assertEquals("America/Chicago", AppTimezone.zone(context).id)
                 val saved = db.usage().day(day).first().single()
                 assertEquals(3_900_000L, saved.durationMillis)
                 assertEquals("Asia/Ho_Chi_Minh", saved.timezone)

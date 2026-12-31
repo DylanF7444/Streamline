@@ -5,7 +5,12 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 
 from personal_hub.screen_time.repository import bounds
-from personal_hub.storage.database import HubBrowserTimeRow, HubPhoneUsageRow, HubScreenTimeRow
+from personal_hub.storage.database import (
+    HubBrowserTimeRow,
+    HubPhoneUsageRow,
+    HubScreenTimeRow,
+    HubUsageEventRow,
+)
 from personal_hub.storage.usage_ownership import usage_ownership
 
 
@@ -45,6 +50,7 @@ def usage_devices(hub):
                 .distinct()
             )
         )
+        devices.update(session.scalars(select(HubUsageEventRow.device_id).distinct()))
     return tuple(sorted(devices))
 
 

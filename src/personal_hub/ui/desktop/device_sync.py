@@ -46,7 +46,8 @@ class DeviceSyncCoordinator:
             label(
                 "Both PCs can collect, edit and review data independently. Choose the same shared folder "
                 "and protection on each PC above. Enable each history category on both PCs. "
-                "Usage includes PC apps/websites and received daily phone app totals; metrics "
+                "Usage includes PC apps/websites, received daily phone app totals, and exact phone "
+                "unlock and app-switch times from phones and PCs; metrics "
                 "include phone steps. "
                 "Collection settings, credentials and source permissions stay on their original PC. "
                 "Turning sharing off leaves previously shared copies in place."
@@ -55,6 +56,65 @@ class DeviceSyncCoordinator:
         self.connection_status = label("")
         self.connection_status.setAccessibleName("Cross-device connection health")
         layout.addWidget(self.connection_status)
+        self.incremental_status = label("")
+        self.incremental_status.setAccessibleName(
+            "Incremental publication and application progress"
+        )
+        layout.addWidget(self.incremental_status)
+        self.upgrade = QPushButton("Upgrade this PC to incremental sync")
+        self.upgrade.clicked.connect(self.upgrade_sync)
+        layout.addWidget(self.upgrade)
+        layout.addWidget(
+            label(
+                "Upgrade reconciles available legacy files once and creates a verified local backup. "
+                "Version 2 uses separate files; older PCs must upgrade and reconcile their edits before rejoining. "
+                "The companion supports approved shared history; unsupported phone collections remain unapplied."
+            )
+        )
+        self.conflicts = QPushButton("Review sync conflicts")
+        self.conflicts.clicked.connect(self.review_conflicts)
+        layout.addWidget(self.conflicts)
+        self.restore_history = QPushButton("Review and restore retained shared history")
+        self.restore_history.clicked.connect(self.review_restoration)
+        layout.addWidget(self.restore_history)
+        self.membership = QPushButton("Manage sync writer incarnations")
+        self.membership.clicked.connect(self.manage_writers)
+        layout.addWidget(self.membership)
+        self.checkpoint = QPushButton("Save or resume a recovery checkpoint")
+        self.checkpoint.clicked.connect(self.save_checkpoint)
+        layout.addWidget(self.checkpoint)
+        self.storage_limit = WheelSafeComboBox()
+        self.storage_limit.setAccessibleName("Private desktop sync storage limit")
+        for mib in (4096, 8192, 16384, 32768, 65536):
+            self.storage_limit.addItem(
+                f"{mib // 1024} GiB private sync storage warning/stop limit", mib
+            )
+        self.storage_limit.setCurrentIndex(
+            max(
+                0,
+                self.storage_limit.findData(
+                    self.hub.settings_repository.get("sync.v2.storage_limit_mib", 16384)
+                ),
+            )
+        )
+        self.storage_limit.currentIndexChanged.connect(
+            lambda: self.hub.settings_repository.set(
+                "sync.v2.storage_limit_mib", self.storage_limit.currentData()
+            )
+        )
+        layout.addWidget(self.storage_limit)
+        layout.addWidget(
+            label(
+                "This device-local limit covers the native database, journal, private staging/recovery candidates and known recovery copies written by this PC. At 75% Hub warns; at the limit or below 256 MiB free, sync stops and retains pending changes. It never deletes history to make room."
+            )
+        )
+        layout.addWidget(
+            label(
+                "Recovery copies cover verified published/applied prefixes. Pending local edits stay queued. "
+                "Earlier encrypted versions remain available for recovery; shared logical deletion prevents their reappearance. "
+                "Automatic destructive cleanup is disabled in this release."
+            )
+        )
         layout.addWidget(
             label(
                 "Device snapshots from the last successful folder exchange. Times come from each "
@@ -126,12 +186,11 @@ class DeviceSyncCoordinator:
                 "or separate phone receipt permission is required."
             )
         )
-        target = self.window.page_widgets["Settings"].widget()
         from personal_hub.ui.desktop.device_manager import DeviceManager
 
         self.devices = DeviceManager(self)
-        target.layout().addWidget(self.devices)
-        target.layout().addWidget(self.panel)
+        self.window.add_settings_panel("devices", self.devices)
+        self.window.add_settings_panel("sync", self.panel)
         self.usage = SharedUsagePanel(self.hub, self.window.screen_time_page)
         self.window.screen_time_page.shared_usage = self.usage
         self.window.screen_time_page.workspace.devices_layout.addWidget(self.usage)
@@ -155,6 +214,47 @@ class DeviceSyncCoordinator:
             self.automation.status = "Wait for the active sync, then retry setup."
         self.status.setText(self.automation.status)
 
+    def upgrade_sync(self):
+        if not self.window.logging_workspace.flush():
+            return
+        passphrase = self.window.sync_passphrase_input.text()
+        self.window.clear_sync_passphrase()
+        try:
+            self.automation.request_upgrade(passphrase)
+        except (ValueError, RuntimeError):
+            self.automation.status = "Wait for sync to finish, then retry the upgrade."
+        self.status.setText(self.automation.status)
+
+    def review_conflicts(self):
+        if self.private():
+            return
+        from personal_hub.ui.desktop.sync_conflicts import SyncConflictDialog
+
+        SyncConflictDialog(self.hub, self.window, allowed=lambda: not self.private()).exec()
+
+    def review_restoration(self):
+        if self.private():
+            return
+        from personal_hub.ui.desktop.sync_restore import SyncRestoreDialog
+
+        SyncRestoreDialog(self.hub, self.window, allowed=lambda: not self.private()).exec()
+
+    def manage_writers(self):
+        if self.private():
+            return
+        from personal_hub.ui.desktop.sync_membership import SyncMembershipDialog
+
+        SyncMembershipDialog(self).exec()
+
+    def save_checkpoint(self):
+        passphrase = self.window.sync_passphrase_input.text()
+        self.window.clear_sync_passphrase()
+        try:
+            self.automation.request_recovery_checkpoint(passphrase)
+        except (ValueError, RuntimeError):
+            self.automation.status = "Wait for the current sync, then retry recovery copying."
+        self.status.setText(self.automation.status)
+
     def private(self):
         return (
             self.window.logging_workspace.masked
@@ -169,6 +269,42 @@ class DeviceSyncCoordinator:
         return value.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
 
     def _refresh_connection_status(self):
+        active = self.hub.settings_repository.get("sync.v2.enabled", False) is True
+        self.snapshot_table.setVisible(not active)
+        self.upgrade.setEnabled(not active and not self.private())
+        self.conflicts.setEnabled(active and not self.private())
+        self.restore_history.setEnabled(active and not self.private())
+        self.membership.setEnabled(active and not self.private())
+        self.checkpoint.setEnabled(active and not self.private())
+        progress = self.hub.settings_repository.get("sync.v2.progress", {})
+        self.incremental_status.setText(
+            "Sync progress is hidden."
+            if self.private()
+            else (
+                f"Incremental sync: {progress.get('published_batches', 0)} batches published; "
+                f"{progress.get('applied_operations', 0)} operations applied in the last slice; "
+                f"{progress.get('confirmed_peer_sequences', 0)} operation applications confirmed by peers; "
+                f"{progress.get('conflicts', 0)} conflicts to review. "
+                + str(progress.get("message", "Preparing the first slice."))
+                + f" Queued: {progress.get('queued_operations', 0)} operations, {progress.get('queued_publications', 0)} publications, {progress.get('native_changes', 0)} native changes."
+                + f" Prepared batches/commits: {progress.get('prepared_outbound_bytes', 0) / 1048576:.1f} MiB."
+                + (
+                    " Initial baseline: "
+                    + ", ".join(progress.get("bootstrap_collections", []))
+                    + "."
+                    if progress.get("bootstrap_collections")
+                    else ""
+                )
+                + f" Known sync storage {progress.get('storage_used_mib', 0)} / {progress.get('storage_limit_mib', 16384)} MiB."
+                + (
+                    " Storage is near its limit; review private recovery copies or increase capacity."
+                    if progress.get("storage_warning")
+                    else ""
+                )
+                if active and isinstance(progress, dict)
+                else "Legacy snapshot sync is active."
+            )
+        )
         if self.private():
             self.connection_status.setText("Cross-device connection status is hidden.")
             self.snapshot_table.setRowCount(0)
@@ -196,6 +332,10 @@ class DeviceSyncCoordinator:
         else:
             shared = "Shared-folder sync is configured, but no successful exchange is recorded yet."
         lines = [shared]
+        if self.hub.settings_repository.get("sync.v2.relay.conflict", False) is True:
+            lines.append(
+                "Provider collector handover is in conflict. The last validated snapshot is retained; choose a collector in Manage sync writer incarnations."
+            )
         if status.relay_role in {"collector", "consumer"}:
             action = "published" if status.relay_role == "collector" else "received"
             relay_device = (
@@ -283,6 +423,8 @@ class DeviceSyncCoordinator:
             self.usage.clear_private()
             self.snapshot_table.setRowCount(0)
             self.connection_status.setText("Cross-device connection status is hidden.")
+            # Rebuild once after unmasking, even while Settings is not shown.
+            self._status_rendered = False
 
     def tick(self):
         if self.hub.is_closed:
@@ -296,10 +438,17 @@ class DeviceSyncCoordinator:
     def _tick(self):
         if not self.private() and not self.devices.isEnabled():
             self.devices.refresh()
-        self._refresh_connection_status()
+        # Status, progress and the snapshot table are only on the Settings page;
+        # opening it brings them up to date within one tick.
+        if self.panel.isVisible() or not getattr(self, "_status_rendered", False):
+            self._refresh_connection_status()
+            self._status_rendered = not self.private()
         if self.automation.completed and not self.private() and not self.hub.network_refresh_paused:
             self.automation.completed = False
-            if not self.private():
+            # Rebuilding every surface takes the UI thread for over a second;
+            # do it only when a slice brought in peer data or the user asked.
+            render = self.manual_sync_pending or getattr(self.automation, "render_needed", True)
+            if render and not self.private():
                 self.coordinator.render_all()
                 self.devices.refresh()
                 self.usage.refresh()
@@ -413,16 +562,21 @@ class SharedUsagePanel(QGroupBox):
             self.end.date().toPython(),
             self.device.currentData(),
         )
+        zone, events = self.hub.settings.default_timezone, self.hub.usage_event_repository
         count = self.hub.phone_usage_repository.delete(start, end, source_id=source)
+        hours = events.delete_range(
+            start, end, zone, platform="android", device_id=source, preview=True
+        )
         if (
-            count
+            (count or hours)
             and QMessageBox.question(
                 self,
                 "Delete phone screen time?",
-                f"Delete {count} received daily app totals from {start} through {end}, for {self.device.currentText()}? Shared deletion propagates when usage sync is enabled. Phone originals and backups remain.",
+                f"Delete {count} received daily app totals and {hours} hour(s) of unlocks and app switches from {start} through {end}, for {self.device.currentText()}? Shared deletion propagates when usage sync is enabled. Phone originals and backups remain.",
             )
             == QMessageBox.StandardButton.Yes
             and not self.private()
         ):
             self.hub.phone_usage_repository.delete(start, end, source_id=source, apply=True)
+            events.delete_range(start, end, zone, platform="android", device_id=source)
             self.refresh()

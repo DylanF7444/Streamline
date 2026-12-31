@@ -33,6 +33,7 @@ from personal_hub.ui.desktop.controls import (
     WheelSafeSpinBox,
 )
 from personal_hub.ui.desktop.daily_overview import DailyOverview
+from personal_hub.ui.desktop.day_stats import PinnedPanelScrollArea
 from personal_hub.ui.desktop.device_labels import device_origin_label
 from personal_hub.ui.desktop.readable import ReadableDetails, ReadableList, present_item
 from personal_hub.ui.desktop.status_label import StatusLabel
@@ -355,7 +356,13 @@ class LoggingWorkspace(QObject):
             )
             description.setObjectName("pageSubtitle")
             description.setAccessibleName(f"{label} page description")
-            layout.addWidget(description)
+            if name == "Summary":
+                # The replay needs this height; the guidance stays on the title.
+                heading.setToolTip(description.text())
+                heading.setAccessibleDescription(description.text())
+                self.summary_heading = heading
+            else:
+                layout.addWidget(description)
             if name not in ("Summary", "Weekly review"):
                 filters = LogFilters(activity=name != "Reflection")
                 filters.changed.connect(lambda n=name: self.reload(n))
@@ -378,11 +385,12 @@ class LoggingWorkspace(QObject):
         self.weekly.requested.connect(self.requested)
         self.pages["Weekly review"].layout().addWidget(self.weekly, 1)
         for name, content in tuple(self.pages.items()):
-            scroll = QScrollArea()
+            scroll = PinnedPanelScrollArea() if name == "Summary" else QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setAccessibleName(f"Logging {name} page")
             scroll.setWidget(content)
             self.pages[name] = scroll
+        self.daily.attach_page(self.pages["Summary"], self.summary_heading)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(400)
@@ -402,13 +410,18 @@ class LoggingWorkspace(QObject):
         self.activity_list.setAccessibleName("Activity grouped by local date, newest first")
         self.activity_list.currentItemChanged.connect(self._activity_selected)
         self.activity_list.itemActivated.connect(lambda _: self.edit_activity())
-        layout.addWidget(self.activity_list, 1)
+        self.activity_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.activity_splitter.setChildrenCollapsible(False)
+        self.activity_splitter.addWidget(self.activity_list)
+        layout.addWidget(self.activity_splitter, 1)
         self.activity_detail = ReadableDetails()
+        self.activity_detail.setObjectName("activityInspector")
         self.activity_detail.setMinimumHeight(150)
-        self.activity_detail.setMaximumHeight(240)
         self.activity_detail.setPlaceholderText("Select an entry to see its details and notes.")
         self.activity_detail.setAccessibleName("Activity details and notes")
-        layout.addWidget(self.activity_detail)
+        self.activity_splitter.addWidget(self.activity_detail)
+        self.activity_splitter.setStretchFactor(0, 3)
+        self.activity_splitter.setStretchFactor(1, 2)
         actions = QGridLayout()
         self.action_layouts.append(actions)
         self.open_task_button = _button("Open linked task", self.open_task, actions)
@@ -429,12 +442,15 @@ class LoggingWorkspace(QObject):
             "Load more reflections", lambda: self.more("Reflection"), actions
         )
         layout.addLayout(actions)
-        split = QSplitter(Qt.Orientation.Vertical)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.reflection_splitter = split
+        split.setChildrenCollapsible(False)
         self.reflection_list = ReadableList()
         self.reflection_list.setAccessibleName("Saved reflections by date")
         self.reflection_list.currentItemChanged.connect(self._reflection_selected)
         split.addWidget(self.reflection_list)
         self.editor = QWidget()
+        self.editor.setObjectName("reflectionEditor")
         edit_layout = QVBoxLayout(self.editor)
         self.reflection_date = WheelSafeDateEdit(QDate.currentDate())
         self.reflection_date.setCalendarPopup(True)
@@ -500,6 +516,10 @@ class LoggingWorkspace(QObject):
         layout.addWidget(self.daily, 1)
 
     def set_compact(self, compact: bool) -> None:
+        for splitter in (self.activity_splitter, self.reflection_splitter):
+            splitter.setOrientation(
+                Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal
+            )
         self.daily.set_compact(compact)
         self.weekly.set_compact(compact)
         for filters in self.filters.values():

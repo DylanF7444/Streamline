@@ -1,5 +1,56 @@
 # Android app screen time
 
+January 1, 2027: Companion **0.14.0 (37)** records exact unlock and app-switch times from
+the same Android usage events as screen time, with the same consent, pause, 30-day retention
+and deletion. An unlock is the phone going from locked to unlocked; turning the screen on
+without unlocking does not count. A switch is landing in a different app than the previous
+one. Home apps, system UI, the share sheet and permission prompts are passed over, and
+reopening the same app after Home or a lock is not a switch. There is no minimum stay, so
+an app that briefly hands over to another can add a switch. The first app after a recording
+gap is only a starting point. The update starts from the current recording position;
+earlier events are not reconstructed.
+
+Companion **0.14.1 (38)** leaves Home and system screens out of the App timeline as well.
+Their time stays in the daily total.
+
+**Review screen time and privacy** shows a day's counts, bars by hour, the apps switched to
+and exact times. Events are kept in a separate private database,
+`personal-hub-usage-events.db`, one record per UTC hour with at most 600 unlocks and 600
+switches. **Share phone app usage, unlocks and app switches** sends them with app usage
+through the shared folder only. No new Android permission is requested; the manifest adds
+visibility of Home apps so they can be recognized. Update all PCs first; see
+[Desktop, laptop and phone](PERSONAL_HUB_DEVICE_SYNC.md).
+
+December 28, 2026: Companion **0.11.3 (29)** includes Android-resolved app display names
+with the existing icon decoration in approved shared-folder uploads. Each snapshot
+decorates at most 128 used packages. Windows caches names by original phone/package and
+uses them for Apps, History, Timeline and name search; user aliases still take precedence.
+Package IDs, record IDs, daily revisions and durations are unchanged. Names are bounded
+plain text and disposable alongside icons on deletion/restore. Install the companion update
+over the existing app, update participating Windows PCs, and run the normal folder exchange
+to refresh existing history. No new Android permission or installed-app enumeration is used.
+
+December 22, 2026: Companion **0.10.2 (versionCode 23)** shows local app icons in
+daily app rows and exact timeline entries. Android resolves only packages already
+present in the selected usage history. Launcher-package visibility lets it resolve
+ordinary app icons without requesting `QUERY_ALL_PACKAGES` or enumerating installed
+apps. Uninstalled or unavailable apps keep their package/name and initials.
+
+When **Share phone app usage** is enabled for direct shared-folder upload, a snapshot
+also carries at most 128 app icons, once per used package, as exactly 32 × 32 RGBA
+pixels. No icon URLs or files are shared. Update each Windows Hub before syncing this
+optional history decoration. Windows stores at most 512 phone/source icons (2 MiB)
+outside its database, backups, exports and diagnostics, and displays them in Apps,
+exact History and Timeline. Normal usage sharing permissions, lock/pause gates and
+record suppression apply. Phone usage/source deletion on Windows clears that source's
+icon cache; restoring the active database clears the entire derived cache. Existing
+PC copies follow Windows deletion controls. No additional phone history is collected.
+
+Install the update from the existing [private companion download](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk),
+then run a phone shared-folder upload followed by Windows **Sync now** to populate
+phone icons in existing usage history. Older snapshots remain valid and show initials
+until a snapshot containing icons arrives.
+
 December 21, 2026: Companion 0.10.0 (21) records bounded exact foreground app
 sessions alongside daily totals. Review screen time and privacy > App timeline shows
 a local-day strip and chronological app names, start/end times with UTC offsets and
@@ -107,3 +158,9 @@ Physical-device acceptance still requires: allow/deny/revoke Usage access, switc
 apps and compare approximate durations, test overnight lock/reboot and manufacturer battery
 restrictions, verify pause/resume gaps, and upgrade over an existing companion installation.
 These checks cannot be established by deterministic emulator tests alone.
+
+### Companion app timezone and phone timeline
+
+Companion 0.10.1 (22) provides one reporting timezone under **Connect to Personal Hub / Settings > App timezone**. Choose **Use this phone's timezone** or enter an IANA ID such as `America/Chicago`, then **Apply timezone**. This changes both step sources, screen-time recording, new location records, listening-history day review and local timestamps. Existing records retain their source dates and timezone labels. Screen time saves the active interval before switching. Phone step counter checkpoints and both source identities survive the change. Health Connect collection starts a new reporting period at the change and preserves earlier daily records, including when returning to a previously used zone. Downloaded desktop snapshots retain their supplied desktop timezone.
+
+Exact phone app sessions are stored alongside daily totals, reviewed chronologically on Android and delivered through approved usage sharing for Windows Timeline and exact History. Legacy daily-only totals remain unpositioned. Collection, sending consent, retention and deletion controls still apply. The database migration preserves existing saved totals and their reporting timezone.

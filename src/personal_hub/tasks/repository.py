@@ -6,10 +6,10 @@ import json
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, cast
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from personal_hub.logging.repository import capture_completion, correct_completion
@@ -305,20 +305,32 @@ class TaskRepository:
                 else None,
             )
 
-    def rebuild_recurrence_links(self) -> None:
+    def rebuild_recurrence_links(self, *, task_ids: tuple[str, ...] | None = None) -> None:
         with self.database.session() as session:
-            for row in session.scalars(
-                select(HubTaskRow).where(HubTaskRow.generated_from_task_id.is_not(None))
-            ):
-                previous = session.get(HubTaskRow, row.generated_from_task_id)
-                if (
-                    previous
-                    and previous.state == "completed"
-                    and previous.series_id == row.series_id
-                ):
-                    occurrence = self._occurrence_for_task(session, previous)
-                    if occurrence:
-                        occurrence.next_task_id = row.task_id
+            chunks = (
+                (None,)
+                if task_ids is None
+                else (task_ids[offset : offset + 400] for offset in range(0, len(task_ids), 400))
+            )
+            for chunk in chunks:
+                statement = select(HubTaskRow).where(HubTaskRow.generated_from_task_id.is_not(None))
+                if chunk is not None:
+                    statement = statement.where(
+                        or_(
+                            HubTaskRow.task_id.in_(chunk),
+                            HubTaskRow.generated_from_task_id.in_(chunk),
+                        )
+                    )
+                for row in session.scalars(statement):
+                    previous = session.get(HubTaskRow, row.generated_from_task_id)
+                    if (
+                        previous
+                        and previous.state == "completed"
+                        and previous.series_id == row.series_id
+                    ):
+                        occurrence = self._occurrence_for_task(session, previous)
+                        if occurrence:
+                            occurrence.next_task_id = row.task_id
 
     def create(self, task: HubTask | None = None, **values: object) -> HubTask:
         if task is not None:
@@ -369,6 +381,11 @@ class TaskRepository:
             row = session.get(HubTaskRow, identifier)
             if row is None:
                 return False
+            session.execute(
+                update(HubTaskOccurrenceRow)
+                .where(HubTaskOccurrenceRow.next_task_id == identifier)
+                .values(next_task_id=None)
+            )
             session.delete(row)
             return True
 
@@ -952,7 +969,13 @@ class TaskRepository:
             occurrence.next_task_id = existing_occurrence.task_id
             return session.get(HubTaskRow, existing_occurrence.task_id)
 
-        next_id = uuid4()
+        # V2 peers must independently generate the same next occurrence while
+        # offline. Existing native occurrences retain their original identities.
+        next_id = (
+            uuid5(NAMESPACE_URL, "personal-hub-task-occurrence:" + next_key)
+            if self.database._sync_capture_enabled
+            else uuid4()
+        )
         timestamp = _aware_now(completed_at)
         payload = task.model_dump()
         payload.update(

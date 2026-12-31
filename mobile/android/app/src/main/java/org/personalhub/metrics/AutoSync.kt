@@ -66,6 +66,11 @@ object AutoSync {
             PeriodicWorkRequestBuilder<AutoSyncWorker>(interval.toLong(), TimeUnit.MINUTES)
                 // Check Wi-Fi/Ethernet in the worker itself: a LAN need not have internet.
                 .build()
+        // UPDATE alone retains a previously failed periodic worker. KEEP first
+        // replaces terminal work; it leaves a healthy/running worker untouched.
+        // WorkManager serializes these operations, then UPDATE preserves the
+        // healthy enqueue time while applying an interval change.
+        manager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
         return manager.enqueueUniquePeriodicWork(
             WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,

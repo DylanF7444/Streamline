@@ -1,5 +1,37 @@
 # Personal Hub Steps for Android
 
+## Sensor daily replay — December 28, 2026
+
+Companion **0.11.5 (31)** retains timestamped phone-sensor counter differences alongside
+the existing daily total. While counting is enabled, each processed sensor callback saves
+the total, replay intervals and a durable timestamp/timezone checkpoint in one transaction.
+Adjacent observations ending in the same UTC minute are grouped, preserving their actual
+first/last event times. This gives approximately one-minute replay resolution during normal
+walking, with no fixed sensor polling timer. Delayed/batched callbacks retain the entire
+observed interval; counts are never spread into invented individual step times.
+
+After the existing approved **Refresh and upload to shared folder**, sync that folder on
+Windows and open **Logging → Daily overview**, select the date and enable **Steps**.
+Its timestamped counter advances at each interval's recorded end. The daily total remains
+separate and includes untimed counts; source coverage is **Incomplete** when those totals
+differ. The same recorded intervals are available to the selected-source replay GIF.
+
+The database upgrades in place from schema 1/2 to 3, preserving histories, source identities,
+delivery revisions and the previous cumulative counter. Previously recorded steps remain
+daily-only. On upgrade the first callback supplies a timing baseline; its counter difference
+still enters the daily total. Pauses, reboots and counter resets establish fresh baselines.
+Differences crossing midnight or a reporting-timezone change, wall-clock discontinuities,
+and differences without a timed checkpoint remain daily-only. Same-day recovery gaps keep
+their real interval. Existing intervals never overlap or move backward after clock changes.
+At most 1,500 intervals are retained per source/day (enough for a 25-hour day of minute
+observations); additional fragmented intervals remain in the daily total. No old timing is
+reconstructed, and no new permission, source, sharing choice or network request is added.
+
+Install over the existing companion, then tap **Start counting** if counting is paused.
+Real-phone screen-off delivery, battery behavior and pedometer accuracy remain device checks.
+The dated LAN/cloud instructions below describe earlier releases; current delivery uses
+the [shared folder](PERSONAL_HUB_DEVICE_SYNC.md).
+
 November 28, 2026: companion 0.5.0 adds optional **Encrypted cloud relay** for steps and separately approved travel across internet networks. Cellular/VPN need separate opt-in. See [cloud relay setup](PERSONAL_HUB_CLOUD_RELAY.md); LAN instructions below describe the existing local-network mode.
 
 Personal Hub Companion 0.4.2 counts steps directly using the phone's step counter sensor and

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Final, Literal
 
 from pydantic import Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from personal_hub.contracts import HubContract
 
@@ -37,6 +38,7 @@ SyncCollection = Literal[
     "media_usage",
     "places",
     "visits",
+    "usage_events",
 ]
 SyncState = Literal["disabled", "not_configured", "ready", "error"]
 SyncRole = Literal["local", "collector", "consumer"]
@@ -47,7 +49,7 @@ type JSONValue = JSONScalar | list["JSONValue"] | dict[str, "JSONValue"]
 SYNC_SNAPSHOT_FORMAT: Final[str] = "personal-hub-sync-snapshot-v1"
 _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}\Z")
 _MAX_RECORD_JSON_BYTES: Final[int] = 256 * 1024
-_MAX_SNAPSHOT_JSON_BYTES: Final[int] = 16 * 1024 * 1024
+SYNC_SNAPSHOT_MAX_BYTES: Final[int] = 64 * 1024 * 1024
 
 
 def _utc(value: datetime) -> datetime:
@@ -173,8 +175,10 @@ class SyncSnapshot(HubContract):
             sort_keys=True,
             separators=(",", ":"),
         )
-        if len(encoded.encode("utf-8")) > _MAX_SNAPSHOT_JSON_BYTES:
-            raise ValueError("sync snapshot is too large")
+        if len(encoded.encode("utf-8")) > SYNC_SNAPSHOT_MAX_BYTES:
+            raise PydanticCustomError(
+                "sync_snapshot_size_limit", "Shared history exceeds the 64 MiB sync limit."
+            )
         return self
 
 
@@ -256,9 +260,9 @@ class SyncResult(HubContract):
     completed_at: datetime
     remote_device_count: int = Field(default=0, ge=0, le=1_000)
     device_snapshots: tuple[DeviceSnapshotStatus, ...] = Field(default=(), max_length=1_001)
-    record_count: int = Field(default=0, ge=0, le=50_000)
-    tombstone_count: int = Field(default=0, ge=0, le=50_000)
-    conflict_count: int = Field(default=0, ge=0, le=50_000)
+    record_count: int = Field(default=0, ge=0, le=2**53 - 1)
+    tombstone_count: int = Field(default=0, ge=0, le=2**53 - 1)
+    conflict_count: int = Field(default=0, ge=0, le=2**53 - 1)
     relay_item_count: int = Field(default=0, ge=0, le=50_000)
 
     @field_validator("completed_at")

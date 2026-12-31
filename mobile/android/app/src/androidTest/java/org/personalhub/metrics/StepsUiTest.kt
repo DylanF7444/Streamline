@@ -86,7 +86,7 @@ class StepsUiTest {
                 .performClick()
             compose.onNodeWithText("This phone's step sensor").assertExists()
             compose.onNodeWithText("Health Connect (phone / watch totals)").assertExists()
-            compose.onNodeWithText("Direct shared-folder upload").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Shared-folder sync").performScrollTo().assertIsDisplayed()
         }
     }
 }

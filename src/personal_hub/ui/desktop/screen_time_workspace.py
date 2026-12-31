@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 from html import escape
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from PySide6.QtCore import QDate, QSignalBlocker, Qt
@@ -29,16 +30,32 @@ from personal_hub.ui.desktop.screen_time_widgets import (
     short_duration,
     text_label,
 )
+from personal_hub.ui.desktop.usage_events_panel import UsageEventsPanel
+
+# Background ticks re-read completed days once a minute (phone totals and synced
+# history can still arrive for them); ranges that include today are reused only
+# within one refresh pass. Navigation, filters and edits always query afresh.
+PAST_SUMMARY_SECONDS = 60
+CURRENT_SUMMARY_SECONDS = 1
+LABEL_SECONDS = 60
+_CACHE_LIMIT = 256
+DEVICES_TAB, EVENTS_TAB = 3, 4
+# Exact marks stay readable and bounded; the Unlocks & switches view has every event.
+TIMELINE_MARKS = 2000
 
 
 class ScreenTimeWorkspace:
     def __init__(self, page):
         self.page = page
+        self._summary_cache = {}
+        self._label_cache = {}
+        self.clock = monotonic
         self.mode = "review"
         self.history_kind = 0
         self.timeline_limit = 200
         self.timeline_keys = ()
         self.device_labels = {}
+        self.app_icon_sources = {}
         self.return_focus = None
         content = QWidget()
         self.content = content
@@ -46,21 +63,25 @@ class ScreenTimeWorkspace:
         layout = QVBoxLayout(content)
         layout.setSpacing(10)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        header = QHBoxLayout()
+        header = QFormLayout()
+        header.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        header.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         heading = text_label("Screen time")
         heading.setObjectName("screenTimeTitle")
         font = heading.font()
         font.setPointSizeF(font.pointSizeF() * 1.6)
         font.setBold(True)
         heading.setFont(font)
-        header.addWidget(heading, 1)
+        header_actions = QHBoxLayout()
         self.settings = action("Settings", self.open_settings)
-        header.addWidget(self.settings)
         layout.addLayout(header)
         self.recording = action("Recording controls")
         self.recording.setCheckable(True)
         self.recording.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        layout.addWidget(self.recording, 0, Qt.AlignmentFlag.AlignLeft)
+        header_actions.addStretch(1)
+        header_actions.addWidget(self.recording)
+        header_actions.addWidget(self.settings)
+        header.addRow(heading, header_actions)
         self.recording_details = QWidget()
         recorder_layout = QFormLayout(self.recording_details)
         recorder_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -117,7 +138,7 @@ class ScreenTimeWorkspace:
         self.tabs.setAccessibleName("Screen time views")
         self.tabs.setExpanding(False)
         self.tabs.setDrawBase(False)
-        for title in ("Apps", "Websites", "Timeline", "Devices"):
+        for title in ("Apps", "Websites", "Timeline", "Devices", "Unlocks && switches"):
             self.tabs.addTab(title)
         self.tabs.setStyleSheet(
             "QTabBar::tab { border: none; background: transparent; padding: 8px 12px; }"
@@ -200,6 +221,8 @@ class ScreenTimeWorkspace:
         self.devices_layout.setContentsMargins(0, 0, 0, 0)
         self.devices_layout.addWidget(page.combined_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.reviews.addWidget(devices)
+        self.usage_events = UsageEventsPanel(self)
+        self.reviews.addWidget(self.usage_events)
         self.stack.addWidget(review_page)
 
         settings_page = QWidget()
@@ -335,7 +358,7 @@ class ScreenTimeWorkspace:
 
     def change_view(self, index):
         self.reviews.setCurrentIndex(index)
-        self.source_controls.setVisible(index < 3)
+        self.source_controls.setVisible(index != DEVICES_TAB)
         self.timeline_limit = 200
         self.page.refresh()
 
@@ -375,7 +398,7 @@ class ScreenTimeWorkspace:
 
     def back(self):
         self.mode = "review"
-        self.source_controls.setVisible(self.tabs.currentIndex() < 3)
+        self.source_controls.setVisible(self.tabs.currentIndex() != DEVICES_TAB)
         self.stack.setCurrentIndex(0)
         self.page.refresh()
         self.tabs.setFocus()
@@ -439,10 +462,17 @@ class ScreenTimeWorkspace:
         self.clear_timeline(clear_sources=False)
         self.page.query_changed()
 
+    def refresh_sources_if_stale(self, max_age=60):
+        """Background ticks re-list devices occasionally; new ones arrive via sync."""
+        refreshed = getattr(self, "_sources_refreshed_at", None)
+        if refreshed is None or self.clock() - refreshed >= max_age:
+            self.refresh_sources()
+
     def refresh_sources(self):
         page = self.page
         if page.private or page.locked or not page.controller:
             return
+        self._sources_refreshed_at = self.clock()
         source = self.device_source.currentData()
         local = page.controller.sync_service.device_id()
         known = {
@@ -482,24 +512,51 @@ class ScreenTimeWorkspace:
         source = self.device_source.currentData()
         return "All devices" if source is None else self.device_labels.get(source, "Device")
 
+    def clear_caches(self):
+        self._summary_cache.clear()
+        self._label_cache.clear()
+        self._sources_refreshed_at = None
+
+    def _usage_totals(self, start, end, website):
+        page = self.page
+        zone = page.controller.settings.default_timezone
+        device = self.device_source.currentData()
+        key = (start, end, website, device, zone)
+        now = self.clock()
+        ttl = (
+            PAST_SUMMARY_SECONDS
+            if end < datetime.now(ZoneInfo(zone)).date()
+            else CURRENT_SUMMARY_SECONDS
+        )
+        cached = self._summary_cache.get(key)
+        if cached is not None and now - cached[0] < ttl:
+            return cached[1]
+        totals = device_usage_summary(
+            page.controller, start, end, zone, website=website, device_id=device
+        )
+        if len(self._summary_cache) >= _CACHE_LIMIT:
+            self._summary_cache.clear()
+        self._summary_cache[key] = (now, totals)
+        return totals
+
     def summary(self, start, end, *, website=False, matches=lambda _: True, update=False):
         page = self.page
-        totals = device_usage_summary(
-            page.controller,
-            start,
-            end,
-            page.controller.settings.default_timezone,
-            website=website,
-            device_id=self.device_source.currentData(),
-        )
+        totals = self._usage_totals(start, end, website)
         summary = {}
         contributions = {}
+        if update and not website:
+            self.app_icon_sources = {}
+            for total in totals:
+                if total.daily_only:
+                    self.app_icon_sources.setdefault(total.identity, set()).add(total.device_id)
         for total in totals:
             if not matches(total.identity):
                 continue
             summary[total.identity] = summary.get(total.identity, 0) + total.seconds
             key = total.device_id, total.timezone, total.daily_only
             contributions[key] = contributions.get(key, 0) + total.seconds
+            if update and not website and total.daily_only:
+                self.app_icon_sources.setdefault(total.identity, set()).add(total.device_id)
         if update:
             review = self.site_review if website else self.app_review
             review.scope.setText(
@@ -530,6 +587,37 @@ class ScreenTimeWorkspace:
             )
         return summary
 
+    def application_icon(self, app, source_id=None):
+        sources = (source_id,) if source_id else sorted(self.app_icon_sources.get(app, ()))
+        return self.page.icon_cache.application_icon(app, source_ids=sources)
+
+    def application_label(self, app, source_id=None):
+        name, category = usage_label(app, self.page.settings.rules)
+        rule = self.page.settings.rules.get(app.casefold())
+        if rule and rule.name:
+            return name, category
+        sources = (source_id,) if source_id else tuple(sorted(self.app_icon_sources.get(app, ())))
+        if not sources:
+            return name, category
+        # Phone labels are small files; a refresh asks for each one many times.
+        key = (app, sources)
+        now = self.clock()
+        cached = self._label_cache.get(key)
+        if cached is None or now - cached[0] >= LABEL_SECONDS:
+            label = None
+            store = self.page.controller.phone_usage_repository.icons
+            for source in sources:
+                try:
+                    label = store.read_label(store.key(source, app))
+                except ValueError:
+                    continue
+                if label:
+                    break
+            if len(self._label_cache) >= _CACHE_LIMIT * 4:
+                self._label_cache.clear()
+            cached = self._label_cache[key] = (now, label)
+        return (cached[1], category) if cached[1] else (name, category)
+
     def history_records(self, start, end, *, website=False, limit=200):
         projection = device_timeline(
             self.page.controller,
@@ -548,7 +636,11 @@ class ScreenTimeWorkspace:
                 else "All timed intervals loaded. "
             )
             + "Totals and trends cover all matching history. Gaps are unrecorded."
-            + (" Phone daily totals have no exact intervals." if not website else "")
+            + (
+                " Phone daily totals have no exact intervals; phone Home and system screens are not listed."
+                if not website
+                else ""
+            )
         )
         owner.more.setVisible(projection.can_load_more and limit < 10000)
         return projection.intervals
@@ -592,16 +684,32 @@ class ScreenTimeWorkspace:
             rules = (
                 page.browser.settings.rules if record.kind == "Websites" else page.settings.rules
             )
-            name = usage_label(record.identity, rules, website=record.kind == "Websites")[0]
+            name = (
+                usage_label(record.identity, rules, website=True)[0]
+                if record.kind == "Websites"
+                else self.application_label(record.identity, record.device_id)[0]
+            )
             if record.browser:
                 name += f" ({record.browser})"
             intervals.append((record.kind, name, record.start, record.end))
             sources.append(record.device_id)
         self.timeline_keys = tuple(record.key for record in projection.intervals)
+        marks = [
+            (
+                event.device_id,
+                event.kind,
+                self.application_label(event.app, event.device_id)[0] if event.app else "",
+                event.at,
+            )
+            for event in page.controller.usage_event_repository.events(
+                day, day, zone_name, device_id=source, limit=TIMELINE_MARKS
+            )
+        ]
+        marked = {mark[0] for mark in marks}
         timed_sources = {
             identity: label
             for identity, label in labels.items()
-            if identity in projection.devices and (source is None or identity == source)
+            if identity in {*projection.devices, *marked} and (source is None or identity == source)
         }
         if source is not None and source not in daily_sources:
             timed_sources.setdefault(source, labels[source])
@@ -613,6 +721,7 @@ class ScreenTimeWorkspace:
             partial=projection.partial,
             sources=sources,
             source_labels=timed_sources,
+            marks=marks,
         )
         self.day_timeline.setVisible(bool(timed_sources))
         self.update_timeline_legend()
@@ -636,6 +745,7 @@ class ScreenTimeWorkspace:
                 if projection.partial
                 else "All recorded day intervals shown."
             )
+            + (" Triangles mark unlocks; short ticks mark app switches." if marks else "")
             + (
                 " Timeline shows the last day of the selected range."
                 if page.start_date.date() != page.end_date.date()
@@ -655,6 +765,13 @@ class ScreenTimeWorkspace:
                 )
                 for identity, (kind, name, start, end) in zip(sources, intervals, strict=True)
             ],
+            icons=[
+                page.icon_cache.website_icon(record.identity)
+                if record.kind == "Websites"
+                else self.application_icon(record.identity, record.device_id)
+                for record in projection.intervals
+            ],
+            icon_column=4,
         )
         self.timeline_more.setVisible(projection.can_load_more and self.timeline_limit < 10000)
         self.timeline_detail.setText(
@@ -681,11 +798,13 @@ class ScreenTimeWorkspace:
 
     def clear_timeline(self, *, clear_sources=True):
         self.day_timeline.clear()
+        self.usage_events.clear()
         self.timeline_keys = ()
         self.timeline_legend.clear()
         self.timeline_daily.clear()
         if clear_sources:
             self.device_labels = {}
+            self.app_icon_sources = {}
             with QSignalBlocker(self.timeline_source):
                 self.timeline_source.clear()
                 self.timeline_source.addItem("All devices", None)

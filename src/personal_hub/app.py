@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from contextlib import suppress
@@ -14,6 +15,11 @@ from personal_hub.config import HUB_APPLICATION_ID, HubSettings
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Personal Hub local attention dashboard")
+    parser.add_argument(
+        "--optimize-storage",
+        action="store_true",
+        help="Compress verified backups and compact local storage without opening the desktop.",
+    )
     parser.add_argument(
         "--data-dir",
         type=Path,
@@ -44,6 +50,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = HubSettings(data_dir=args.data_dir) if args.data_dir is not None else HubSettings()
     container = build_hub_container(settings, acquire_instance_lock=True)
     try:
+        if args.optimize_storage:
+            from dataclasses import asdict
+
+            result = container.controller.optimize_storage()
+            print(json.dumps({**asdict(result), "bytes_saved": result.bytes_saved}))
+            return 0
         _register_windows_app_identity()
         # Qt remains optional for non-desktop imports and is loaded only after the Hub-only
         # database and process identity have been established.

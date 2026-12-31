@@ -58,6 +58,42 @@ def test_sync_protection_choice_and_passphrase_errors(qtbot, qapp, tmp_path):
         container.close()
 
 
+def test_collector_handover_updates_role_control_and_can_switch_back(qtbot, qapp, tmp_path):
+    with (
+        build_hub_container(HubSettings(data_dir=tmp_path / "first")) as first,
+        build_hub_container(HubSettings(data_dir=tmp_path / "second")) as second,
+    ):
+        for container, role in ((first, "collector"), (second, "consumer")):
+            container.controller.configure_sync(tmp_path / "shared")
+            container.controller.set_sync_passphrase_required(False)
+            container.controller.set_provider_relay_role(role)
+        first.controller.sync_now()
+        second.controller.sync_now()
+        window = create_main_window(close_to_tray=False)
+        qtbot.addWidget(window)
+        coordinator = HubDesktopCoordinator(first, window, qapp)
+        try:
+            window.show_destination("Settings")
+            assert window.sync_role_combo.currentData() == "collector"
+            second.controller.set_provider_relay_role("collector")
+            second.controller.sync_now()
+            window.sync_button.click()
+            finish_sync(qtbot, coordinator)
+            assert first.controller.provider_relay_role() == "consumer"
+            assert window.sync_role_combo.currentData() == "consumer"
+            assert "Received" in window.settings_status_label.text()
+            window.sync_role_combo.setCurrentIndex(window.sync_role_combo.findData("collector"))
+            assert "takes over" in window.settings_status_label.text()
+            assert first.controller.sync_status().relay_last_sync_at is None
+            window.sync_button.click()
+            finish_sync(qtbot, coordinator)
+            assert window.sync_role_combo.currentData() == "collector"
+            assert "Published" in window.settings_status_label.text()
+            assert first.controller.sync_status().last_error is None
+        finally:
+            coordinator.shutdown()
+
+
 @pytest.mark.parametrize("cancel", [None, "pause", "folder"])
 def test_manual_sync_keeps_ui_responsive_and_rechecks_pause(
     qtbot, qapp, tmp_path, monkeypatch, cancel

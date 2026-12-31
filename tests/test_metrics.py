@@ -214,11 +214,12 @@ def test_reject_invalid_steps(changes):
         Measurement.model_validate(steps().model_dump() | changes)
 
 
-def test_step_source_timezone_cannot_silently_change(repo):
+def test_step_source_timezone_change_preserves_prior_days(repo):
     repo.ingest(batch(steps()))
-    with pytest.raises(ValueError, match="timezone"):
-        repo.ingest(batch(steps(timezone="UTC")))
-    assert len(repo.records()) == 1
+    repo.ingest(batch(steps(timezone="UTC")))
+    assert len(repo.records()) == 2
+    assert {record.timezone for _, record in repo.records()} == {"America/Chicago", "UTC"}
+    assert repo.source("phone").reporting_timezone == "UTC"
 
 
 def test_schema15_upgrade_adds_metrics_without_erasing_other_state(tmp_path):

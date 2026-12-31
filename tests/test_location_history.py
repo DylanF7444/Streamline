@@ -292,5 +292,8 @@ def test_migration_backup_export_and_sync_boundary(tmp_path):
         connection.execute("UPDATE hub_schema_migrations SET version=19")
     assert database._validate_database_file(database.path) == 19
     database.migrate()
-    assert database.integrity_check() and database.CURRENT_SCHEMA_VERSION == 24
+    assert (
+        database.integrity_check()
+        and database._validate_database_file(database.path) == database.CURRENT_SCHEMA_VERSION
+    )
     database.close()

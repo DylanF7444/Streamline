@@ -14,8 +14,11 @@ def restore_database(
     source: Path | str,
     *,
     destination: Path | str | None = None,
+    check_before_install=None,
 ) -> Path:
-    return database.restore(source, destination=destination)
+    return database.restore(
+        source, destination=destination, check_before_install=check_before_install
+    )
 
 
 __all__ = ["backup_database", "restore_database"]

@@ -14,6 +14,9 @@ dist/
 *.db
 *.db-shm
 *.db-wal
+*.db.gz
+*.sqlite.gz
+*.sqlite3.gz
 diagnostics*.zip
 packaging/cloud-relay/.env
 relay-data/

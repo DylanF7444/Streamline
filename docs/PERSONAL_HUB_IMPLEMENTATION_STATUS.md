@@ -1,5 +1,962 @@
 # Personal Hub implementation status
 
+## Day Replay on one screen with fixed day statistics — January 1, 2027
+
+At the user's request, Day Replay fits one screen and the day's statistics stay in place. The
+replay was 1,644 px tall in a 660 px page at the default 1280×820 window.
+
+- The replay takes the height of the page. Lanes share the available space, the source
+  checkboxes open from **Sources**, the route sits beside the detail tabs, and records are a tab.
+- **Day stats** is pinned to the right of the scrolling page. Each row shows the value at the
+  cursor and for the whole day. Phone unlocks and app switches are included. The counter cards
+  and the tasks/progress cards moved here.
+- The panel is pinned only when both fit side by side; otherwise it follows the replay. Windows
+  shorter than the replay's minimum height (about 471 px, more with large text) still scroll.
+- Masking and lock clear and hide the panel. No stored data, sync, network or GIF export
+  behavior changed.
+
+Checks: every test file, run across eight processes, gave **1,148 passed and 4 failed**. The
+failures are in `test_application.py`, `test_calendar_hourly_ui.py`, `test_phase3_calendar_ui.py`
+(all three also fail on commit `e07aaea`) and `test_performance_ui.py` (it failed before this
+change). They depend on today's date and are not fixed here. After a final fix for resizing while
+content is hidden, the replay, logging, listening, readability, orientation, weekly review and
+usage chart files passed again: **45 tests**. `ruff`, documentation and import checks pass. The
+layout was checked in offscreen renders with synthetic data from 720×460 to 1920×1032 and at
+125% and 175% text, not in the running app with real records.
+
+## Snipping Tool is not an app switch — January 1, 2027
+
+At the user's request, PC switches pass over Snipping Tool, so a screenshot and the return to
+the same app add nothing. Switches already saved for it are hidden when read; stored and
+shared records are unchanged. Snipping Tool still counts in app time.
+
+Checks: `tests/test_usage_events.py` and `tests/ui/test_usage_events_ui.py` pass, as do
+`ruff check` and `ruff format --check`. The full lane was not rerun.
+
+## Home-screen clutter and slow FolderSync runs — January 1, 2027
+
+- One UI Home was never saved as a switch, but it was **4,922 of 9,831** phone sessions on the
+  user's PC and filled the session lists. The companion's App timeline and the PC Timeline and
+  exact History now leave out phone Home and system screens. Recorded sessions and daily totals
+  are unchanged. The phone asks Android which apps are Home; the PC uses a list of common ones.
+- A FolderSync run that looked stuck at 12/789 folders was still working: it spent about 4.5
+  minutes checking 1,324 folders and 15,350 files, then copied 57 files and finished.
+- About half of those files (7,900) were provider relay snapshots. The v2 collector published
+  one on every sync slice, up to 550 an hour, with no items in them. It now publishes when the
+  content changes, and repeats unchanged content once a day to extend its 30-day validity.
+  Existing files are not removed. The companion never reads the `relay-*` folders.
+- Still growing: normal sync adds several small `objects` files per slice, and each recovery
+  checkpoint adds roughly 270 folders. Nothing prunes either.
+
+Checks: affected PC files (relay, all v2 sync, device sync, timeline, screen-time UI) pass:
+**205 tests**, plus **29** in the relay files run first. `ruff` passes. The full lane was not
+rerun. Android JVM tests, lint and assembly pass. The emulator run of 18 screen-time tests had
+two timing failures in `ScreenTimeUiTest` straight after a cold boot; that class then passed
+three times in a row on the same build. Companion **0.14.1 (38)** was installed in place on the
+user's phone. The phone's two real unlocks and its app switches arrived on the PC through
+FolderSync and Google Drive. The desktop app was then restarted with both PC fixes.
+
+With the user's approval, the phone's **Personal Hub Data** pair now excludes folders whose
+name starts with `relay-`. The next run checked 7,698 files, copied 42, deleted none and took
+2 min 56 s; relay file counts stayed the same on both sides. After the user restarted the
+desktop app at 01:54, it wrote one relay publication in six minutes while 45 other sync
+objects were written.
+
+The user deferred installers on both platforms, including the APK upload to Drive. The files in
+`dist/android` are still 0.14.0.
+
+## Phone unlocks and app switches — January 1, 2027
+
+**Logging → Screen time → Unlocks & switches** records exact PC app switches and shows
+phone unlocks and app switches received through usage sharing. Companion **0.14.0 (37)**
+records both from the existing Android usage events and shows them in its screen-time review.
+The user chose: exact times plus the app switched to; Home, system screens and reopening the
+same app do not count; a PC switch counts after one second in front; sharing follows the
+existing usage choice.
+
+- Schema 27 adds `hub_usage_events`: one record per device and UTC hour, revision = event
+  count, at most 600 unlocks and 600 switches. `contracts/usage-events.fixture.json` is
+  shared by the Python and Kotlin tests.
+- A Windows foreground-change hook times switches; the five-second sample is the fallback.
+- v1 and v2 sync carry the `usage_events` collection. Registered v2 capability lists stay
+  at their released values because peers compare them exactly. The phone only publishes.
+- Update every PC and the phone. An un-updated v1 PC rejects a snapshot that contains the
+  collection; an un-updated v2 device ignores it. Make a new recovery checkpoint afterwards.
+
+Checks:
+- All of `tests/`, split over eight parallel pytest processes: **1140 passed, 4 failed**. The four
+  (`test_performance_ui` completed-days reuse, `test_phase3_calendar_ui` completion
+  controls, `test_calendar_hourly_ui`, `test_application` calendar refresh) assume the PC's
+  local date equals the UTC date; the run was at 00:50 local, UTC+8. The three calendar files
+  passed with the process set to `TZ=UTC0`, and the performance file passed with the default
+  reporting timezone set to the PC's. They were not changed and will fail again in those hours.
+- `ruff check`, `ruff format --check`, `check_documentation_consistency.py` and
+  `check_personal_hub_imports.py` pass.
+- `scripts/build_android_steps.ps1`: **100 JVM tests**, lint (0 errors, 97 warnings) and
+  assembly pass.
+- `Pixel_10` emulator: **OK (78 tests)** with two optional desktop-fixture skips. The review
+  screen test added afterwards passes separately.
+- User's phone (SM-S942U1): installed in place over 0.13.2; the 416 saved usage rows and
+  enabled recording remained. Opening Settings, Home and the companion recorded exactly two
+  switches. **Not checked on it:** an unlock (its Android log does report matched lock and
+  unlock events) and arrival of these records on a PC.
+- The running desktop app still uses the previous code and schema 26. `dist/PersonalHub.exe`
+  and the installer were not rebuilt.
+- Google Drive delivery is **pending**: no Drive connector was available.
+
+## Hide old device entries — December 31, 2026
+
+**Settings → Manage devices** gained **Hide from this list** and **Show hidden devices**.
+The list unions this PC, snapshot publisher IDs and history source IDs, so one phone
+appears at least twice, and each fresh companion sync setup adds a publisher ID.
+**Remove device** stops imports but keeps the entry listed. Hiding is a local display
+choice (`devices.hidden.*`): history, imports, summaries and shared files are unchanged.
+No schema or wire-format change.
+
+On the user's live database, five extra entries were hidden and three entries named,
+leaving this PC, the other PC and two phone histories. Nothing was deleted. The running
+app was not restarted, so the new controls were not observed in it.
+
+Checks: `python -m pytest tests/ui/test_device_management_ui.py -q` (**3 passed**), plus
+`ruff check` and `ruff format --check` on the changed Python files. The full lane was not run.
+
+## Desktop freeze and tab-switch latency fix — December 31, 2026
+
+Read-only sampling of the user's live database showed an automatic sync slice roughly every
+**7 seconds**. Each completed slice ran `render_all` on the Qt thread (**1,687 ms** on a
+snapshot). `render_all` re-saved the shared `calendar_view_mode` setting, whose capture
+trigger counted as a native change, so the next sync started 3 seconds later. Screen-time
+checkpoints every 5 seconds also queued slices.
+
+Changes:
+- Change-triggered automatic syncs keep the 3-second debounce, but a new slice starts at
+  most once every **30 seconds** (the user's choice). The saved periodic interval is
+  unchanged.
+- The desktop re-renders after an automatic sync only when the slice applied peer
+  records, or when v1, a manual sync or a request flow ran.
+- Unchanged calendar mode, workspace mode, network-pause and privacy values are no longer
+  re-saved or re-applied on every render.
+- The device-sync status tick runs only while Settings is visible. Local storage is
+  measured only on Settings.
+- Calendar navigation skips its rebuild when the filter and date are unchanged.
+- Day Replay is built only while Summary is active, and renders its cursor once.
+- Screen-time background ticks reuse usage totals: 60 s for completed days, 1 s for
+  ranges that include today. Phone labels are cached for 60 s and sources re-listed
+  once a minute. Navigation, edits, deletions, privacy changes and peer-data renders
+  clear these caches.
+- A rewrite of the ownership CTE was measured (device list **1.25 s** instead of ~45 ms)
+  and rejected; no SQL or schema changed.
+
+Snapshot harness, second navigation round, offscreen Qt (before → after):
+- Calendar: 175 → 58 ms
+- Summary: 354 → 307 ms
+- Screen time: 321 → 274 ms
+- Idle screen-time ticks: 854 → 147 ms per 15 s
+- `render_all` with peer data: 1,687 → 336 ms, and it no longer runs after idle slices
+- Sync revision bumps from `render_all`: 0
+
+These figures come from a database snapshot copied to a scratch folder with networking
+paused. The installed packaged app was **not** rebuilt or re-measured, and the 30-second
+spacing has not been observed against a live peer.
+
+Checks:
+- New `tests/test_sync_automation_pacing.py` and three new `tests/ui/test_performance_ui.py`
+  cases pass.
+- Full `pytest --strict-markers tests` (excluding `test_phase7_release.py`, which could not
+  import PyInstaller in the scratch environment): **1107 passed, 2 failed**. Both failures
+  (`test_browser_favicons_ui`, `test_usage_categories_ui[website]`) came from the browser
+  panel's direct refresh reusing cached totals. They were fixed by clearing the cache on
+  foreground browser refreshes.
+- Those two plus the screen-time, browser-time, multi-device and performance UI files
+  re-ran: **44 passed**.
+- `ruff check`, `ruff format --check`, `check_documentation_consistency.py` and
+  `check_personal_hub_imports.py` pass.
+- `scripts/build_personal_hub.ps1` then passed all of its gates, including the full `all`
+  lane (**1119 passed**), the accelerated reliability gate and the package dependency
+  verification. It built `dist/PersonalHub.exe`, `dist/PersonalHubBrowserHost.exe` and
+  the unsigned candidate installer `dist/personal-hub/PersonalHub-0.1.0-Setup.exe`.
+- To pass the format gate, ruff reformatted Python samples in
+  `PERSONAL_HUB_IMPLEMENTATION_PLAN.md` (blank lines only). The installed copy was not
+  upgraded in this session.
+
+## Physical scheduler-repair acceptance — December 31, 2026
+
+After the user unlocked the phone, Companion **0.13.2 (36)** was installed over version
+35 with `adb install -r`, matching certificate and a consistent private backup. The
+ignored `upgrade_phone_scheduler36.py` helper verifies every native/v2 journal table
+row before/after replacement; all saved preference files also match byte-for-byte.
+Package metadata confirms installed version 36. Step counting and previously active
+travel recording were restarted through visible controls; both foreground services
+remain active, and fresh approximate travel recording is observed. V2, automatic
+sharing and all four existing sharing/approved receiving choices are preserved.
+
+The failed periodic job was replaced without resetting a healthy job's timing. Its
+first run completed and it was enqueued at the existing **15-minute** interval. The
+read-only `monitor_phone36_background.py` helper then observed the next actual scheduled
+run without a manual sync, forced job dispatch or changed interval: **RUNNING** followed
+by **ENQUEUED**, period count **1 → 2**, and successful exchange at **19:06:10 UTC+08:00**.
+At that exchange the phone was asleep and the companion activity was not resumed.
+The user briefly unlocked during observation; this is a scheduled screen-off exchange
+check, not a claim of uninterrupted long-duration doze acceptance.
+
+The successful job published **2 incremental batches**, applied zero incoming records,
+and left **zero publications queued/zero imports staged**. The phone verified **37,995**
+peer-applied sequences and retains 43,733 active received records. Native travel added
+**66 points** relative to the saved pre-observation status, and every original **40,687**
+location payload remains exact. Native capture quarantine counts remain zero. The
+observer's temporary device JAR was removed; no instrumentation/reset ran on the phone.
+
+All six preserved legacy shards still match their original bytes, with zero retired
+writers; the unavailable second PC is untouched. Windows automatic sync remains on its
+saved one-minute interval without waiting channels or local queued publications. The
+APK already delivered on the stable private school Drive link is the exact installed
+build; the verified upload manifest remains `uploaded`.
+
+Checks: the physical upgrade, preference/native digest comparison and unforced background
+observer assertions pass. The unchanged build's **91 JVM**, **OK (72 emulator tests)**
+(two optional desktop-fixture skips) and **55 focused Python tests** remain its regression
+evidence. This continuation changes documentation/evidence only. Actual second-PC
+upgrade, production Windows signing/isolated uninstall lifecycle, 24-hour interruption/
+collection and seven-day growth trials remain pending; one scheduled exchange does
+not establish those longer gates.
+
+## Failed Android automatic-sync worker repair — December 31, 2026
+
+The live screen-off check exposed a persisted WorkManager **FAILED** periodic job
+despite the existing automatic-sharing preference remaining enabled. Foreground sync
+still worked. The job's older enqueue boundary predates the physical v2 upgrade;
+the failed state is consistent with an earlier worker failure, not proof of its cause.
+Updating a periodic specification alone preserves this terminal state.
+During **963.1 seconds** with the phone asleep, native travel increased
+**40,931 → 40,987** points (56 new points), every original payload stayed exact,
+and the failed job produced no new automatic success. This proves short screen-off
+collection, while correctly failing background-transfer acceptance for version 35.
+
+Companion **0.13.2 (36)** schedules KEEP followed by UPDATE on WorkManager's serialized
+queue. KEEP replaces terminal work while leaving healthy/running work intact; UPDATE
+then applies interval changes without resetting a healthy enqueue time. Existing
+sharing/receiving, collection, protection and interval choices are unchanged. Two new
+emulator regressions reproduce the persisted failure and verify replacement, and check
+healthy identity/enqueue-time preservation across repeated scheduling and interval changes.
+Both new regressions pass. The existing Compose test in the initial focused run was
+killed by the emulator's low-memory manager; after a cold boot with 4 GiB emulator RAM,
+the complete run reports **OK (72 tests)** in 113.872 seconds, including both new
+regressions. Two optional legacy desktop-fixture tests were skipped. No destructive
+tests ran on the phone; the disposable emulator was stopped after verification.
+
+The official Android build passes 91 JVM tests, lint and assembly, and signature
+verification matches the existing development certificate. The official build was rerun
+after correcting an instrumentation test compile dependency; it passes. Targeted Python
+mobile/boundary/provider-probe checks pass **55 tests in 25.17 seconds**; Ruff formatting,
+lint, documentation consistency and Git whitespace checks pass.
+
+The stable private school Drive file was replaced in place through the connected plugin.
+Readback confirms the original file/name/folder, owner-only sharing, **40,145,777 bytes**
+and SHA-256 `8f281a19389b8edb9c5564c48255cd0359dfdb2de5b3bc5a6cceaeae6562514b`.
+The upload manifest is verified `uploaded`. After the user unlocked the phone, the
+physical **35 → 36** update passed in place with a matching signer and a new consistent
+private backup. Every native/v2 journal table row and every saved preference matches
+before/after package replacement. No uninstall, data clear or regression instrumentation
+was used. Previously active step and travel recorders were restarted through the visible
+controls; counting is active and a fresh approximate travel fix was saved.
+
+The former FAILED job was replaced by an **ENQUEUED** 15-minute job with zero attempts
+and **period_count=1**, confirming its first worker run completed. All four sharing
+and four receiving choices, v2 activation and the automatic-sharing preference remain
+enabled; all 40,687 original location payloads remain exact. The phone was then backgrounded
+and asleep for an unforced scheduled exchange check, which passes in the physical
+acceptance entry above. Queue presence alone was not treated as background-transfer acceptance.
+
+
+## Live PC/phone v2 upgrade — December 31, 2026
+
+The physical phone is connected again. The dedicated no-restart provider probe passes
+real matching-prefix seek/resume, divergent-prefix preservation, 64 KiB/1 MiB readback,
+duplicate/rename preservation and verified scratch cleanup, with the companion process
+preserved. A post-upgrade inventory confirms the existing read/write SAF grant remains.
+
+Companion was upgraded **0.12.0 (33) → 0.13.1 (35)** in place after verifying the
+existing signer and current published APK checksum. A consistent stopped-app private
+backup was saved locally before replacement. Every original native row and all saved
+preferences match after package replacement; only SQLite WAL/shared-memory files changed.
+The original location database contained **40,687** points. Previously active step and
+travel recorders were restarted through the visible app controls; fresh travel recording
+was observed. No companion uninstall/data clear or destructive regression instrumentation
+was used. Private backups remain under the local Hub backup directory and are not uploaded.
+
+The user explicitly approved receiving read-only shared measurements, phone app usage,
+travel and listening history on the phone. All four receive switches are enabled;
+existing collection/sharing and automatic policies are preserved. FolderSync remains
+15 minutes for Personal Hub only. The latest final v1 phone snapshot reached this PC
+through FolderSync before reconciliation.
+
+The PC's pre-migration SQLite backup passes integrity checking. Six exact-name legacy
+shards were preserved and reconciled without forcing the old 50,000-record snapshot
+ceiling. Its retained location rows increased **29,912 → 43,304**, including previously
+undelivered phone history and persistent suppression. The separate v2 baseline finished
+publishing in bounded slices. One channel wait cleared on retry without data repair.
+A private-copy profile identified a slow SQLite plan for per-record journal lookup;
+refreshing operation-index planner statistics corrected the plan on this PC without
+changing native records. Publication and peer acknowledgements then advanced normally.
+The phone received **43,733** active shared records, including the complete published
+PC location/measurement/phone-usage prefixes. The PC independently verified **45,317**
+applied sequences from the phone's acknowledgements; the phone verified **37,939**
+sequences acknowledged by the PC. Fresh collection continues through the normal
+independent schedules. Both devices reached zero queued publications/import staging
+and no waiting channels. All **40,687**
+original phone location IDs are accounted for in PC native storage, including **458**
+known suppressions, with zero missing. An isolated restore/migration of the original
+Windows backup preserves every original row and preference and passes integrity checks.
+After v2 receiving, a bounded read-only native scan also confirms every original
+phone location payload matches the pre-upgrade backup exactly. FolderSync history
+confirms scheduled Personal Hub runs at 17:30, 17:45 and 18:00. The 17:45 run checked
+1,107 files/transferred 529; the 18:00 run checked 1,522/transferred 118. Both deleted zero.
+
+The completed PC checkpoint boundary contains **43,480** retained native locations,
+35 tasks, 37 Activity records, 38 measurement rows and 913 phone-usage rows. A warm
+exchange published/applied zero records and transferred **2,452 bytes**, with no local
+queue, staging, conflicts or validation waits. A false permission callback stopped
+before provider I/O and left shared file metadata unchanged. All **123** prepared
+acknowledgements at that boundary were durably published. Existing PC listening sharing
+remains off; enabling phone receiving does not override that PC-side consent.
+
+The actual live recovery checkpoint was published through ten resumable bounded slices.
+Read-only pinned recovery into a fresh private database replayed **97,019 operations**
+in 14 slices/401.59 seconds, with shared object creation explicitly denied and zero
+outgoing publications/acknowledgements. Every recovered causal head matches the live
+snapshot. Active native payloads match exactly: **43,020 locations, 32 measurements and
+855 phone-usage records**. All **528 persistent suppression markers** match exactly.
+Deleted-only identities can recover as suppression markers without empty native rows;
+this explains the smaller physical row counts and is not loss of active history.
+
+The existing Windows candidate was installed in the user's application directory;
+both installed executable hashes match the verified build. The running browser helper
+was preserved. The installed UI opens correctly, shows the completed v2 status and
+disabled upgrade action, and completes automatic exchanges at the preserved one-minute
+interval. Both existing browser-host processes remain running. Windows signing,
+isolated uninstall-lifecycle testing, the unavailable
+second PC and actual timed soak gates are not established by these checks.
+
+Local operation scripts/evidence are under ignored `.benchmark-data/live-sync-v2/`.
+This migration phase used the already built/tested/delivered version 35. The subsequent
+background-worker repair above produced version 36; its physical installation is separate.
+
+Validation commands: the physical `scripts/probe_android_sync_provider.py` probe passes;
+the ignored live migration/resume, original-backup restore, baseline accounting,
+read-only phone status/native-digest, checkpoint publication/replay and active-data
+comparison helpers pass their assertions. `python -m ruff format --check .` reports
+385 files formatted; `python -m ruff check .`, documentation consistency, import
+isolation and `git diff --check` pass. No Windows production source changed in this continuation;
+the earlier full 1,110-test desktop and version-35 Android results remain the build
+regression evidence, not a newly claimed physical destructive test run.
+
+
+## Travel folder upload memory repair — December 31, 2026
+
+Companion **0.13.1 (35)** replaces whole-archive legacy profile discovery and snapshot
+construction with bounded streaming, private cache staging and the existing compatible
+protection format. A 49,000-point encrypted synthetic peer archive reproduced an
+`OutOfMemoryError` in the previous discovery path on the 192 MiB emulator app heap.
+The repaired reader completes; full upload regression also retains all 49,000 native
+observations in both protection modes. Non-ASCII plaintext envelopes escape Unicode for
+the existing Windows ASCII reader instead of losing names/labels.
+
+Publication verifies temporary and final bytes before reporting success. A provider
+that discards temporary writes leaves the previous snapshot and success timestamp
+unchanged. Oversized travel is refused before peer discovery, and protection/profile/
+access/byte-capacity failures have separate bounded status messages. Existing 50,000
+legacy record, 64/96 MiB file and 256 MiB discovery limits remain. No history is trimmed
+to fit an upload and no incremental migration or Windows deployment is performed.
+Private staging is removed on normal exit; interrupted files older than 24 hours are
+cleaned on later legacy uploads.
+
+Validation: `scripts/build_android_steps.ps1` passed **91 JVM tests**, lint and assembly.
+The full `adb -s emulator-5554 shell am instrument -w -r` run reports **OK (70 tests)**,
+including three new emulator SAF/travel-storage regressions; two optional legacy live
+desktop transport fixtures were skipped for unavailable private harnesses. Fixture,
+wrong-protection, tag-damage, field-order, duplicate/trailing data, Unicode, chunked
+decryption and actual read/write budget checks pass. Ruff format/lint, documentation
+consistency, import isolation and Git whitespace checks pass. The complete desktop
+`powershell -ExecutionPolicy Bypass -File scripts/test_personal_hub.ps1 -Lane all`
+regression passes **1,110 tests in 927.69 seconds**, with the existing Qt calendar
+date-time deprecation warning.
+
+APK v2 signature verification passed with the existing development certificate. The
+stable private school Drive file was replaced in place through the connected plugin;
+readback verified original ID/name/parent, owner-only sharing, **41,553,124 bytes** and
+SHA-256 `d79239abc4a60360ad2ed20e4b335338f4e7f75a73a25500e880076ce99108bc`.
+The manifest is marked uploaded with verification time. Local evidence is under ignored
+`dist/evidence/travel-upload-fix/`. No physical phone is connected, so real-phone
+crash-log confirmation and upgrade acceptance are pending. Install over the existing
+companion, reopen, start travel recording if needed and retry the folder upload.
+
+## Sync revamp candidate — December 31, 2026
+
+The candidate now integrates transactional native capture, durable exact-byte outboxes,
+independent applied receipts, dependency/family-aware native apply, conflict and retained
+history review, resumable fixed-boundary bootstrap, sealed recovery and explicit migration.
+Desktop automatic work coalesces native commits with bounded catch-up and failure backoff.
+Retirement fences and checkpoint rejoin preserve private originals and old queues; choosing
+a checkpoint does not automatically carry old drafts or remap legacy recurrence aliases.
+Provider relay has separate immutable collector generations with explicit conflict resolution.
+Known recovery copies and private journal/candidate files count toward storage limits.
+
+Candidate Companion **0.13.0 (34)** adds matching Kotlin contracts/fixtures, durable
+native journals and central outbox, SAF prefix resume/readback, supported-history receive
+storage, applied acknowledgements and checkpoint rejoin. Received history is read-only
+and cannot grant collection authority. Unsupported task/calendar/reflection streams remain
+unacknowledged; those mobile repositories belong to the later mobile parity plan.
+
+FolderSync delivered generated 1 MiB markers byte-for-byte in both directions. The
+Personal Hub pair is scheduled every 15 minutes; Obsidian remains unscheduled. Phone
+WorkManager and FolderSync are separate best-effort schedules. A manual sync runs one
+bounded slice; an initial dense archive can require many cycles.
+
+Current focused checks cover real native transactions, source revisions, opaque deletion
+before baseline mapping, recovery archive reuse/repair, pinned rejoin, relay handover and
+phone labels/icons through migration. Eleven final sync native/provider emulator tests
+pass; the full 67-test instrumentation run subsequently completed without failures
+(two optional live desktop transport fixtures were skipped). The first full repository
+run found four legacy schema-rebuild failures caused by
+unconditional v2 triggers. Capture trigger installation now requires explicit v2 activation;
+the affected 88 tests pass. The fresh complete regression run passes **1,110 tests
+in 1,209.68 seconds**, with one existing Qt calendar deprecation warning. The official
+build then encountered the running browser helper's executable lock. Both binaries
+and an unsigned installer were built in `dist/sync-v2-candidate/`; archive/dependency
+and isolated packaged-startup checks pass, and release evidence is generated.
+
+The user's desktop and installed phone remain on v1/Companion 0.12.0 (33). Candidate APK
+build/lint/signature passes; 0.13.0 (34) was delivered to the same private school Drive
+file and its name/parent/size/SHA-256/private sharing verified. Physical upgrade is pending
+USB reconnection and tracked separately in the
+[worklog](PERSONAL_HUB_SYNC_V2_WORKLOG.md). The two-million-point native benchmark passes:
+both native counts are exact and the warm exchange transfers only **5,605 metadata bytes**.
+It resumed from 693,248 received records; its 3,251.53-second/3,755,545,959-byte report
+describes that resumed invocation, not a fresh whole-run measurement. A separate protected
+1,200-point native run passes in 7.88 seconds with 4,653,462 actual transfer bytes and
+10,022 warm metadata bytes. These are generated local-folder workloads, not cloud timing.
+Native deletion exchange also passes beyond the old cap: **50,001** suppressions and
+markers survive on both peers after reopen. Sealed replay recovers all of them across
+100,005 operations; the next fresh checkpoint reuses archive originals with zero new
+copy bytes. Full local evidence is in the worklog. Production Windows signing and
+isolated installer lifecycle, actual second-PC acceptance, 24-hour interruption/collection and seven-day growth
+trials remain outstanding. These are release limits rather than completed milestones.
+
+## Original S0 offline publication experiment — December 30, 2026 (historical)
+
+Added isolated candidate v2 contracts, protected/plaintext envelopes, bounded streaming
+publication and whole-publication receive verification under `sync/v2/`. The local
+immutable-object adapter and deterministic fake provider cover interrupted/partial
+writes, missing/out-of-order files, immutable conflicts, actual-byte budgets, paused
+access, profile/version isolation and retry without changing prior complete data.
+Candidate schemas and a synthetic Unicode/delete/restore fixture are in `contracts/`.
+
+Fifty new tests pass on Python 3.12 and 3.13, including a 50,001-operation stream;
+146 focused v1/v2 sync and architecture/isolation regressions pass on Python 3.13.
+The complete `-Lane all` run passed **1,033 tests** in 1,244.38 seconds, with one Qt
+calendar API deprecation warning. Repository Ruff formatting/lint and documentation
+consistency checks pass; the isolated Python 3.12 environment also passes `pip check`.
+Synthetic local I/O experiments
+at 2,000 plaintext records and 256 protected records show no history payload transfer
+for a known unchanged publication and small bounded transfer for one new record.
+Initial exchange includes extra validation/read-back traffic; no general speed or
+cloud durability claim is made. See `PERSONAL_HUB_SYNC_V2_ADR.md` for exact measurements,
+commands, limitations and remaining gates. The subsequent physical Android local-provider
+probe passed with 64 KiB/1 MiB generated files, duplicate-name/rename preservation,
+verified scratch cleanup and the same running companion process. The user confirmed
+FolderSync handles onward delivery; cross-device propagation remains unverified. The
+diagnostic helper was removed. See `PERSONAL_HUB_ANDROID_SYNC_PROVIDER_PROBE.md`.
+No live user records, app sync path, companion code/APK, migration or retention behavior
+changed. Durable outbox/native transactions,
+Kotlin, discovery/checkpoints and cutover remain future phases; the revamp is incomplete.
+
+## Adaptive travel, storage and recording health — December 30, 2026
+
+Companion **0.12.0 (33)** adds default-on adaptive sampling during explicit travel recording.
+Moving/checking requests retain the selected five/ten seconds; two minutes of stationary
+precise GPS slows requests to 60 seconds with an armed significant-motion sensor, otherwise
+30 seconds. Motion/displacement or weak GPS restores detailed requests. Network switches
+cannot invent movement/stationary state. Fixed-interval recording remains selectable.
+Interval-aware health avoids treating deliberate slow sampling as missing reception.
+
+Local storage rises from 100,000 to 2,000,000 observations, with the existing 90-day expiry
+and no eviction of in-retention pending history. Schema 2 adds ordered/pending indexes in
+place. Recorder count/prune/free-disk checks are amortized at one minute under normal load;
+full/low-space/storage failures stop explicitly and preserve retained data. The health view
+shows last saved time/age, provider/accuracy, sample capacity, database/free-disk size, dropped
+queue samples and last successful travel folder publication. Publication is separate from
+PC receipt. The unchanged 50,000-record shared-folder limit has explicit refusal and a
+near-limit warning; snapshots are never silently truncated. Travel paging is guarded against
+pruning and publication rechecks sharing/deletion. Manual start/restart remains unchanged.
+
+Validation: `scripts/build_android_steps.ps1` passed **84 JVM tests**, lint and APK assembly.
+**Seven final emulator tests** passed across TravelStorage, Travel UI, LocationService,
+LocationQueue and PhoneFolderIdentity. These exercise schema 1→2 payload/acknowledgment
+preservation, recording above the former cap, expiry/full/low-disk behavior, amortized
+maintenance, live settings, actual mock-provider recording/pause, health UI, deletion and
+source identity. The initial run's optional legacy LAN transport case was skipped because
+its receiver harness was not supplied; it is outside this shared-folder update. The final
+targeted run had no skips. The travel screenshot was visually reviewed. Desktop location,
+boundary, sync-capacity and mobile/Travel UI checks passed **83 tests**. Ruff format/lint,
+documentation consistency, whitespace and APK v2 signature verification passed.
+
+The private school Drive stable file was replaced in place through the connected plugin.
+Readback verified original ID/name/folder, owner-only sharing, **40,260,621 bytes** and SHA-256
+`aeb423937b2a15c5e1140f6fd6fa86521c8fe33df92d7fa0545b560171265b7b`.
+The local publication manifest is marked uploaded with verification time. Install
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk)
+over the existing companion, open Travel and start recording. No Windows rebuild is required.
+Overnight reception, significant-motion behavior, route accuracy and battery savings still
+require a real-phone trial; no 24/7 uptime guarantee is claimed.
+
+## Shared-history sync capacity — December 30, 2026
+
+The former 16 MiB snapshot limit rejected a valid combined phone/PC history (43,505
+records, 528 deletion markers, approximately 22.8 MiB), blocking phone icon receipt.
+Windows and Companion **0.11.6 (32)** now validate up to 64 MiB plaintext and 96 MiB per
+file. The existing record/deletion counts, per-record bounds, validation, protection,
+sharing authority and deletion/rebase semantics remain. Android profile discovery counts
+actual reads against a 256 MiB aggregate budget. Provider relay keeps its separate 16 MiB
+plaintext/20 MiB file limits. Participating PCs and the companion must update together
+before exchanging larger files; no schema, credential or folder migration is needed.
+
+The live exchange also exposed repeated deletion markers clearing an entire phone icon
+cache on every export. Already-applied deletion markers now leave other retained app
+metadata intact. Merge keeps validated app labels/icons independently of the daily row
+that originally carried them and decorates one surviving row per source/app. Deleted
+usage never returns; metadata disappears when no shared usage for that app survives.
+
+Final transport/icon/capacity checks passed **46 tests**; device sync, relay and real Qt
+controls/icons passed another **65 tests**. These cover encrypted and explicit-plain merges
+above the old limits, repeat receipt, bounded pre-parse rejection, over-capacity failure
+before application/publication, safe capacity-specific errors and metadata surviving a
+deleted day/repeated exports without restoring deleted usage. Isolation checks also passed.
+Android unit tests (**74**), lint and APK assembly passed, including large round trips in
+both protection modes and rejection above the new plaintext bound. Ruff format/lint,
+documentation consistency and whitespace checks passed. A read-only local backup was
+verified before the live exchange.
+
+The stable private school-account APK was replaced in place. Readback verified its original
+ID, name, parent and owner-only sharing, **39,136,106 bytes**, SHA-256
+`ff55259a73b312f33411a8cfb34b88332b7a26778ac413f6dd83490b2e658a8f`.
+The local upload manifest records verified delivery.
+
+Live verification rebuilt/replaced `dist/PersonalHub.exe`, checked archive/Analysis
+isolation and matched all five changed compiled modules to source. Hub was closed and
+reopened through computer use; its original close-to-tray preference was restored. The
+history exchange now imports approximately **43,600 records** and publishes the larger
+snapshot. **71 phone icons and 71 labels** remained cached across successive exchanges;
+the native Screen time view visibly showed Balatro and Samsung Browser with supplied
+names/icons. Historical apps without supplied metadata retain placeholders. Local evidence
+is under ignored `dist/sync-capacity/`, and a verified pre-exchange backup remains in the
+Hub backups directory. No history was trimmed to reach the new bounds.
+
+A separate, pre-existing provider-relay warning remains: the shared folder contains more
+than one legacy provider collector. Shared history and icons have transferred, but choosing
+which PC owns provider publishing was not changed by this capacity repair.
+
+## Sensor step daily replay — December 28, 2026
+
+Companion **0.11.5 (31)** saves observed phone-sensor differences as replay intervals,
+coalescing adjacent endpoints in each UTC minute while preserving actual first/last event
+times. Delayed or recovered same-day batches retain their full interval. Replay adds counts
+only at interval ends, using the existing bounded metrics v2/shared-folder path. Source
+identities, private sharing, total/revision/deduplication rules and legacy history remain.
+No new Windows build, protocol, permission or collection service is required.
+
+Android schema 3 adds nullable observation/timezone fields to the durable counter checkpoint
+and migrates both version 1 and version 2 databases without replacing saved readings.
+Each callback transaction retains the daily total, bounded intervals and checkpoint together.
+Baseline/reset/reboot/pause behavior is preserved; old timing, midnight crossings, timezone
+changes (including away/back without a callback), clock jumps, overlaps and interval-budget
+overflow stay untimed in the daily total. Existing replay coverage exposes a partial day.
+
+The shared sensor fixture produces matching Android wire output and desktop stepwise replay,
+including a long batch, legacy untimed remainder and duplicate ingestion. Focused desktop
+replay/metrics tests passed **52**; Android JVM tests passed **72**, including 23/25-hour
+days and the 1,500-interval cap. Build-script lint/assembly and APK v2 signature verification
+passed. All **17 emulator tests** across PhoneSteps, AppTimezone, Steps UI and AutoSync
+passed on the disposable 4 GiB emulator, including both database migration paths and
+reopening an acknowledged timed queue. The initial 2 GiB emulator exhausted memory
+during UI startup; the complete rerun passed after increasing its RAM. The complete
+offline desktop suite passed **976 tests in 1,058.85 seconds**, with the existing Qt
+date-time deprecation warning. Ruff format/lint, documentation consistency and Git
+whitespace checks passed. Local delivery evidence is recorded in the ignored
+`dist/evidence/sensor-replay-validation.json` and Android upload manifest.
+
+The stable school Drive APK was replaced in place; metadata readback verified its original
+file ID/name/folder, owner-only permissions, **40,173,013 bytes** and SHA-256
+`0e4e944fc72a6260d902b68c32c5626885c7502f43daada0d670cecbfb10ffcb`.
+The upload manifest is marked uploaded with verification time. Install over the existing
+companion, resume counting if paused, upload the approved shared folder and sync Windows.
+Historical daily-only steps cannot be retimed. Actual phone walk/screen-off delivery,
+pedometer accuracy and battery behavior remain manual checks.
+
+## Weak-signal travel coverage — December 28, 2026
+
+Companion **0.11.4 (30)** fixes the collection regression that discarded GPS observations
+worse than 50 metres and waited indefinitely indoors. Valid fresh GPS observations now
+retain their uncertainty at the selected five/ten-second cadence. Automatic network
+fallback is enabled by default (user-selected for this update), covers network-only
+startup/GPS loss, and can cover weak GPS with a better estimate. Observed precise GPS wins
+for 30 seconds; delayed/unsaved GPS callbacks keep their priority correctly, and precise
+recovery is saved immediately. Current opt-out, ordering/freshness/schema bounds, visible
+foreground recording, local storage, consent and sharing boundaries remain enforced.
+Approximate-only Android permission can use the network provider. No new SDK, permission,
+server, wire format or database migration is introduced.
+
+Desktop review/replay/GIF exports show uncertain observations as separate gray points.
+Only precise GPS forms route lines or connected distance; approximate points never create
+GPS/network spokes or road estimates. Replay expires precise-position priority correctly,
+retains source/accuracy, displays the current approximate marker's uncertainty circle,
+and exports approximate-only days instead of rejecting them. Existing privacy/cancellation
+and original observations are preserved. Missing fixes discarded by old versions cannot
+be reconstructed.
+
+Android **66 JVM tests**, lint, assembly and v2 signature verification passed. Regression
+cases include weak fixes at each interval, stationary recording, network-only startup,
+GPS loss/recovery, stale callbacks, fallback opt-out and preserved wire interoperability.
+The offline MapLibre renderer accepted the new uncertainty layer without map requests.
+There was no connected physical phone; real indoor/outdoor and screen-off reception remain
+manual checks.
+
+The complete offline Python suite passed **975 tests in 1,012.89 seconds**, with the
+existing Qt date-time deprecation warning. Format, lint, documentation consistency,
+import isolation and Git whitespace checks passed. The Windows executable was rebuilt;
+archive/Analysis package boundaries and packaged `--help` startup passed. The live Hub
+session was left running. Local evidence is in
+`dist/evidence/coverage-delivery-validation.json`, with a synthetic offline uncertainty
+render at `dist/evidence/coverage-uncertainty-offline.png` (untracked).
+
+The stable school-account APK was replaced through the connected Drive plugin and read
+back at **39,136,106 bytes**, SHA-256
+`ecae8e0114c0a31eb10b53c86e0750b5f4769d2d65247a7e7ffa95c1a9ee2c5d`.
+The same file ID/name/folder and owner-only sharing were verified; the upload manifest is
+marked uploaded. Install over the existing companion and start travel recording. Restart
+Windows Hub for the revised review/export display. The live Hub session/data were not
+restarted or migrated during this work.
+
+
+## Android app labels and website icon repair — December 28, 2026
+
+Companion **0.11.3 (29)** shares Android-resolved display labels alongside the existing
+used-app icons, once per package in a bounded approved usage snapshot. Package IDs and
+daily usage revisions remain unchanged. Windows uses source-specific labels in Apps,
+exact History and Timeline; name search works and user aliases take precedence. Labels
+are validated plain text in a bounded derived cache, cleared with source/history deletion
+and restore. No installed-app enumeration, new permission or icon network service is added.
+Update participating Windows PCs before syncing the new companion metadata.
+
+The registered browser helper was still the November 22 build, preceding favicon support.
+Rebuilding and replacing `dist/PersonalHubBrowserHost.exe` restored the existing icon
+request/lease exchange without changing browser permissions or the extension. A real Brave
+visit produced a validated 4,096-byte Google favicon in the live Hub cache. Existing
+website rows acquire icons when those sites are next recorded with the updated helper.
+
+Focused core/Qt tests passed **47**, broader sync/isolation/usage checks passed **75**,
+and extension tests passed **22**. Android JVM tests (**65**), lint and APK assembly passed.
+Emulator execution was unavailable because WHPX terminated with unexpected VP exit code 4;
+physical-phone installation and the next folder exchange remain manual acceptance steps.
+The private school-account APK was replaced in place and read back with its original name,
+folder, owner-only sharing, size **39,136,106 bytes**, and SHA-256
+`520ffc28cc69e71ca9a68f5dfa39462a29b5167b380b5d58776038ea734a510f`.
+The local upload manifest records verified delivery.
+
+The same-day **0.11.4 (30)** companion build retains these changes and supersedes that
+APK at the stable link. Its readback also preserves the name, folder and owner-only
+sharing at **39,136,106 bytes**, SHA-256
+`ecae8e0114c0a31eb10b53c86e0750b5f4769d2d65247a7e7ffa95c1a9ee2c5d`.
+Android instrumentation sources compile; device execution remains blocked as above.
+The Windows app and native helper were rebuilt and replaced in `dist/`. Package archive
+and Analysis isolation checks passed, the changed compiled modules match their source,
+and packaged `--help` exited with code 0. The running source app uses the repaired helper.
+
+## Daily overview readability — December 27, 2026
+
+Day Replay replaces repeated metadata paragraphs with compact cursor-total cards and
+Now, App breakdown, Day totals and Sources tabs. Ranked day-total rows show readable
+durations; selected details retain exact values, source/device IDs, reporting timezones,
+coverage and timing caveats. Chronological records are initially collapsed and retain
+paging, exact detail and source activation. Unknown timing remains unavailable, separate
+from observed zero. No collector, projection, migration, sharing, network or GIF format
+changed. Android and the browser extension are unchanged.
+
+The related replay, GIF, logging, accessibility and workspace checks passed **54 tests in
+78.39 seconds**. The populated 30-app case checks row selection across cursor updates,
+original-source details, 175% high-contrast compact layout, presentation-only navigation
+and privacy clearing of table data, selected details, counts and card tooltips. A final
+settled-layout/screenshot check passed separately. Synthetic previews and the regression
+log are under ignored `.benchmark-data/daily-overview-layout/`. Ruff format/lint and
+documentation consistency passed. The updated Windows candidate rebuilt in
+`dist/ui-refactor/`; archive/Analysis boundaries passed, both changed UI modules matched
+their compiled source inside the executable, and packaged `--help` exited with code 0.
+The candidate remains unsigned. Quit and reopen the source app or launch that candidate
+to load the updated interface; no live app or user data was restarted or modified.
+
+## Native workspace refactor — December 27, 2026
+
+The reviewed drafts are implemented across the native desktop shell and its sixteen
+destinations, Android companion and browser popup. Desktop adds Tracking/Logging buttons,
+global pause/masking, separate News with an offline plain-text summary reader, responsive
+list/detail panels, eight Settings sections and shortcuts into the existing Devices, Sync
+and Travel controls. Import review validates bounded rows and requires another review after
+input changes. Existing controllers, source ownership, dashboard geometry, saved routes,
+provider scopes, retention, deletion and network/privacy authority remain in place.
+
+Companion 0.11.1 (27) adds Today, Screen time, Listening, Travel and Settings navigation
+with matching light/dark palettes. Extension 0.1.11 changes popup layout and styling with
+identical permissions and protocol. Current shared-folder-only delivery is preserved;
+retired paired review and LAN/cloud setup are not restored. The companion replaced the
+configured stable private school Drive file; metadata and checksum were verified and the
+local upload manifest is marked uploaded.
+
+Validation: the final complete Hub lane passed **960 tests in 808.76 seconds**, following
+18 focused checks for the corrected Screen time layout and workspace/import/privacy
+behavior. Extension Node tests passed 22; Android passed 62 JVM tests, lint/build and nine
+emulator UI tests. Ruff, documentation, import boundary, accelerated seven-day reliability,
+archive/Analysis checks and the packaged help smoke test passed. Windows binaries are in
+`dist/ui-refactor/`, with the original running helpers preserved. They are unsigned;
+Inno Setup is unavailable, so no updated installer was compiled. Physical-device,
+provider-account and manual screen-reader acceptance remain separate checks.
+
+Scope, native screenshot evidence, validation and packaging details are recorded in
+[UI refactor](PERSONAL_HUB_UI_REFACTOR.md). Existing uncommitted feature work was preserved.
+
+## Day timeline, device activity and statistics GIF — December 27, 2026
+
+Daily overview now has a visual full-day axis with separate device/source lanes and a
+shared cursor for click/drag, keyboard, slider and playback. Hover exposes exact times
+and offsets. Current app/site/media observations, separate cumulative app/site/phone time,
+step-bucket counters and ranked per-item usage follow the cursor. Local device aliases
+remain distinct; media playback is labeled as observation rather than proven interaction.
+Current phone exact intervals now participate across source/display day boundaries while
+daily values and untimed remainders retain their source reporting date/timezone.
+
+The independently bounded lane projection covers 10,000 provider records plus 1,000
+Activity/calendar facts without depending on the 200-row detail page. Fair source budgets,
+explicit partial labels and export refusal preserve dense-day coverage. Native counters
+still query full source histories. Tombstoned usage is excluded before ownership fallback,
+preserving deleted shared records even while their native row remains temporarily present.
+
+The selected-source GIF includes the complete local-day axis, source counters, devices,
+media metadata, usage breakdown, day-level totals and optional GPS in 1280×980 frames.
+It also works without GPS; the standalone travel-only CLI retains 800×520 output.
+Short sessions and bucket completions receive frames within the finite animation budget.
+Display overflow is labeled. Built-in interval totals use a frozen export snapshot;
+private-data confirmation, cancellation and atomic publication remain enforced. Android,
+schema, collector authority, sharing and network behavior are unchanged.
+
+Synthetic decoded GIF and native UI previews are local ignored evidence under
+`dist/evidence/day-replay-preview/`; they contain no real user history.
+
+Validation: `powershell -ExecutionPolicy Bypass -File scripts/test_personal_hub.ps1 -Lane all`
+passed **948 tests in 704.94 seconds**, with the existing Qt date-time deprecation warning.
+The final focused replay/GIF/native replay UI run passed **29 tests in 26.36 seconds**.
+`python -m ruff format --check .`, `python -m ruff check .`,
+`python scripts/check_documentation_consistency.py`, the standalone import-boundary probe,
+entry-point help and `git diff --check` passed. Regression coverage includes independent
+detail paging, exact phone clipping, separate peer attribution/duplicate aliases, tombstone
+exclusion, complete source counters under truncation, decoded stats-only GIF contents,
+short-session frames, bucket-end counters, chart scrubbing, source filters and privacy.
+
+`python -m PyInstaller --noconfirm packaging/personal-hub.spec` rebuilt
+`dist/PersonalHub.exe`. Archive/Analysis verification passed with no forbidden dependencies;
+the new phone replay, native timeline, GIF encoder and final alias handling were checked
+inside the archive. Hidden packaged `--help` exited with code 0. Evidence is in
+`dist/evidence/day-replay-package.json` and `dist/evidence/day-replay-imports.json`.
+No installer/signing release or live application restart is claimed. Restart Hub to load
+the updated source or use the rebuilt executable. Physical recording completeness and
+manual screen-reader/high-contrast review remain device/user acceptance checks.
+
+## GPS cadence and day travel replay — December 26, 2026
+
+Companion **0.10.4 (25)** uses precise satellite GPS only, retaining stationary fixes
+at the selected five/ten-second interval. Half-second callback tolerance prevents
+near-five-second observations from falling into a ten-second cadence. Frequency changes
+reconfigure the running GPS listener; a 30-second lack of saved precise fixes appears as
+a signal gap. Precise permission is required. Network fallback and ten-minute stationary
+suppression are removed. Android reception/scheduling can still cause genuine gaps.
+
+Windows Smoothed GPS, road candidates and Day Replay select precise, non-mocked GPS
+observations without rewriting stored/shared history. Replay's marker uses the same
+selection, labels stale observations, keeps a fixed offline viewport, and offers First
+GPS fix navigation and a replay-only timezone selector. Bounded offline daily GIF export
+runs in a cancellable worker, requires a private-data confirmation, preserves session/time
+gaps and refuses truncated days. Pillow is now a declared desktop dependency, packaged
+with its GIF encoder instead of being excluded as an unused dependency. A read-only CLI
+exporter supports the same projection without initializing or migrating the live database.
+
+Validation: the complete offline Python lane passed **942 tests in 624.26 seconds**, with
+the existing Qt date-time deprecation warning. The additional replay/GIF/privacy UI run
+passed **6 tests**; the release regression run passed **10 tests** after updating its old
+Pillow exclusion. Ruff format/lint, documentation consistency, import isolation and Git
+whitespace checks passed. Android **62 JVM tests**, lint, APK assembly and APK Signature
+Scheme v2 verification passed. No phone/emulator was attached for physical acceptance.
+
+The Windows executable was rebuilt with the declared desktop dependencies. Its archive
+and Analysis TOC passed the package boundary check; GIF encoder, replay exporter and
+Windows media modules are present. Packaged `--help` exited successfully. This produces
+`dist/PersonalHub.exe`; no installer/signing release or live Hub restart is claimed.
+
+The stable school-account APK was replaced through the connected Drive plugin and verified
+at **40,078,169 bytes**, SHA-256
+`00b83a2b47595b4bccbddedcb0f3357f238a0b87d7d7317383851bdd8a0508fe`.
+The existing file ID, name, folder and owner-only sharing remain; the local upload manifest
+is marked uploaded. The authorized private Taipei example was exported through production
+code as a **160-frame, 21.26-second GIF** using **758 precise GPS observations** from
+December 26 in Asia/Taipei. Its source database was opened read-only; private samples and
+the GIF stay in ignored local artifacts, not repository fixtures or public Drive sharing.
+Evidence: `dist/evidence/location-tracker-validation.json` and
+`dist/evidence/taipei-travel-2026-12-26.gif` (local, untracked).
+
+Install the updated APK over the existing companion, then start travel recording.
+Restart the source-based Windows Hub to load replay changes. The existing provider-peer
+handover acceptance notes below still apply. Physical-phone screen-off cadence, satellite
+reception and battery use remain manual acceptance; an old missing path cannot be recovered.
+
+## Provider collector handover — December 26, 2026
+
+Provider publications now use one atomically replaced `provider.relay` file. Selecting
+collector queues an explicit takeover for the next permitted sync; a former collector
+follows the new owner as a consumer when it next syncs. Demotion retires only a file
+owned by this PC. Local role selection does not probe the folder, survives offline
+restart, clears stale transfer/calendar cache metadata and waits for an active sync
+before allowing another role change. Legacy per-device publications are validated
+before migration and retained as one `.retired` copy per device. Interrupted publication
+keeps the previous snapshot; interrupted cleanup leaves the new stable slot readable.
+
+Regression coverage includes both protection modes, repeated/reversed handovers,
+offline restart, legacy migration, preserved tasks/history, foreign-profile/invalid/
+wrong-protection/oversized files, symlink refusal, pause and folder changes, racing
+publications, interrupted write/cleanup retries and native role-control refresh.
+Final focused switching/UI run: **32 passed**. The complete offline Python suite
+passed **936 tests** in **597.16 seconds**, with the existing Qt date-time
+deprecation warning. Ruff format/lint, documentation consistency, import isolation,
+entry-point help and Git whitespace checks passed. The full-suite JUnit report is
+generated locally at `dist/provider-relay-full-suite.xml` and remains untracked.
+
+Update and restart all Windows peers before using the new handover: older versions
+cannot read the stable filename or follow its owner. The running source-based desktop
+was left in place to avoid migrating its live folder ahead of those peers. No desktop
+installer was rebuilt; Android is unchanged. Actual two-PC Drive propagation and
+simultaneous cloud edits remain manual acceptance checks. See
+[Changing the provider collector](PERSONAL_HUB_DEVICE_SYNC.md).
+
+## Mixed GPS/network travel correction — December 24, 2026
+
+Read-only examination of retained travel found repeated GPS/network/GPS alternation
+with network estimates claiming precise accuracy. The previous greater-than-50-metre
+coarse-fix check admitted these offsets, and coordinate-only smoothing could confuse
+the alternating satellite fixes with spikes. No private samples were copied into tests,
+logs or repository fixtures, and the live database was opened read-only for diagnosis.
+
+Companion **0.10.3 (24)** suppresses competing network estimates for two minutes after
+each precise GPS observation, including stationary observations that do not create saved
+movement. It retains approximate/network-only fallback and promptly recovers satellite
+positioning. Windows Smoothed GPS, Day Replay and road-matching candidates prefer precise
+GPS within connected sections, preserve all original barriers and recheck gaps after
+selection. The summary's approximate GPS-preferred connected distance excludes network
+detours. Recorded GPS, exact sample details, stored history and full-history exports/sync
+retain original observations. See [Location history](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+Focused validation: **47 Python location/quality/road tests**, **9 native Travel/road/replay
+UI tests**, **3 Node map tests**, and **63 Android JVM tests** passed. Android lint,
+assembly and APK v2 signature verification passed. Ruff format/lint, documentation
+consistency, entry-point help and Git whitespace checks passed. The complete
+`powershell -ExecutionPolicy Bypass -File scripts/test_personal_hub.ps1 -Lane all`
+run passed **908 tests** in **1,236.06 seconds**, with the existing Qt date-time
+deprecation warning and no failures.
+
+The stable APK was replaced through the verified school Drive account and read back
+with its original file ID, name, folder, size and private owner-only permissions.
+Size **39,086,954 bytes**; SHA-256
+`a5e7be08abd6c05017310cef91e5e14aa51e902b29bab0a72dd6a00ea2f3458e`.
+The remote checksum matches the built artifact, and `dist/android/drive-upload.json`
+is marked uploaded with verification time. Existing download:
+[PersonalHubCompanion-latest.apk](https://drive.google.com/file/d/1XRx3-1AmQVLwucPowTpmzLtAZOrwE4yI/view?usp=drivesdk).
+
+Install over the existing phone app and resume travel recording. Fully quit and restart
+the source-based Windows Hub for the historical display correction. The running desktop
+was not forcibly restarted; no Windows installer was rebuilt. Physical Galaxy GPS,
+screen-off collection and battery behavior remain manual acceptance checks.
+
+## Storage optimization — December 24, 2026
+
+Schema 25 rebuilds history-sync metadata as `WITHOUT ROWID` in an explicit SQLite
+transaction, retaining every ownership, timestamp, restoration and deletion field.
+New default backups use verified gzip with durable writes; raw SQLite and older
+backups remain restorable. Bounded decompression checks archive integrity before the
+existing atomic restore/migration path. Settings adds an explicit worker-based
+**Optimize local storage** action that archives unchanged verified backups and
+compacts SQLite without deleting history. A headless operation uses the normal
+instance lock. Paused-refresh audits are skipped/sampled; automatic sync successes
+are sampled hourly while manual actions, failures, peer changes and conflicts retain
+their audit behavior. See [Storage maintenance](PERSONAL_HUB_STORAGE.md).
+
+Validation: the full `python -m pytest tests -q` run completed with **897 passed,
+one failed** in **963.08 seconds**, plus the existing Qt date-time deprecation
+warning. Its sole failure was a test still asserting schema 24 after migration;
+that assertion is updated to schema 25. The final storage, controller, migration
+and native UI rerun passed **45 tests**, including that correction and all final
+changes. All **901 distinct current Python cases** are covered across the full run
+and focused reruns; a second uninterrupted full run is not claimed. Browser-extension
+Node tests passed **22 cases**. Ruff format/lint, documentation consistency,
+entry-point help and Git whitespace checks passed. The deterministic seven-day
+retention/growth scenario passed through six restarts.
+
+A consistent local database copy preserved all 48,938 rows across 38 data tables
+through migration, optimization and compressed restore. App/browser interval models
+compared equal, SQLite integrity and foreign-key checks passed, and both copied
+historical backups recovered byte-for-byte. Database plus historical backup sizes
+fell from 53.5 MiB to 27.3 MiB on that copy. Temporary copies were removed.
+
+The running desktop process, live database and existing backups were left in place.
+Fully quit Hub from its tray and reopen to load the update, then use **Settings →
+Optimize local storage** to archive existing backups and return unused pages to the
+filesystem. Android is unchanged by this work; no new executable/installer or live
+provider/physical-device acceptance is claimed.
+
+## Website and phone app icons — December 22, 2026
+
+Extension 0.1.10 looks up the actual active page in Chromium's local favicon cache
+without sending full URLs to Hub. Approved usage snapshots now carry cached website
+pixels and Companion 0.10.2 (23) app pixels once per item. Android daily review and
+exact timeline entries show local app icons. Windows Apps, exact History and Timeline
+show source-specific phone icons and website favicons, refreshing after cache changes
+and retaining initials when unavailable. Fixed pixels, bounded disk/memory caches,
+history/source deletion, replay suppression, restore and privacy clearing are covered
+by offline regressions. Native usage payloads and revisions remain unchanged.
+
+The complete `python -m pytest -q` run passed **869 tests** in **1,196.55 seconds**,
+with one existing Qt date-time deprecation warning. Final receipt/deletion
+serialization and rendered-pixel refinements are covered by the focused reruns below.
+
+Focused validation: 66 core/history/sync cases, five native Qt icon cases and all
+22 browser-extension Node cases passed. The Qt cases check rendered pixels in
+website/phone rows, source switching, exact History, Timeline, cache refresh,
+mask/lock and restore. A concurrent receipt/deletion regression proves that a late
+icon write cannot leave pixels after its usage history is erased. Ruff format/lint,
+documentation consistency, import isolation and whitespace checks passed.
+
+`scripts/build_android_steps.ps1` passed 60 JVM tests, Android lint and debug APK
+assembly. Two Android icon instrumentation cases and four screen-time UI/transfer
+cases passed on the emulator. Initial attach/deletion attempts encountered a
+memory-starved emulator; the screen-time cases passed after a clean boot with
+available memory, without relaxing their assertions. Physical-phone icon availability
+and browser permission/update behavior remain manual acceptance checks.
+
+Companion 0.10.2 (23) replaced the configured stable private APK through the verified
+school Drive connector. Readback confirmed its file ID, name, parent, private sharing,
+39,086,954-byte size and SHA-256
+`c5667d37601e1aebf039239b7a2a876d7be72232940910d698c4677cb29b3be8`.
+The local upload manifest is marked uploaded with its verification time. No new
+desktop executable or physical-device acceptance is claimed.
+
+## Companion app reporting timezone - December 21, 2026
+
+Companion 0.10.1 (22) moves timezone changes into Settings and applies the choice to both step sources, screen time, new location records, listening review and local dates/timestamps. Screen-time collection checkpoints before switching. Existing source identities, sensor checkpoints and historical records are preserved. Health Connect queries start at the change and retain a baseline when returning to an existing reporting day, using the existing stable daily record identity. Downloaded desktop snapshots retain their supplied timezone. Gradle connected instrumentation tasks refuse physical devices because the regression tests reset app data. Validation passed for 18 targeted emulator cases, the Android unit tests, lint and APK build. The physical-device guard was exercised and rejected the test task before deployment. The stable private Drive APK was replaced in place and its size and SHA-256 verified.
+
+
 ## Phone screen-time timeline - December 21, 2026
 
 Companion 0.10.0 (21) records bounded foreground app intervals transactionally with

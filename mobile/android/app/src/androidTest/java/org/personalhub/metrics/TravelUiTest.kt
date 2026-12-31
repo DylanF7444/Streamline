@@ -48,15 +48,32 @@ class TravelUiTest {
             LocationDatabase.get(context)
                 .locations()
                 .put(LocationPoint(id, now, payload.toString()))
+            prefs.edit().putLong("location_folder_last_success", now - 120_000)
+                .putString("folder_sync_last_status", "Previous travel publication succeeded.")
+                .commit()
             ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNode(hasText("Travel") and hasClickAction()).performClick()
                 compose
                     .onNodeWithText("Start travel recording")
                     .performScrollTo()
                     .assertIsDisplayed()
+                compose.onNodeWithText("Recording health").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Saved fix: gps · accuracy ±10 m").assertExists()
+                compose.waitUntil(5000) {
+                    compose.onAllNodesWithText("Phone storage: 1 / 2,000,000 samples · 1,999,999 remaining")
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Last successful travel upload: 2 min ago").assertExists()
                 compose
                     .onNodeWithText("Travel recording, export and privacy")
                     .performScrollTo()
                     .performClick()
+                compose.onNodeWithText("Adaptive sampling (less often while stationary)")
+                    .performScrollTo().performClick()
+                assertFalse(prefs.getBoolean("location_adaptive", true))
+                compose.onNodeWithText("Detailed sampling: 5 seconds (off: 10 seconds)")
+                    .performScrollTo().performClick()
+                assertTrue(prefs.getBoolean("location_detailed", false))
                 assertFalse(prefs.getBoolean("location_transfer", false))
                 compose.onNodeWithText("Travel history").performScrollTo()
                 File(context.cacheDir, "travel-controls-test.png").outputStream().use { output ->

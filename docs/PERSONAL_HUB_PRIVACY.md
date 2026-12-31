@@ -1,10 +1,155 @@
 # Personal Hub privacy and data boundary
 
+## Bounded legacy phone uploads — December 31, 2026
+
+Companion **0.13.1 (35)** stages legacy folder transfers in the app's private cache to
+avoid loading entire travel archives into memory. Plaintext staging is used locally in
+both protection modes. Protected shared-folder files retain the established protection
+format; decrypted staging is not inspected for profile metadata until authentication
+of the complete encrypted file succeeds. Staging is removed after ordinary success or
+failure. Process termination can retain private staging until a later legacy upload
+cleans files older than 24 hours or Android clears the cache. No coordinates, passphrases
+or provider exception content are added to status messages or filenames.
+
+Temporary and published file bytes are checked before a successful upload is reported.
+Sharing choices, recorder retention, source identity, folder access and transfer limits
+are unchanged. This update does not activate incremental sync or delete phone history.
+
+## Incremental sync candidate — December 31, 2026
+
+V2 shares only existing approved portable collections in a separate private folder
+namespace. Credentials, timers, provider write bindings, source permissions, precise
+content in filenames/logs and Local Assistant data remain excluded. Receiving phone
+history never starts collection or grants source access. Pause/privacy/lock and context
+checks precede vault, document I/O, native commit and publication. They cannot cancel
+every OS operation already issued. FolderSync/cloud clients operate independently.
+
+Logical deletion retains suppression identities and original versions in private
+journals and encrypted recovery archives for explicit recovery/restoration. Native
+recorder clear and sync disconnect do not erase delivered copies or the provider's
+version history. No destructive archive or tombstone garbage collection is enabled.
+Storage warnings/limits hold replication without trimming native retention. Rejoin
+keeps the full original database/queues privately and requires explicit choice of the
+checkpoint; old drafts are not automatically republished. See
+[Device sync](PERSONAL_HUB_DEVICE_SYNC.md) for controls and limitations. APK publication
+uses its existing separate private Drive file and never includes histories or databases.
+
+## Adaptive travel and local capacity — December 30, 2026
+
+Companion **0.12.0 (33)** uses optional Android significant-motion events in memory during
+explicit travel recording to restore detailed requests after a stationary interval. Events
+are not stored or shared and no additional permission, SDK, account or location provider
+is introduced. Turning adaptive sampling off retains fixed five/ten-second requests.
+Collection/sharing consent, provider/accuracy labels, notification privacy, deletion and
+manual restart requirements remain. See [adaptive travel](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+The phone retains up to 90 days or 2,000,000 observations, replacing the former 100,000-point
+ceiling. Old observations expire even if untransferred; in-retention queued points are not
+automatically discarded at capacity. Low-space/full failures stop recording explicitly.
+The schema 2 index migration preserves history and acknowledgments. Local operational
+health shows sample capacity, database/free-disk size, last saved fix time/provider/accuracy,
+dropped queue counts and the last successful travel folder publication. Publication is not
+PC receipt. The publication marker clears on phone-history deletion/folder disconnect.
+Shared-folder limits are unchanged and over-capacity publication is refused without
+truncation; raised local storage does not authorize a larger transfer or automatic upload.
+
+## Sensor step timing — December 28, 2026
+
+Companion **0.11.5 (31)** retains observed sensor step intervals in its private step
+database under the existing counting consent. Actual first/last event times are grouped
+by minute, with at most 1,500 intervals per source/day. The timed counter checkpoint and
+daily revision are saved atomically. Existing histories and source identities survive the
+schema 3 upgrade; missing historical timing is never reconstructed. Intervals join daily
+step reports only through existing approved transfer/sharing paths and inherit the report's
+retention, deletion, masking, lock and export behavior. No permission or network authority
+is added. Delayed batches and uncertain boundary differences do not imply exact step times.
+
+## Approximate travel observations — December 28, 2026
+
+The companion may retain imprecise GPS and Android network-provider estimates during
+explicit travel recording, under the same location permission and sharing opt-ins.
+Automatic network fallback is on by default and can be turned off in Travel settings.
+No new SDK, reverse geocoding, background-location permission, boot recording or Hub
+server is added. Android's location provider may use its own network location service.
+Provider/accuracy are preserved and approximate points stay distinct from precise GPS
+route lines in review/export. Existing private-file lifecycle, masking, lock, deletion,
+retention and transfer safeguards apply; display selection never rewrites observations.
+
+## Workspace presentation — December 27, 2026
+
+The native UI refactor adds no collector, database migration, provider permission, network
+origin, transfer category or telemetry. News selection reads retained plain-text summaries;
+message bodies retain explicit fetch and memory-only lifetime. Global Hide content uses
+existing masking and saved privacy settings; lock prevents revealing content. News reader
+text and feed-editor drafts clear when masked/locked. Section and shortcut navigation does
+not refresh providers, contact devices or grant sharing. Existing device/source controls,
+retention, deletion previews, map network gates and source attribution are retained.
+
+Companion 0.11.1 changes theme and navigation only; steps, usage, playback and travel retain
+separate collection and sharing consent. Shared-folder-only setup remains current. Extension
+0.1.11 changes layout and styling only, with the same permissions and local helper protocol.
+
+## Day timeline and statistics GIF — December 27, 2026
+
+Day Replay combines existing approved app/site/phone intervals, step buckets and playing-media
+history in device/source lanes. Scrubbing queries no device or provider and grants no new
+collection authority. Daily-only records remain unpositioned. Masking and lock clear lane
+records, tooltip metadata, device labels, current activity and statistics.
+
+Explicit **Export day replay as GIF…** includes checked sources and can reveal executable
+names, hostnames, phone package names, media titles/artists, device names, step counts,
+scheduled/Activity facts and precise GPS observations. The confirmation covers these fields.
+It runs locally without map tiles, geocoding, audio capture, embedded audio or automatic
+upload. A bounded immutable snapshot supplies built-in interval totals; incomplete timelines
+or routes are refused. View/query changes and privacy transitions cancel unfinished output;
+atomic publication preserves an existing target on failure. Finished plaintext GIFs have
+their own lifecycle and are not erased by Hub deletion or masking. Existing source approval,
+retention, sharing and deletion rules remain unchanged. Android is unchanged.
+
+## Travel GIF export — December 26, 2026
+
+Explicit Day Replay GIF export contains precise GPS travel in plaintext. It is generated
+locally without map tiles, geocoding or automatic upload. A confirmation and destination
+are required; incomplete exports are cancelled on privacy masking, view/range changes
+or shutdown. Finished files have their own lifecycle and are not deleted by Hub masking
+or source deletion. Display/export selection never rewrites original samples.
+
+December 24, 2026 travel correction: Companion 0.10.3 prefers recent precise GPS
+observations over competing network estimates. Windows Smoothed GPS, Day Replay
+and local road candidates omit nearby network estimates from connected sections;
+the summary distance excludes those detours. Recorded GPS, exact samples, retained
+history, backups and full-history sharing/exports remain unchanged. No new collection
+authority, provider or network request is added. See
+[GPS and network-provider alternation](PERSONAL_HUB_LOCATION_HISTORY.md).
+
+December 24, 2026: compressed backups retain the same private content as raw SQLite
+backups and do not add encryption or network transfer. Local storage optimization
+verifies byte-identical archive recovery before removing an unchanged original,
+retains invalid/busy backups, and preserves all live history and deletion markers.
+Repeated paused-refresh and automatic-sync success audits are sampled locally;
+explicit actions, actual failures and conflicts retain their audit records. See
+[Storage maintenance](PERSONAL_HUB_STORAGE.md).
+
+December 22, 2026: separately approved shared-folder usage history can carry cached
+website and phone app icons as fixed 32 × 32 RGBA pixels, once per item per snapshot.
+Phone icons retain their original source/package identity. Companion 0.10.2 includes
+at most 128 used-app icons in an upload; Windows independently limits website and
+phone disk caches to 512 icons each (2 MiB per cache). Icons remain excluded from
+database backups, JSON exports and diagnostics. Phone/source deletion clears that
+source's derived icons; website deletion clears favicons; active database restore
+clears both caches. Suppressed history cannot recreate icons. Mask/lock clears UI
+icons and source mappings. Existing sync category, privacy and network gates apply.
+Android queries launcher visibility only to resolve packages already in usage; it
+does not enumerate installed apps. Extension 0.1.10 uses the current page URL only
+inside the browser's local cache lookup and clears it on navigation/pause. No website
+or icon service is contacted and full URLs never enter Hub.
+
 December 16, 2026: website rows can show favicons from Chromium's local cache through
 extension 0.1.9's `favicon` permission. No website or third-party icon request is made.
 Only 32 × 32 RGBA pixels and their already-eligible hostname cross the local helper;
 page/icon URLs stay out of Hub. Up to 512 icons live in a separate, private local cache,
-outside backups, exports, sync and diagnostics. Masking/lock suppress capture and clear
+outside backups, exports and diagnostics; the December 22 update permits pixels in
+separately approved usage sync. Masking/lock suppress capture and clear
 the UI cache. Confirmed website-history deletion and active database restore clear
 persisted favicons; full data-root deletion removes them too. See
 [Website favicons](PERSONAL_HUB_BROWSER_TIME.md#website-favicons--december-16-2026).
@@ -110,7 +255,8 @@ untrusted. Personal Hub 1.0 has no AI model integration.
 ## Data categories
 
 Android companion app screen time is a separate, initially off opt-in requiring Android
-Usage access and **Enable screen time**. Only daily package/duration totals and the current
+Usage access and **Enable screen time**. Daily package/duration totals, app
+sessions, exact unlock times, exact app-switch times with the app opened, and the current
 activity checkpoint remain in a private phone database, retained for 30 days and excluded
 from Android backup/device transfer. No screen content, text, URLs or notification bodies
 are read. Pause skips future time; confirmed deletion clears history and pauses recording.
@@ -142,11 +288,12 @@ Screen time starts with Hub by default on Windows. A visible **Start recording w
 opens** preference saves a startup opt-out immediately; an existing saved false preference
 is preserved. Pause controls stop the current session without changing startup choices.
 Windows collection reads foreground executable basenames and input idle time
-every five seconds. It never reads window titles, typed text, screenshots or browser URLs.
+every five seconds, and also when Windows reports a different foreground window, so it can
+save the exact time of each app switch and the app switched to. It never reads window titles, typed text, screenshots or browser URLs.
 Idle/lock/unavailable samples and interrupted sampling leave gaps. Records and local app
 rules/exclusions stay in Hub's database, retained until explicit deletion, included in backup,
-restore and explicit JSON export. Usage sharing may copy intervals to other PCs; recording
-settings remain local. Provider relay, Metrics transfer, audit payloads, logs and diagnostics
+restore and explicit JSON export. Usage sharing may copy intervals and switch times to other PCs;
+recording settings remain local. Provider relay, Metrics transfer, audit payloads, logs and diagnostics
 exclude this history. Privacy masking hides
 history and controls; session lock also suppresses collection. Tray start/pause is independent
 from network pause. See `PERSONAL_HUB_SCREEN_TIME.md` for accuracy and deletion semantics.
@@ -357,7 +504,7 @@ rules. Durable tombstones carry deletions and equal-time payload conflicts are c
 wrong-mode, wrong-passphrase, or foreign-profile shards, and encrypted shards that fail
 authentication, are rejected before that merge is applied.
 
-An optional **Provider collector** role publishes one separate `collector-<device-id>.relay`
+An optional **Provider collector** role publishes one separate `provider.relay`
 shard. The user selects the role and the calendar, message-summary, feed-entry, and watch-result
 categories to share. The collector publishes its existing bounded snapshots during an explicit
 **Sync now** action. A consumer reads the shard and caches the validated data locally. Consumer
@@ -366,6 +513,15 @@ using its most recent received snapshot while the collector is offline. That inf
 marked stale and expires after at most 30 days. The collector only needs to be online when it
 must refresh providers and publish an update. For a cloud folder, its sync client must upload the
 new shard; consumers need the folder client to download it.
+
+An explicit collector selection takes over this stable publication during the next permitted
+sync; a previous collector follows the new owner as a consumer on its next sync. Role selection
+does not access the folder. Pending changes and transfer metadata stay local. Legacy per-device
+relay files are validated before migration and retained as one `.retired` copy per device in
+the same shared folder with their original protection. Retired copies remain private shared
+content and follow the folder provider's retention policies. Malformed, foreign-profile or
+wrong-protection files are preserved, not replaced. See
+[Changing the provider collector](PERSONAL_HUB_DEVICE_SYNC.md).
 
 The relay may contain selected calendar titles, locations and links; message sender, subject,
 preview and provider deep link; feed entry title, author, summary and link; and bounded watch

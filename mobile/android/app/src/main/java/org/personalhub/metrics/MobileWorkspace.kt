@@ -86,6 +86,7 @@ object MobileProtocol {
         body: String,
         day: String,
         minutes: String,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
     ): JSONObject {
         require(kind in setOf("task", "progress", "reflection"))
         require(title.isNotBlank() && title.length <= 240 && body.length <= 20_000)
@@ -103,8 +104,8 @@ object MobileProtocol {
                 "occurred_at",
                 if (kind == "progress")
                     LocalDate.parse(day)
-                        .atTime(java.time.LocalTime.now())
-                        .atZone(java.time.ZoneId.systemDefault())
+                        .atTime(java.time.LocalTime.now(zone))
+                        .atZone(zone)
                         .toInstant()
                         .toString()
                 else Instant.now().toString(),
@@ -310,12 +311,13 @@ class MobileData(
 
 @Composable
 fun MobileWorkspace(context: Context, available: Boolean) {
+    val zone = rememberAppTimezone(context)
     val data = remember { MobileData(context) }
     val prefs = remember { context.getSharedPreferences("metrics", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var section by remember { mutableStateOf("daily") }
-    var start by remember { mutableStateOf(LocalDate.now().toString()) }
-    var end by remember { mutableStateOf(LocalDate.now().toString()) }
+    var start by remember { mutableStateOf(LocalDate.now(zone).toString()) }
+    var end by remember { mutableStateOf(LocalDate.now(zone).toString()) }
     var search by remember { mutableStateOf("") }
     var offset by remember { mutableIntStateOf(0) }
     var page by remember { mutableStateOf<JSONObject?>(null) }
@@ -332,7 +334,7 @@ fun MobileWorkspace(context: Context, available: Boolean) {
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var minutes by remember { mutableStateOf("") }
-    var captureDay by remember { mutableStateOf(LocalDate.now().toString()) }
+    var captureDay by remember { mutableStateOf(LocalDate.now(zone).toString()) }
     var confirmDiscard by remember { mutableStateOf<String?>(null) }
     var draftLoaded by remember { mutableStateOf(false) }
     var previousOffsets by remember { mutableStateOf<List<Int>>(emptyList()) }
@@ -342,7 +344,7 @@ fun MobileWorkspace(context: Context, available: Boolean) {
             title = draft.optString("title")
             body = draft.optString("body")
             kind = draft.optString("kind", "progress")
-            captureDay = draft.optString("day", LocalDate.now().toString())
+            captureDay = draft.optString("day", LocalDate.now(zone).toString())
             minutes = draft.optString("minutes")
             draftLoaded = true
         } catch (error: Exception) {
@@ -616,7 +618,7 @@ fun MobileWorkspace(context: Context, available: Boolean) {
             enabled = enabled && title.isNotBlank(),
             onClick = {
                 run {
-                    val payload = MobileProtocol.capture(kind, title, body, captureDay, minutes)
+                    val payload = MobileProtocol.capture(kind, title, body, captureDay, minutes, zone)
                     withContext(Dispatchers.IO) { data.enqueue(payload) }
                     title = ""
                     body = ""

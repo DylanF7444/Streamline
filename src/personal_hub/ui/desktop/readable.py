@@ -232,36 +232,37 @@ class SummaryCards(QWidget):
         self.clear()
         self._text = text
         self.setAccessibleDescription(self._text)
-        for title, value, metadata in values:
-            card = QFrame()
-            card.setObjectName("readingSummaryCard")
-            layout = QVBoxLayout(card)
-            layout.setContentsMargins(14, 12, 14, 12)
-            caption = QLabel(str(title))
-            caption.setObjectName("readingSummaryCaption")
-            caption.setTextFormat(Qt.TextFormat.PlainText)
-            caption.setWordWrap(True)
-            number = QLabel(str(value))
-            number.setObjectName("readingSummaryValue")
-            number.setTextFormat(Qt.TextFormat.PlainText)
-            number.setWordWrap(True)
-            layout.addWidget(caption)
-            layout.addWidget(number)
-            if metadata:
-                source = QLabel(str(metadata))
-                source.setObjectName("readingSummaryMetadata")
-                source.setTextFormat(Qt.TextFormat.PlainText)
-                source.setWordWrap(True)
-                layout.addWidget(source)
-            self.cards.append(card)
+        self.cards = [self._card(*entry) for entry in values]
         self.set_compact(self._compact)
+
+    def _card(self, title, value, metadata):
+        card = QFrame()
+        card.setObjectName("readingSummaryCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 12, 14, 12)
+        for text, name in (
+            (title, "readingSummaryCaption"),
+            (value, "readingSummaryValue"),
+            (metadata, "readingSummaryMetadata"),
+        ):
+            if text == "" and name == "readingSummaryMetadata":
+                continue
+            label = QLabel(str(text))
+            label.setObjectName(name)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        return card
 
     def set_compact(self, compact):
         self._compact = compact
         self._reflow()
 
+    def _column_count(self):
+        return 1 if self._compact or self.width() < 600 else 3
+
     def _reflow(self):
-        columns = 1 if self._compact or self.width() < 600 else 3
+        columns = self._column_count()
         if columns == self._columns:
             return
         self._columns = columns

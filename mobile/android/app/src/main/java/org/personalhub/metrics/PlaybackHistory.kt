@@ -37,7 +37,8 @@ abstract class PlaybackDatabase : RoomDatabase() {
     companion object {
         @Volatile private var instance: PlaybackDatabase? = null
         fun get(context: Context): PlaybackDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, PlaybackDatabase::class.java, "personal-hub-playback.db").build().also { instance = it }
+            instance ?: Room.databaseBuilder(context.applicationContext, PlaybackDatabase::class.java, "personal-hub-playback.db")
+                .addCallback(SyncV2NativeCapture.callback("playback")).build().also { instance = it }
         }
     }
 }

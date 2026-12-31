@@ -13,6 +13,7 @@ hub_hiddenimports = [
     name for name in collect_submodules("personal_hub")
     if name != "personal_hub.cloud_relay.server"
 ]
+hub_hiddenimports += ["PIL.GifImagePlugin", "PIL.ImageFont"]
 qt_plugin_binaries = []
 for plugin_type in ("imageformats", "platforms", "styles", "tls"):
     qt_plugin_binaries += pyside6_library_info.collect_plugins(plugin_type)
@@ -75,7 +76,6 @@ a = Analysis(
         "numpy",
         "onnxruntime",
         "openwakeword",
-        "PIL",
         "playwright",
         "pre_commit",
         "psycopg2",

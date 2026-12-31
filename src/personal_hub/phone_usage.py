@@ -1,6 +1,7 @@
 """Separately approved Android daily app totals; never inferred from Windows time."""
 
 import hashlib
+from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -9,6 +10,7 @@ from pydantic import AwareDatetime, Field, model_serializer, model_validator
 from sqlalchemy import func, select
 
 from personal_hub.metrics.contracts import Contract
+from personal_hub.phone_app_icons import PhoneAppIconStore
 from personal_hub.storage.database import HubPhoneUsageRow
 
 
@@ -85,6 +87,7 @@ def received_key(source_id):
 class PhoneUsageRepository:
     def __init__(self, database, metrics, settings):
         self.database, self.metrics, self.settings = database, metrics, settings
+        self.icons = PhoneAppIconStore(database.path.parent)
 
     def permission(self, source_id):
         return self.settings.get(permission_key(source_id), False) is True
@@ -231,4 +234,9 @@ class PhoneUsageRepository:
             if apply:
                 for row in rows:
                     row.payload, row.suppressed, row.day = None, True, ""
-            return len(rows)
+            sources = {row.source_id for row in rows}
+        if apply:
+            for source in sources:
+                with suppress(OSError):
+                    self.icons.clear_source(source)
+        return len(rows)

@@ -78,6 +78,8 @@ def test_road_matching_is_explicit_and_can_compare_originals(travel, qtbot, monk
 
     monkeypatch.setattr(travel_panel, "download_roads", download)
     monkeypatch.setattr(travel_panel, "match_features", match)
+    hub.sync_service.set_provider_relay_role("consumer")
+    assert hub.network_requests_paused
     assert not calls
     assert panel.route_view.currentData() == "smoothed"
     panel.snap_roads()
@@ -94,6 +96,41 @@ def test_road_matching_is_explicit_and_can_compare_originals(travel, qtbot, monk
     assert len(calls) == 1
     panel.refresh()
     assert not panel.snap_button.isEnabled()
+
+
+def test_default_and_road_views_prefer_gps_but_exact_table_retains_network(
+    travel, qtbot, monkeypatch
+):
+    panel, hub, _window, records = travel
+    network = records[0].model_copy(
+        update={
+            "record_id": uuid4(),
+            "recorded_at": records[0].recorded_at + timedelta(seconds=5),
+            "latitude": records[0].latitude + 0.0004,
+            "provider": "network",
+            "accuracy_m": 12,
+        }
+    )
+    hub.location_repository.ingest(LocationBatch(source_id="phone", records=(network,)))
+    panel.refresh()
+    assert panel.details.rowCount() == 4
+    assert len(panel.features["features"][0]["geometry"]["coordinates"]) == 3
+    assert "GPS-preferred connected distance" in panel.summary.text()
+    panel.route_view.setCurrentIndex(panel.route_view.findData("recorded"))
+    assert len(panel.features["features"][0]["geometry"]["coordinates"]) == 4
+    assert panel.features["features"][0]["geometry"]["coordinates"][1][1] == network.latitude
+    inputs = []
+    monkeypatch.setattr(travel_panel, "download_roads", lambda *_a, **_k: object())
+
+    def match(features, *_args, **_kwargs):
+        inputs.append(features)
+        return features, 3
+
+    monkeypatch.setattr(travel_panel, "match_features", match)
+    panel.snap_roads()
+    qtbot.waitUntil(lambda: panel._road_features is not None, timeout=5000)
+    assert len(inputs[0]["features"][0]["geometry"]["coordinates"]) == 3
+    assert hub.location_repository.count("phone") == 4
 
 
 @pytest.mark.parametrize("change", ["mask", "selection", "hide", "pause"])
