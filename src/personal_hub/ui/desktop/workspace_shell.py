@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.icons import hub_icon
 from personal_hub.ui.desktop.motion_widgets import (
     SectionMotion,
     SlidingIndicator,
@@ -123,6 +124,12 @@ class WorkspaceSections(QWidget):
         self._select_index(self.selector.currentIndex())
         self._reflow()
         return layout
+
+    def set_icons(self, glyphs: dict[str, str], color: str) -> None:
+        for index, key in enumerate(self._keys):
+            icon = hub_icon(glyphs[key], color)
+            self.buttons[key].setIcon(icon)
+            self.selector.setItemIcon(index, icon)
 
     def form(self, key: str) -> QFormLayout:
         if key not in self.forms:

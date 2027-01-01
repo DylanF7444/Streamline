@@ -2887,7 +2887,9 @@ class HubController:
             if self.settings_repository.get("sync.v2.enabled", False) is True:
                 from personal_hub.sync.v2.runtime import run
 
-                result = run(self, sync_passphrase, now=timestamp, allowed=allowed)
+                result = run(
+                    self, sync_passphrase, now=timestamp, allowed=allowed, automatic=automatic
+                )
             else:
                 with self.metrics_repository.lock, self.database.operation_lock:
                     local = self._build_sync_snapshot(now=timestamp)
@@ -4062,9 +4064,11 @@ class HubController:
             check_before_install=check_before_install,
         )
         if _same_path(restored, self.database.path):
+            from personal_hub.app_icons import AppIconStore
             from personal_hub.browser_time.favicons import FaviconStore
 
             FaviconStore(self.settings.data_dir).clear()
+            AppIconStore(self.settings.data_dir).clear()
             self.phone_usage_repository.icons.clear()
             from personal_hub.tasks.focus import FocusRepository
 

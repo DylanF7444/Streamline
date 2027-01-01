@@ -110,7 +110,7 @@ def test_daily_weekly_replay_and_separate_sharing_opt_in(ui, qtbot):
     daily = window.logging_workspace.daily
     daily.select_day(QDate(row.start.astimezone(ZoneInfo("America/Chicago")).date()))
     coordinator.logging_coordinator.query("Summary")
-    assert "Observed media playback" in daily.listening.text()
+    assert "Media playing" in daily.listening.text()
     assert "playback" in daily.replay.filters
     window.set_privacy_masked(True)
     assert not daily.listening.text()

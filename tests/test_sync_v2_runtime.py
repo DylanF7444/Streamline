@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -80,7 +80,9 @@ def test_dense_native_upgrade_never_requires_a_legacy_full_export(tmp_path, monk
         monkeypatch.setattr(hub, "_build_sync_snapshot", forbidden)
         # Transport slicing has separate integration coverage; exercise migration
         # against the actual 50,001-row native database before its first slice.
-        monkeypatch.setattr(IncrementalSyncEngine, "run", lambda _self: SliceResult(pending=True))
+        monkeypatch.setattr(
+            IncrementalSyncEngine, "run", lambda _self, **_: SliceResult(pending=True)
+        )
         hub.upgrade_incremental_sync()
         assert hub.settings_repository.get("sync.v2.enabled") is True
         start_backfill(hub.database, frozenset({"tasks"}))
@@ -89,3 +91,27 @@ def test_dense_native_upgrade_never_requires_a_legacy_full_export(tmp_path, monk
             assert session.scalar(select(func.count()).select_from(HubTaskRow)) == 50_001
             assert session.scalar(select(func.count()).select_from(HubSyncV2OperationRow)) == 2
         assert list(hub.settings.backups_dir.glob("before-paged-sync-migration-*.sqlite.gz"))
+
+
+def test_automatic_recovery_checkpoints_are_due_once_a_day(tmp_path):
+    with build_hub_container(HubSettings(data_dir=tmp_path / "desktop")) as container:
+        hub = container.controller
+        settings = hub.settings_repository
+        hub.configure_sync(tmp_path / "shared")
+        hub.set_sync_passphrase_required(False)
+        hub.sync_now()
+        hub.upgrade_incremental_sync()
+        for _ in range(32):
+            if not settings.get("sync.v2.progress")["catch_up_pending"]:
+                break
+            hub.sync_now()
+        for hours, due in ((23, False), (25, True)):
+            settings.set("sync.v2.recovery_pending", False)
+            settings.set(
+                "sync.v2.recovery_completed_at",
+                (datetime.now(UTC) - timedelta(hours=hours)).isoformat(),
+            )
+            hub.task_repository.add(HubTask(title=f"Synthetic {hours}"))
+            hub.sync_now()
+            assert settings.get("sync.v2.progress")["published_batches"]
+            assert settings.get("sync.v2.recovery_pending") is due

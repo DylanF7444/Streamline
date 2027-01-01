@@ -9,9 +9,11 @@ from __future__ import annotations
 from collections import OrderedDict
 from html import escape
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
+    QColor,
+    QIcon,
     QPalette,
     QTextBlockFormat,
     QTextCursor,
@@ -21,6 +23,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QPlainTextEdit,
@@ -32,11 +35,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from personal_hub.ui.desktop.icons import Glyph, paint_glyph
+
 PRESENTATION_ROLE = int(Qt.ItemDataRole.UserRole) + 70
+GLYPH_ROLE = PRESENTATION_ROLE + 1
+ICON_SIZE = 22
+ICON_ROOM = ICON_SIZE + 12
 
 
-def present_item(item, title, metadata="", *, body="", section=False):
-    """Add visual hierarchy without changing the item's identity or plain text."""
+def present_item(item, title, metadata="", *, body="", section=False, icon=None):
+    """Add visual hierarchy without changing the item's identity or plain text.
+
+    ``icon`` is a QIcon, or the name of a line glyph that is drawn in the text color.
+    """
+    if isinstance(icon, str):
+        item.setData(GLYPH_ROLE, icon)
+    elif icon is not None:
+        item.setIcon(icon)
     item.setData(PRESENTATION_ROLE, (str(title), str(metadata), str(body), bool(section)))
     item.setData(
         Qt.ItemDataRole.AccessibleTextRole,
@@ -62,12 +77,18 @@ class ReadableItemDelegate(QStyledItemDelegate):
         while len(cache) > limit:
             cache.popitem(last=False)
 
+    @staticmethod
+    def _icon(index):
+        return index.data(GLYPH_ROLE) or index.data(Qt.ItemDataRole.DecorationRole)
+
     def _layout_key(self, option, index):
         data = index.data(PRESENTATION_ROLE)
         data = tuple(data) if data else (str(index.data(Qt.ItemDataRole.DisplayRole) or ""),)
         view = self.parent()
         width = view.viewport().width() if isinstance(view, QListWidget) else option.rect.width()
         check_width = 28 if index.data(Qt.ItemDataRole.CheckStateRole) is not None else 0
+        if self._icon(index) is not None:
+            check_width += ICON_ROOM
         return data, option.font.toString(), max(40, width - 32 - check_width), check_width
 
     def _document(self, option, index):
@@ -125,6 +146,9 @@ class ReadableItemDelegate(QStyledItemDelegate):
         self.initStyleOption(styled, index)
         document, section, check_width = self._document(styled, index)
         styled.text = ""
+        # The icon is drawn beside the wrapped text, at one size for every list.
+        styled.icon = QIcon()
+        styled.features &= ~QStyleOptionViewItem.ViewItemFeature.HasDecoration
         style = styled.widget.style()
         painter.save()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, styled.widget)
@@ -133,6 +157,17 @@ class ReadableItemDelegate(QStyledItemDelegate):
             tint.setAlpha(35)
             painter.fillRect(styled.rect, tint)
         rect = styled.rect.adjusted(14 + check_width, 12, -14, -12)
+        icon = self._icon(index)
+        if icon is not None:
+            place = QRect(rect.left() - ICON_ROOM, rect.top() + 2, ICON_SIZE, ICON_SIZE)
+            if isinstance(icon, str):
+                selected = bool(option.state & QStyle.StateFlag.State_Selected)
+                role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
+                color = QColor(option.palette.color(role))
+                color.setAlpha(200)
+                paint_glyph(painter, icon, place.adjusted(1, 1, -1, -1), color)
+            else:
+                icon.paint(painter, place)
         painter.setClipRect(rect)
         painter.translate(rect.topLeft())
         context = QAbstractTextDocumentLayout.PaintContext()
@@ -222,10 +257,11 @@ class SummaryCards(QWidget):
         self._columns = None
 
     def set_cards(self, values):
-        values = tuple((entry[0], entry[1], entry[2] if len(entry) > 2 else "") for entry in values)
+        """Each entry is a label and value, then optional metadata and a glyph name."""
+        values = tuple((*entry, "", "")[:4] for entry in values)
         text = "\n".join(
             f"{label}: {value}" + (f" · {metadata}" if metadata else "")
-            for label, value, metadata in values
+            for label, value, metadata, _ in values
         )
         if text == self._text:
             return
@@ -235,11 +271,16 @@ class SummaryCards(QWidget):
         self.cards = [self._card(*entry) for entry in values]
         self.set_compact(self._compact)
 
-    def _card(self, title, value, metadata):
+    def _card(self, title, value, metadata, glyph=""):
         card = QFrame()
         card.setObjectName("readingSummaryCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(14, 12, 14, 12)
+        outer = QHBoxLayout(card)
+        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setSpacing(12)
+        if glyph:
+            outer.addWidget(Glyph(glyph, 22), 0, Qt.AlignmentFlag.AlignVCenter)
+        layout = QVBoxLayout()
+        outer.addLayout(layout, 1)
         for text, name in (
             (title, "readingSummaryCaption"),
             (value, "readingSummaryValue"),

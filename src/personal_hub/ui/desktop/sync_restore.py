@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QComboBox, QDialog, QLabel, QPlainTextEdit, QPushB
 from personal_hub.sync.history import HISTORY_COLLECTIONS
 from personal_hub.sync.v2.conflicts import list_deleted, restore_retained_history, retained_original
 from personal_hub.sync.v2.runtime import selected_collections, writer_identity
+from personal_hub.ui.desktop.notes import HelpNote
 
 
 class SyncRestoreDialog(QDialog):
@@ -18,10 +19,17 @@ class SyncRestoreDialog(QDialog):
         self.setWindowTitle("Restore retained shared history")
         self.resize(760, 560)
         layout = QVBoxLayout(self)
-        note = QLabel(
-            "Review the retained original before restoring it. Restoration creates a new shared operation and can republish this content to participating devices. It does not start collection or grant a source permission."
+        note = HelpNote(
+            "Restoring can share this content with your other devices again. Review it first.",
+            (
+                (
+                    "What it does",
+                    "Creates a new shared operation that can republish this content to participating devices.",
+                ),
+                ("Does not", "Start collection or grant a source permission."),
+            ),
+            glyph="sync",
         )
-        note.setWordWrap(True)
         layout.addWidget(note)
         self.records = QComboBox()
         self.records.setAccessibleName("Deleted shared history identities")

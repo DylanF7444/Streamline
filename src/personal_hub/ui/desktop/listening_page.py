@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
 from personal_hub.playback.collector import PlaybackRuntime
 from personal_hub.playback.contracts import PlaybackSettings
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit, WheelSafeSpinBox
+from personal_hub.ui.desktop.icons import hub_icon
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.tables import set_readonly_rows
 
 
@@ -55,6 +57,9 @@ class ListeningPage(QScrollArea):
         self.private = False
         self.controller = self.runtime = self.worker = None
         self.revision, self.offset = 0, 0
+        # Supplied by the Screen time page, which owns the names, rules and icon caches.
+        self.identify = lambda kind, identity, device=None: (identity, None)
+        self.device_names = {}
         self.pending = False
         self.stopped = False
         content = QWidget()
@@ -63,9 +68,26 @@ class ListeningPage(QScrollArea):
         title = QLabel("Listening history")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
-        self.label(
-            "Observe background playback from supported Windows and Android media sessions. Plays enter history after one minute of continuous observed playback, including that first minute. Titles may include videos and podcasts. No audio, screenshots, notification content or provider API is captured.",
-            layout,
+        layout.addWidget(
+            HelpNote(
+                "See what played on your PC and phone. Plays are saved after one minute.",
+                (
+                    ("Sources", "Windows and Android apps that report media playback."),
+                    ("Counted", "The first minute is included once playback is continuous."),
+                    ("Titles", "Can include videos and podcasts."),
+                    ("Artist, album", "Saved only when the player provides them."),
+                    (
+                        "Gaps",
+                        "Pauses, unavailable apps and samples over 15 seconds apart add no time. "
+                        "Recording pauses while Hub is locked or masked.",
+                    ),
+                    ("Overlap", "Apps and devices playing at the same time each count."),
+                    (
+                        "Never captured",
+                        "Audio, screenshots, notification content or provider accounts.",
+                    ),
+                ),
+            )
         )
         self.enabled = QCheckBox("Record playback on this PC")
         self.enabled.setAccessibleName("Opt in to Windows media playback recording")
@@ -87,13 +109,17 @@ class ListeningPage(QScrollArea):
         layout.addLayout(form)
         self.save = QPushButton("Save playback settings")
         layout.addWidget(self.save)
-        self.label(
-            "Collection pauses while Hub is locked or masked. Only matching playing samples up to 15 seconds apart contribute time; gaps, pauses and unavailable apps remain unrecorded. Simultaneous apps/devices may overlap. Artist and album are retained only when provided by the player.",
-            layout,
-        )
-        self.label(
-            "Android: allow media-session access, then enable Playback recording in the companion. To deliver phone history, separately enable Share listening history on the phone and in Settings → Device sync on this PC.",
-            layout,
+        layout.addWidget(
+            HelpNote(
+                "Add plays from your phone",
+                (
+                    ("1", "On the phone, allow media-session access."),
+                    ("2", "Turn on Playback recording in the companion."),
+                    ("3", "Turn on Share listening history on the phone."),
+                    ("4", "Turn it on here in Settings → Device sync."),
+                ),
+                glyph="phone",
+            )
         )
         filters = QGridLayout()
         self.filters_layout = filters
@@ -128,13 +154,15 @@ class ListeningPage(QScrollArea):
         self.summary.setAccessibleName("Observed playback totals by source device")
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
-            ("Observed at", "Device", "App", "Title", "Artist", "Album", "Playing time")
+            ("Started", "Device", "App", "Title", "Artist", "Album", "Playing time")
         )
         self.table.setAccessibleName("Observed background media playback intervals")
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setMaximumSectionSize(300)
         self.table.setMinimumHeight(280)
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
         layout.addWidget(self.table)
         actions = QGridLayout()
         self.actions_layout = actions
@@ -297,15 +325,18 @@ class ListeningPage(QScrollArea):
         revision, summary, records, devices = result
         if self.private or self.stopped or revision != self.revision:
             return
+        self.device_names = {
+            source.source_id: source.name for source in self.controller.metrics_repository.sources()
+        }
         totals = {}
         for device, _app, _artist, _title, seconds, _count in summary:
             totals[device] = totals.get(device, 0) + seconds
         self.summary.setText(
             "\n".join(
-                f"Device {device[:12]} · {duration(seconds)} observed playing"
+                f"{self.device_name(device)} · {duration(seconds)} playing"
                 for device, seconds in sorted(totals.items())
             )
-            or "No observed playback in the selected period."
+            or "No playback recorded in this period."
         )
         selected = self.devices.currentData()
         with QSignalBlocker(self.devices):
@@ -313,31 +344,46 @@ class ListeningPage(QScrollArea):
             self.devices.addItem("All devices (kept separate)", None)
             for device in devices:
                 self.devices.addItem(
-                    ("This PC" if device == self.controller.sync_service.device_id() else "Device")
-                    + " · "
-                    + device[:12],
+                    f"{self.device_name(device)} · {device[:12]}",
                     device,
                 )
             self.devices.setCurrentIndex(max(0, self.devices.findData(selected)))
         zone = ZoneInfo(self.controller.settings.default_timezone)
+        described = [self.identify("playback", r.app, r.device_id) for r in records]
         set_readonly_rows(
             self.table,
             [
                 (
                     r.start.astimezone(zone).strftime("%Y-%m-%d %I:%M:%S %p %Z"),
-                    r.platform + " · " + r.device_id[:12],
-                    r.app,
+                    self.device_name(r.device_id),
+                    name,
                     r.title,
                     r.artist,
                     r.album,
                     duration((r.end - r.start).total_seconds()),
                 )
-                for r in records
+                for r, (name, _) in zip(records, described, strict=True)
             ],
             tooltips=True,
         )
+        for row, (record, (_, icon)) in enumerate(zip(records, described, strict=True)):
+            self.table.item(row, 1).setIcon(
+                hub_icon(
+                    "phone" if record.platform == "android" else "pc",
+                    self.palette().color(self.foregroundRole()).name(),
+                )
+            )
+            self.table.item(row, 1).setToolTip(f"{record.platform} · {record.device_id}")
+            self.table.item(row, 2).setToolTip(record.app)
+            if icon is not None:
+                self.table.item(row, 2).setIcon(icon)
         self.previous.setEnabled(self.offset > 0)
         self.more.setEnabled(len(records) == 100)
+
+    def device_name(self, device):
+        if device == self.controller.sync_service.device_id():
+            return "This PC"
+        return self.device_names.get(device, f"Device {device[:12]}")
 
     def finished(self):
         old, self.worker = self.worker, None

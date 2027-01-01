@@ -147,7 +147,7 @@ def test_filters_undo_history_empty_state_and_duration_label(ui):
     coordinator.render_task_surfaces()
     window.show_destination("Activity")
     view = window.logging_workspace
-    assert "Duration was not tracked" in view.summary_text.toPlainText()
+    assert "Logged time: Not tracked" in view.summary_text.toPlainText()
     hub.undo_task(str(task.task_id))
     coordinator.render_task_surfaces()
     assert view.activity_list.count() == 0
@@ -264,7 +264,7 @@ def test_daily_overview_local_day_dst_snapshots_and_complete_totals(ui):
     daily.limit = 1
     coordinator.logging_coordinator.query("Summary")
     assert "Tasks completed: 1" in daily.facts.toPlainText()
-    assert "Manual progress entries: 1" in daily.facts.toPlainText()
+    assert "Progress entries: 1" in daily.facts.toPlainText()
     assert "15 minutes" in daily.facts.toPlainText()
     assert "Finished proposal" in daily.completed.item(0).text()
     assert "Writing · #draft" in daily.completed.item(0).text()
@@ -379,7 +379,7 @@ def test_daily_empty_state_bounds_and_today_navigation(ui):
     daily = window.logging_workspace.daily
     assert hub.list_reflections() == []
     assert "Tasks completed: 0" in daily.facts.toPlainText()
-    assert "Duration was not tracked" in daily.facts.toPlainText()
+    assert "Logged time: Not tracked" in daily.facts.toPlainText()
     assert "No progress logged" in daily.progress.item(0).text()
     daily.select_day(QDate(2020, 3, 4))
     daily.body.setPlainText("x" * 20_001)

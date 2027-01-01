@@ -24,6 +24,7 @@ from personal_hub.devices import (
     set_hidden,
 )
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
+from personal_hub.ui.desktop.notes import HelpNote
 
 
 class DeviceManager(QGroupBox):
@@ -34,12 +35,21 @@ class DeviceManager(QGroupBox):
         self.peers = set()
         self.dialog = None
         layout = QVBoxLayout(self)
-        note = QLabel(
-            "Rename or hide devices on this PC, configure snapshot imports and summary sources, or "
-            "remove received device history. Phone history sources and their publishing device may "
-            "have different IDs. Names, hidden entries and import choices apply only on this PC."
+        note = HelpNote(
+            "Rename, hide or remove devices. These choices apply only on this PC.",
+            (
+                (
+                    "Imports",
+                    "Choose which device snapshots this PC reads and which source its summaries use.",
+                ),
+                ("Remove", "Deletes the history received from a device after you confirm."),
+                (
+                    "IDs",
+                    "A phone history source and the device that publishes it may have different IDs.",
+                ),
+            ),
+            glyph="devices",
         )
-        note.setWordWrap(True)
         layout.addWidget(note)
         form = QFormLayout()
         layout.addLayout(form)

@@ -6,8 +6,12 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
+from personal_hub.screen_time.names import friendly_name
 from personal_hub.ui.desktop.motion import Morph
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.screen_time_widgets import (
+    Moment,
+    Named,
     action,
     clear_table,
     quiet_table,
@@ -157,7 +161,7 @@ class UsageEventsPanel(QWidget):
         font.setBold(True)
         self.total.setFont(font)
         layout.addWidget(self.total)
-        self.scope = text_label()
+        self.scope = HelpNote(glyph="switch")
         layout.addWidget(self.scope)
         self.unlock_title = text_label("Phone unlocks by hour")
         self.unlock_hours = HourlyBars("unlock")
@@ -245,10 +249,16 @@ class UsageEventsPanel(QWidget):
             if recorded
             else "No unlocks or app switches recorded"
         )
-        self.scope.setText(
-            f"{self.workspace.scope_label()} · {zone_name} · A PC switch counts after the new app "
-            "stays in front for one second. Reopening the same app, the phone home screen and "
-            "system screens do not count. Times when recording was off are not included."
+        self.scope.set_note(
+            f"{self.workspace.scope_label()} · {zone_name}",
+            (
+                ("App switch", "Counts after the new app stays in front for one second."),
+                (
+                    "Not counted",
+                    "Reopening the same app, the phone home screen and system screens.",
+                ),
+                ("Gaps", "Times when recording was off are not included."),
+            ),
         )
         self.unlock_hours.set_data(summary.unlock_hours)
         self.switch_hours.set_data(summary.switch_hours)
@@ -271,9 +281,11 @@ class UsageEventsPanel(QWidget):
             [
                 (
                     "Unlocked" if event.kind == "unlock" else "Switched to",
-                    self.app_label(event.app, (event.device_id,))[0] if event.app else "",
+                    Named(self.app_label(event.app, (event.device_id,))[0], event.app)
+                    if event.app
+                    else "",
                     labels.get(event.device_id, event.device_id),
-                    event.at.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S"),
+                    Moment(event.at.astimezone(zone)),
                 )
                 for event in events
             ],
@@ -294,7 +306,7 @@ class UsageEventsPanel(QWidget):
     def app_label(self, app, sources):
         for source in sources:
             name, category = self.workspace.application_label(app, source)
-            if name != app:
+            if name not in (app, friendly_name(app)):
                 break
         return name, category
 

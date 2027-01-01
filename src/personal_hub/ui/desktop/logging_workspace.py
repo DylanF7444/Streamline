@@ -631,7 +631,12 @@ class LoggingWorkspace(QObject):
             if entry.tags:
                 context.append(" ".join(f"#{tag}" for tag in entry.tags))
             context.append(device_origin_label(entry.origin_device_id, self.local_device_id))
-            present_item(item, entry.description, " · ".join(context))
+            present_item(
+                item,
+                entry.description,
+                " · ".join(context),
+                icon="done" if entry.kind == "task_completion" else "progress",
+            )
             item.setData(Qt.ItemDataRole.UserRole, str(entry.entry_id))
             self.activity_list.addItem(item)
             if selected and selected.entry_id == entry.entry_id:
@@ -765,7 +770,7 @@ class LoggingWorkspace(QObject):
             device = device_origin_label(entry.origin_device_id, self.local_device_id)
             title = entry.title or "Untitled reflection"
             item = QListWidgetItem(f"{entry.display_date} · {title} · {device}")
-            present_item(item, title, f"{entry.display_date} · {device}")
+            present_item(item, title, f"{entry.display_date} · {device}", icon="Reflection")
             item.setData(Qt.ItemDataRole.UserRole, str(entry.reflection_id))
             self.reflection_list.addItem(item)
             if self.reflection and self.reflection.reflection_id == entry.reflection_id:

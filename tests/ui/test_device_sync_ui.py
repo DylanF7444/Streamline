@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 from PySide6.QtCore import QDate
-from PySide6.QtWidgets import QLabel
 
 from personal_hub.bootstrap import build_hub_container
 from personal_hub.config import HubSettings
@@ -15,6 +14,7 @@ from personal_hub.screen_time.contracts import ScreenTimeSession
 from personal_hub.sync import FileSyncEngine, SyncSnapshot
 from personal_hub.ui.desktop.application import HubDesktopCoordinator
 from personal_hub.ui.desktop.main_window import create_main_window
+from personal_hub.ui.desktop.notes import HelpNote
 
 pytestmark = pytest.mark.ui
 
@@ -131,6 +131,45 @@ def test_history_categories_phone_permission_device_review_and_privacy(qtbot, qa
             assert not window.sync_passphrase_input.text()
             window.set_privacy_masked(False)
             controls.tick()
-            assert "No registration" in controls.panel.findChildren(QLabel)[-1].text()
+            notes = [note.text() for note in controls.panel.findChildren(HelpNote)]
+            assert any("Not needed: Device registration" in text for text in notes)
+        finally:
+            coordinator.shutdown()
+
+
+def test_daily_phone_upload_status_is_plain_and_hidden_when_private(
+    qtbot, qapp, tmp_path, monkeypatch
+):
+    with build_hub_container(
+        HubSettings(data_dir=tmp_path / "hub", default_timezone="America/Chicago")
+    ) as container:
+        hub = container.controller
+        window = create_main_window(close_to_tray=False)
+        qtbot.addWidget(window)
+        coordinator = HubDesktopCoordinator(container, window, qapp)
+        controls = coordinator.device_sync_coordinator
+        try:
+            hub.settings_repository.set("sync.v2.enabled", True)
+
+            def show(**upload):
+                hub.settings_repository.set("sync.v2.progress", {"phone_uploads": upload})
+                controls._refresh_connection_status()
+                return controls.phone_upload_status.text()
+
+            stamp = int(datetime(2027, 1, 2, 1, 30, tzinfo=UTC).timestamp())
+            good = show(day="2027-01-01", updated_at=stamp, files=1)
+            assert "2027-01-01, last changed 2027-01-01 19:30" in good
+            assert "Everything uploaded so far was received." in good
+            assert "earlier daily file is missing" in show(
+                day="2027-01-03", updated_at=stamp, missing_earlier=True
+            )
+            assert "unfinished or damaged" in show(
+                day="2027-01-03", updated_at=stamp, incomplete=True
+            )
+            assert show(day="2027-01-03", updated_at="x") == ""
+            show(day="2027-01-01", updated_at=stamp)
+            monkeypatch.setattr(controls, "private", lambda: True)
+            controls._refresh_connection_status()
+            assert controls.phone_upload_status.text() == ""
         finally:
             coordinator.shutdown()

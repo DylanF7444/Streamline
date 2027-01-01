@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from personal_hub.ui.desktop.icons import Glyph
 from personal_hub.ui.desktop.motion_widgets import RollingLabel
 
 
@@ -20,7 +21,11 @@ class HomeSummary(QWidget):
         self._grid.setSpacing(12)
         self.cards: list[QFrame] = []
         self.values: list[QLabel] = []
-        for title in ("Open tasks", "Unread alerts", "Logged today"):
+        for title, glyph in (
+            ("Open tasks", "Tasks"),
+            ("Unread alerts", "Inbox"),
+            ("Logged today", "Activity"),
+        ):
             card = QFrame(self)
             card.setObjectName("homeSummaryCard")
             card.setAccessibleName(title)
@@ -34,7 +39,11 @@ class HomeSummary(QWidget):
             value.setObjectName("homeSummaryValue")
             value.setTextFormat(Qt.TextFormat.PlainText)
             value.setAccessibleName(title)
-            layout.addWidget(label)
+            heading = QHBoxLayout()
+            heading.setSpacing(8)
+            heading.addWidget(Glyph(glyph))
+            heading.addWidget(label, 1)
+            layout.addLayout(heading)
             layout.addWidget(value)
             self.cards.append(card)
             self.values.append(value)

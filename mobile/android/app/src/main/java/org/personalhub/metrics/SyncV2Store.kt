@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Private replication database. Received observations never enter sensor Room DBs. */
-internal class SyncV2Store(context: Context, contextId: String = "default") : SQLiteOpenHelper(context, "personal-hub-sync-v2-${contextId.also { require(it.matches(Regex("[a-z0-9]{1,32}"))) }}.db", null, 1) {
+internal class SyncV2Store(context: Context, contextId: String = "default") : SQLiteOpenHelper(context, "personal-hub-sync-v2-${contextId.also { require(it.matches(Regex("[a-z0-9]{1,32}"))) }}.db", null, 2) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true); db.execSQL("PRAGMA synchronous=FULL") }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -26,8 +26,13 @@ internal class SyncV2Store(context: Context, contextId: String = "default") : SQ
         db.execSQL("CREATE TABLE ack_outbox (ack_id TEXT PRIMARY KEY, manifest_json TEXT NOT NULL, encoded BLOB, published INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE history (collection TEXT NOT NULL, record_id TEXT NOT NULL, operation_json TEXT NOT NULL, deleted INTEGER NOT NULL, PRIMARY KEY(collection,record_id)) WITHOUT ROWID")
         db.execSQL("CREATE TABLE local_candidates (collection TEXT NOT NULL, record_id TEXT NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(collection,record_id)) WITHOUT ROWID")
+        createUploads(db)
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { error("Unsupported sync journal migration") }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        require(oldVersion == 1 && newVersion == 2) { "Unsupported sync journal migration" }
+        createUploads(db)
+    }
+    private fun createUploads(db: SQLiteDatabase) = db.execSQL("CREATE TABLE upload_sections (day TEXT NOT NULL, position INTEGER NOT NULL, content BLOB NOT NULL, PRIMARY KEY(day,position))")
     fun <T> transaction(action: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
         // Nested callers share their owner's transaction. Android nested
@@ -191,6 +196,17 @@ internal class SyncV2Store(context: Context, contextId: String = "default") : SQ
     fun pending(identity: JSONObject): Prepared? = readableDatabase.rawQuery("SELECT commit_id,sid,previous_sequence,last_sequence,previous_commit,commit_bytes,index_id,index_bytes FROM outbox WHERE sid=? AND published=0 ORDER BY previous_sequence LIMIT 1", arrayOf(SyncV2Wire.stream(identity))).use { row ->
         if (!row.moveToFirst()) null else Prepared(row.getString(0), row.getString(1), row.getLong(2), row.getLong(3), if (row.isNull(4)) null else row.getString(4), row.getBlob(5), row.getString(6), row.getBlob(7))
     }
+    /** The publication after [previous], whether or not it was already sent another way. */
+    fun following(identity: JSONObject, previous: Long): Pair<Prepared, Boolean>? = readableDatabase.rawQuery("SELECT commit_id,sid,previous_sequence,last_sequence,previous_commit,commit_bytes,index_id,index_bytes,published FROM outbox WHERE sid=? AND previous_sequence=?", arrayOf(SyncV2Wire.stream(identity), previous.toString())).use { row ->
+        if (!row.moveToFirst()) null else Prepared(row.getString(0), row.getString(1), row.getLong(2), row.getLong(3), if (row.isNull(4)) null else row.getString(4), row.getBlob(5), row.getString(6), row.getBlob(7)) to (row.getInt(8) == 1)
+    }
+    /** Section sizes per day, in file order. */
+    fun uploadDays(): Map<String, List<Long>> = readableDatabase.rawQuery("SELECT day,length(content) FROM upload_sections ORDER BY day,position", null).use { rows ->
+        val result = linkedMapOf<String, MutableList<Long>>()
+        while (rows.moveToNext()) result.getOrPut(rows.getString(0)) { mutableListOf() }.add(rows.getLong(1))
+        result
+    }
+    fun uploadSection(day: String, position: Int): ByteArray = readableDatabase.rawQuery("SELECT content FROM upload_sections WHERE day=? AND position=?", arrayOf(day, position.toString())).use { require(it.moveToFirst()); it.getBlob(0) }
     fun objects(commitId: String): List<Pair<String, ByteArray>> = readableDatabase.rawQuery("SELECT object_id,content FROM objects WHERE commit_id=? ORDER BY position", arrayOf(commitId)).use { rows -> buildList { while(rows.moveToNext()) add(rows.getString(0) to rows.getBlob(1)) } }
     fun published(publication: Prepared) = transaction { db ->
         db.rawQuery("SELECT published_sequence,published_commit FROM streams WHERE sid=?", arrayOf(publication.sid)).use { row ->

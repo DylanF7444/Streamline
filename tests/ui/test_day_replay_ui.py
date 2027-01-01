@@ -368,7 +368,7 @@ def test_visual_timeline_scrubs_device_apps_sites_media_and_steps_without_gps(ui
     assert "Timestamped steps: 0 count" in panel.stats.text()
     panel.scrub.setValue(8 * 3600 + 15 * 60)
     assert "Timestamped steps: 42 count" in panel.stats.text()
-    assert "No app, website or playing-media observations" in panel.now_note.text()
+    assert "Nothing recorded at the cursor" in panel.now_note.text()
     assert "600 seconds" in panel.usage_values.text()
     qtbot.keyClick(chart, Qt.Key.Key_Home)
     assert panel.cursor == lower and "editor.exe" not in panel.now.text()
@@ -450,8 +450,11 @@ def test_dense_day_totals_are_tabbed_selectable_and_clear_on_privacy(ui, qtbot):
     window.resize(720, 460)
     for index in range(panel.details.count()):
         panel.details.setCurrentIndex(index)
-        QApplication.processEvents()
-        assert window.page_widgets["Summary"].horizontalScrollBar().maximum() == 0
+        # The resized page can need a second layout pass on a busy machine.
+        qtbot.waitUntil(
+            lambda: window.page_widgets["Summary"].horizontalScrollBar().maximum() == 0,
+            timeout=1000,
+        )
     labels = tuple(label for row in panel.stats.values for label in row)
     assert labels
     window.set_privacy_masked(True)
@@ -569,8 +572,8 @@ def test_day_statistics_keep_whole_day_values_while_cursor_values_advance(ui):
     # Playback updates the labels in place rather than rebuilding the panel.
     assert widgets == [label for row in panel.stats.values for label in row]
     top = {row.label: (row.cursor, row.day) for row in panel.top_usage.rows}
-    assert top["editor.exe"] == ("5m 0s", "10m 0s")
-    assert "Manual progress entries: 1" in daily.facts.toPlainText()
+    assert top["Editor"] == ("5m 0s", "10m 0s")
+    assert "Progress entries: 1" in daily.facts.toPlainText()
     panel.timezone.setCurrentIndex(panel.timezone.findData("Asia/Taipei"))
     assert "Asia/Taipei" in panel.stats_note.text()
     assert "America/Chicago" in panel.stats_note.text()

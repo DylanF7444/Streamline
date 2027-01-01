@@ -537,6 +537,7 @@ class PlacesPage(QScrollArea):
                         )
                         if part
                     ),
+                    icon="done" if place.place_id in visited else "Places",
                 )
                 self.items.addItem(item)
                 if selected and selected.place_id == place.place_id:
@@ -586,6 +587,7 @@ class PlacesPage(QScrollArea):
                 item,
                 visit.visited_on.strftime("%A, %B %d, %Y"),
                 " · ".join(value for value in (visit.notes, device) if value),
+                icon="Calendar",
             )
             self.history.addItem(item)
         if self.browser and focus:

@@ -17,13 +17,17 @@ from PySide6.QtWidgets import (
 
 from personal_hub.devices import device_name
 from personal_hub.screen_time.categories import usage_label
+from personal_hub.screen_time.names import friendly_name
 from personal_hub.screen_time.review import device_usage_summary, usage_devices
 from personal_hub.screen_time.timeline import device_timeline
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.motion_widgets import SectionMotion, animate_tab_bar
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.screen_time_widgets import (
     CurrentPageStack,
     DayTimelineCanvas,
+    Moment,
+    Named,
     UsageReview,
     action,
     clear_table,
@@ -187,7 +191,7 @@ class ScreenTimeWorkspace:
         self.timeline_mode.addItems(["Separate devices", "Overlap devices"])
         timeline_controls.addRow("View", self.timeline_mode)
         timeline_layout.addLayout(timeline_controls)
-        self.timeline_caption = text_label()
+        self.timeline_caption = HelpNote(glyph="time")
         timeline_layout.addWidget(self.timeline_caption)
         self.timeline_legend = text_label()
         self.timeline_legend.setTextFormat(Qt.TextFormat.RichText)
@@ -239,8 +243,9 @@ class ScreenTimeWorkspace:
         app_form.insertRow(0, page.startup)
         app_form.insertRow(
             1,
-            text_label(
-                "Startup choices save immediately for the next launch. Pause this session using recording controls above."
+            HelpNote(
+                "Startup choices save right away and apply at the next launch.",
+                (("This session", "Use the recording controls above to pause it."),),
             ),
         )
         settings_layout.addWidget(page.settings_group)
@@ -262,8 +267,20 @@ class ScreenTimeWorkspace:
         connection = QGroupBox("Browser connection")
         box = QVBoxLayout(connection)
         box.addWidget(
-            text_label(
-                "The optional extension records focused hostnames while Hub runs. Private tabs, local addresses, page titles, full addresses and content are excluded. Setup does not enable recording in the extension."
+            HelpNote(
+                "The optional extension records which site is in front while Hub runs.",
+                (
+                    ("Recorded", "Hostnames, such as example.com."),
+                    (
+                        "Not recorded",
+                        "Private tabs, local addresses, page titles, full addresses and content.",
+                    ),
+                    (
+                        "After setup",
+                        "Turn on recording in the extension yourself. Setup does not do it.",
+                    ),
+                ),
+                glyph="website",
             )
         )
         box.addWidget(page.browser.setup_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -287,7 +304,7 @@ class ScreenTimeWorkspace:
         deletion = QGroupBox("Data management")
         box = QVBoxLayout(deletion)
         self.data_layout = box
-        self.deletion_scope = text_label()
+        self.deletion_scope = HelpNote(glyph="alert")
         box.addWidget(self.deletion_scope)
         box.addWidget(page.delete, 0, Qt.AlignmentFlag.AlignLeft)
         box.addWidget(page.browser.delete, 0, Qt.AlignmentFlag.AlignLeft)
@@ -342,8 +359,17 @@ class ScreenTimeWorkspace:
         )
         caption = f"{start} – {end} · {zone}"
         self.dates_caption.setText(caption)
-        self.deletion_scope.setText(
-            f"{caption}\nApp/site deletion covers all stored PCs for these dates, regardless of search or review scope. Complete overlapping intervals are deleted, including portions outside the selected dates. Each action previews its count and requires confirmation."
+        self.deletion_scope.set_note(
+            f"Deletes from every stored PC for {start} – {end}.",
+            (
+                ("Dates", caption),
+                ("Not limited by", "The search or device shown in the review."),
+                (
+                    "Overlaps",
+                    "Intervals that cross these dates are deleted in full, including the part outside.",
+                ),
+                ("Before deleting", "Each action shows its count and asks you to confirm."),
+            ),
         )
 
     def choose_period(self, index):
@@ -600,6 +626,7 @@ class ScreenTimeWorkspace:
         rule = self.page.settings.rules.get(app.casefold())
         if rule and rule.name:
             return name, category
+        name = friendly_name(app)
         sources = (source_id,) if source_id else tuple(sorted(self.app_icon_sources.get(app, ())))
         if not sources:
             return name, category
@@ -685,11 +712,8 @@ class ScreenTimeWorkspace:
         intervals = []
         sources = []
         for record in projection.intervals:
-            rules = (
-                page.browser.settings.rules if record.kind == "Websites" else page.settings.rules
-            )
             name = (
-                usage_label(record.identity, rules, website=True)[0]
+                page.identify("site_usage", record.identity)[0]
                 if record.kind == "Websites"
                 else self.application_label(record.identity, record.device_id)[0]
             )
@@ -741,33 +765,49 @@ class ScreenTimeWorkspace:
         )
         self.timeline_daily.setVisible(bool(daily))
         scope = "All devices" if source is None else labels[source]
-        self.timeline_caption.setText(
-            f"{day:%b %d, %Y} · {scope} · {zone_name} · Available history on this PC\n"
-            "Simultaneous device use is preserved on one clock. Website time overlaps browser app time; blank areas are unrecorded. "
+        self.timeline_caption.set_note(
+            f"{day:%b} {day.day}, {day:%Y} · {scope} · {zone_name}"
             + (
-                f"Partial: first {self.timeline_limit} intervals per device/kind, capped at 10,000 per kind across devices."
-                if projection.partial
-                else "All recorded day intervals shown."
-            )
-            + (" Triangles mark unlocks; short ticks mark app switches." if marks else "")
-            + (
-                " Timeline shows the last day of the selected range."
+                " · last day of the selected range"
                 if page.start_date.date() != page.end_date.date()
                 else ""
             )
+            + (" · Partial" if projection.partial else ""),
+            (
+                *(
+                    (("Marks", "Triangles mark unlocks; short ticks mark app switches."),)
+                    if marks
+                    else ()
+                ),
+                ("Blank areas", "Not recorded."),
+                (
+                    "Overlap",
+                    "Devices share one clock, so use at the same time lines up. "
+                    "Website time overlaps browser app time.",
+                ),
+                (
+                    "Shown",
+                    f"The first {self.timeline_limit} intervals per device and kind, capped at "
+                    "10,000 per kind across devices."
+                    if projection.partial
+                    else "All intervals recorded for this day and available on this PC.",
+                ),
+            ),
         )
         page.fill(
             self.timeline_table,
             [
                 (
-                    start.astimezone(zone).isoformat(timespec="seconds"),
-                    end.astimezone(zone).isoformat(timespec="seconds"),
+                    Moment(start.astimezone(zone)),
+                    Moment(end.astimezone(zone)),
                     labels[identity],
                     kind,
-                    name,
+                    Named(name, record.identity),
                     short_duration(round((end - start).total_seconds())),
                 )
-                for identity, (kind, name, start, end) in zip(sources, intervals, strict=True)
+                for identity, (kind, name, start, end), record in zip(
+                    sources, intervals, projection.intervals, strict=True
+                )
             ],
             icons=[
                 page.icon_cache.website_icon(record.identity)

@@ -195,18 +195,26 @@ def publish_checkpoint(
                 raise PublicationError("A recovery original failed content verification.")
         reusable = False
         if archive:
+            shared = adapter("archive-" + kind, archive)
             try:
-                reusable = (
-                    adapter("archive-" + kind, archive).read(identifier, limit=MAX_BUNDLE_BYTES)
-                    == content
-                )
+                reusable = shared.read(identifier, limit=MAX_BUNDLE_BYTES) == content
             except SyncPaused:
                 raise
             except TransportError:
                 pass
+            if not reusable:
+                # New, missing and partly written files go in the shared archive, so
+                # a checkpoint does not add another set of bucket folders.
+                try:
+                    shared.create(identifier, content)
+                    reusable = shared.read(identifier, limit=MAX_BUNDLE_BYTES) == content
+                except SyncPaused:
+                    raise
+                except TransportError:
+                    pass
         if not reusable:
-            # Missing/damaged older files get a fresh immutable copy. The old
-            # checkpoint and any divergent bytes are retained, never overwritten.
+            # Damaged older files get a fresh immutable copy. The old checkpoint
+            # and any divergent bytes are retained, never overwritten.
             archive = None
             target = adapter("archive-" + kind)
             target.create(identifier, content)

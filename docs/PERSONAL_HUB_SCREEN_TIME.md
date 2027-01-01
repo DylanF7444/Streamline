@@ -203,14 +203,17 @@ select the local day or Monday–Sunday week, including DST clipping. Small grou
 Other segment. The Daily overview card preference also hides its charts; weekly usage review
 is always available. See `PERSONAL_HUB_WEEKLY_REVIEW.md` for chart semantics and privacy.
 
-Usage rows show a Windows application icon when the executable is available during app
-recording; otherwise they use a locally generated app monogram. Website rows use a local
+Usage rows show a Windows application icon, saved on this PC when the app is recorded or found
+in Windows' App Paths list; otherwise they use a locally generated app monogram. Readable names
+(`brave.exe` is **Brave**) are display only: records and rules keep the executable name, which a
+row's tooltip or details show. Website rows use a local
 monogram derived from the hostname until the browser supplies a cached favicon. Extension
 0.1.9 can read Chromium's local favicon cache and pass bounded pixels to Hub; website
 rows then reuse those icons offline. No site or favicon service is contacted. See
 [Website favicons](PERSONAL_HUB_BROWSER_TIME.md#website-favicons--december-16-2026)
 for cache limits, deletion, privacy and extension update instructions. Executable paths are used only in memory to
-resolve app icons and are not included in screen-time history or settings. Privacy masking
+resolve app icons; the saved pixels do not contain them, and
+they are not included in screen-time history or settings. Privacy masking
 and lock clear the icon cache along with the visible usage details.
 
 UTC intervals are clipped at configured-timezone local midnights, including 23- and 25-hour

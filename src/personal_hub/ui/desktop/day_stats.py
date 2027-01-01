@@ -3,7 +3,7 @@
 from html import escape
 from typing import NamedTuple
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QPainter, QPalette
 from PySide6.QtWidgets import (
     QFrame,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from personal_hub.ui.desktop.icons import paint_glyph
 from personal_hub.ui.desktop.readable import SummaryCards
 
 
@@ -23,6 +24,7 @@ class ElidedLabel(QLabel):
 
     def __init__(self, text=""):
         super().__init__()
+        self.icon = None
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setText(text)
@@ -33,11 +35,28 @@ class ElidedLabel(QLabel):
 
     def clear(self):
         self.setText("")
+        self.set_icon(None)
+
+    def set_icon(self, icon):
+        """Show an app or site icon, or a line glyph by name, before the text."""
+        if icon is not self.icon and icon != self.icon:
+            self.icon = icon
+            self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setPen(self.palette().color(self.foregroundRole()))
+        color = self.palette().color(self.foregroundRole())
+        painter.setPen(color)
         rect = self.contentsRect()
+        if self.icon:
+            size = min(16, rect.height())
+            place = QRect(rect.left(), rect.center().y() - size // 2 + 1, size, size)
+            if isinstance(self.icon, str):
+                color.setAlpha(190)
+                paint_glyph(painter, self.icon, place, color)
+            else:
+                self.icon.paint(painter, place)
+            rect.setLeft(rect.left() + size + 8)
         painter.drawText(
             rect,
             self.alignment() | Qt.AlignmentFlag.AlignVCenter,
@@ -55,6 +74,8 @@ class StatRow(NamedTuple):
     status: str = ""
     detail: str = ""
     share: float | None = None  # How much of the whole day's value the cursor has reached.
+    icon: object = None  # A QIcon, or the name of a line glyph.
+    group_icon: str = ""
 
     @property
     def unrecorded(self):
@@ -68,8 +89,9 @@ class StatGrid(QWidget):
     rebuilt only when the set of rows changes.
     """
 
-    def __init__(self):
+    def __init__(self, row_height=0):
         super().__init__()
+        self.row_height = row_height
         self.rows = ()
         self.values = []
         self._structure = None
@@ -102,6 +124,7 @@ class StatGrid(QWidget):
         self.rows = rows
         self.update()
         for row, (name, cursor, day) in zip(rows, self.values, strict=True):
+            name.set_icon(row.icon)
             for label, value in ((cursor, row.cursor), (day, row.day)):
                 if label.text() != value:
                     label.setText(value)
@@ -118,6 +141,7 @@ class StatGrid(QWidget):
                 group = row.group
                 heading = ElidedLabel(group)
                 heading.setObjectName("dayStatGroup")
+                heading.set_icon(row.group_icon or None)
                 self.grid.addWidget(heading, line, 0, 1, 3)
                 line += 1
             name = ElidedLabel(row.label)
@@ -128,6 +152,8 @@ class StatGrid(QWidget):
                 value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 value.setObjectName("dayStatCursor" if column == 1 else "dayStatDay")
                 self.grid.addWidget(value, line, column)
+            if self.row_height:
+                self.grid.setRowMinimumHeight(line, self.row_height)
             self.grid.addWidget(name, line, 0)
             if row.status:
                 status = QLabel(row.status)
@@ -161,6 +187,8 @@ class StatGrid(QWidget):
                 painter.drawRoundedRect(area, 3, 3)
 
     def _remove(self):
+        for line in range(self.grid.rowCount()):
+            self.grid.setRowMinimumHeight(line, 0)
         while item := self.grid.takeAt(0):
             label = item.widget()
             label.clear()
@@ -189,7 +217,7 @@ class DayFacts(SummaryCards):
         super().__init__()
         self.grid.setSpacing(1)
 
-    def _card(self, title, value, metadata):
+    def _card(self, title, value, metadata, glyph=""):
         card = QFrame()
         layout = QGridLayout(card)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -197,6 +225,7 @@ class DayFacts(SummaryCards):
         layout.setColumnStretch(0, 1)
         caption = ElidedLabel(str(title))
         caption.setObjectName("dayStatName")
+        caption.set_icon(glyph or None)
         layout.addWidget(caption, 0, 0)
         # Sentences such as "Duration was not tracked." need their own line.
         sentence = len(str(value)) > 14

@@ -3,6 +3,7 @@
 from html import escape
 
 from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -38,6 +39,16 @@ SHORT_LABELS = {
 }
 
 
+# The kind of value beside each name, keyed by the stable part of a statistic's identifier.
+STAT_GLYPHS = {
+    "app_usage": "apps",
+    "phone_usage": "apps",
+    "site_usage": "website",
+    "playback": "media",
+    "steps": "steps",
+}
+
+
 class ReplayCounters(StatGrid):
     """Cumulative counters beside their whole-day values, grouped by device."""
 
@@ -45,7 +56,7 @@ class ReplayCounters(StatGrid):
         super().__init__()
         self._details_text = ""
 
-    def set_stats(self, stats, whole_day, device, extra=()):
+    def set_stats(self, stats, whole_day, device, extra=(), device_glyph=lambda _: ""):
         rows = []
         for definition, value in stats:
             origin = device(definition.device_id)
@@ -73,6 +84,8 @@ class ReplayCounters(StatGrid):
                     status,
                     detail,
                     value / total if value and total else None,
+                    STAT_GLYPHS.get(definition.source_id, "chart"),
+                    device_glyph(definition.device_id),
                 )
             )
         rows.extend(extra)
@@ -94,10 +107,11 @@ class ReplayCounters(StatGrid):
 class ReplayFactsTable(QWidget):
     """One bounded scroll surface; selecting a row reveals its complete metadata."""
 
-    def __init__(self, name, headers):
+    def __init__(self, name, headers, icon_column=0):
         super().__init__()
         self.setAccessibleName(name)
-        self._rows = ()
+        self.icon_column = icon_column
+        self._rows = self._icons = ()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.table = QTableWidget(0, len(headers))
@@ -122,15 +136,20 @@ class ReplayFactsTable(QWidget):
         self.table.currentCellChanged.connect(self._selection_changed)
 
     def set_rows(self, rows):
-        rows = tuple(
-            (tuple(str(value) for value in cells), str(detail), key) for cells, detail, key in rows
-        )
+        """Rows are cells, detail and key, with an optional icon for the icon column."""
+        rows = tuple(rows)
+        icons = tuple(row[3] if len(row) > 3 else None for row in rows)
+        rows = tuple((tuple(str(value) for value in row[0]), str(row[1]), row[2]) for row in rows)
         if rows == self._rows:
+            if any(new is not old for new, old in zip(icons, self._icons, strict=True)):
+                self._icons = icons
+                for row, icon in enumerate(icons):
+                    self.table.item(row, self.icon_column).setIcon(icon or QIcon())
             return
         selected = self.table.item(self.table.currentRow(), 0)
         selected_key = selected.data(Qt.ItemDataRole.UserRole) if selected else None
         scroll = self.table.verticalScrollBar().value()
-        self._rows = rows
+        self._rows, self._icons = rows, icons
         self.table.setVisible(bool(rows))
         with QSignalBlocker(self.table):
             self.table.setRowCount(len(rows))
@@ -142,6 +161,8 @@ class ReplayFactsTable(QWidget):
                     item.setData(Qt.ItemDataRole.UserRole, key)
                     item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{value}. {detail}")
                     item.setToolTip("<qt>" + escape(detail).replace("\n", "<br>") + "</qt>")
+                    if column == self.icon_column and icons[row] is not None:
+                        item.setIcon(icons[row])
                     self.table.setItem(row, column, item)
                 if key == selected_key:
                     self.table.setCurrentCell(row, 0)
@@ -160,7 +181,7 @@ class ReplayFactsTable(QWidget):
         return "\n".join(" · ".join(cells) + "\n" + detail for cells, detail, _ in self._rows)
 
     def clear(self):
-        self._rows = ()
+        self._rows = self._icons = ()
         self.table.setRowCount(0)
         self.table.hide()
         self.detail.clear()

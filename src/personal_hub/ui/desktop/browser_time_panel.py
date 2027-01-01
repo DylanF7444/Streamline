@@ -28,9 +28,12 @@ from personal_hub.browser_time.contracts import BrowserTimeSettings
 from personal_hub.browser_time.setup import register, unregister
 from personal_hub.screen_time.categories import usage_label
 from personal_hub.screen_time.contracts import AppRule
+from personal_hub.screen_time.names import friendly_name
 from personal_hub.screen_time.repository import bounds
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeSpinBox
 from personal_hub.ui.desktop.screen_time_widgets import (
+    Moment,
+    Named,
     action,
     clear_table,
     quiet_table,
@@ -295,7 +298,8 @@ class BrowserTimePanel(QGroupBox):
             query = self.filter.text().casefold()
 
             def label(domain):
-                return usage_label(domain, self.settings.rules, website=True)
+                name, category = usage_label(domain, self.settings.rules, website=True)
+                return (friendly_name(domain, website=True) if name == domain else name), category
 
             def matches(domain):
                 return query in f"{domain} {' '.join(label(domain))}".casefold()
@@ -339,10 +343,10 @@ class BrowserTimePanel(QGroupBox):
                 self.sessions,
                 [
                     (
-                        max(r.start, lower).astimezone(zone).isoformat(timespec="seconds"),
-                        min(r.end, upper).astimezone(zone).isoformat(timespec="seconds"),
+                        Moment(max(r.start, lower).astimezone(zone)),
+                        Moment(min(r.end, upper).astimezone(zone)),
                         r.browser,
-                        r.identity,
+                        Named(label(r.identity)[0], r.identity),
                         self.page.workspace.device_labels.get(r.device_id, r.device_id),
                     )
                     for r in matching_records

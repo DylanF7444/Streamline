@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHeaderView,
-    QLabel,
     QMessageBox,
     QScrollArea,
     QTableWidget,
@@ -33,9 +32,20 @@ from personal_hub.location_history.routes import (
 from personal_hub.places.contracts import MapPosition
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit, WheelSafeSpinBox
 from personal_hub.ui.desktop.motion import DRAW_MS, STANDARD, Tween
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.tables import set_readonly_rows
 
 COLORS = ("#58bfa5", "#62a6ef", "#e6a45d", "#bf87e8", "#ef7991", "#a4b857", "#7bc8da")
+
+
+ROUTE_NOTE = (
+    "Lines are precise GPS. Gray points are approximate fixes.",
+    (
+        ("Road matching", "Runs on this PC and estimates a connected road or path."),
+        ("Uncertain sections", "Stay unsnapped."),
+        ("Recorded fixes", "Stay unchanged. Choose Recorded GPS to see them."),
+    ),
+)
 
 
 class RoutePreview(QWidget):
@@ -251,10 +261,16 @@ class TravelPanel(QScrollArea):
         content = QWidget()
         self.setWidget(content)
         layout = QVBoxLayout(content)
-        intro = QLabel(
-            "Review your phone's recorded route by day or Monday–Sunday week. Enable travel sharing on your phone and in Settings → Device sync on each PC."
+        intro = HelpNote(
+            "Your phone's route by day or by Monday–Sunday week.",
+            (
+                (
+                    "Turn on",
+                    "Enable travel sharing on your phone and in Settings → Device sync on each PC.",
+                ),
+            ),
+            glyph="route",
         )
-        intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -280,9 +296,7 @@ class TravelPanel(QScrollArea):
             ("Refresh travel history", self.refresh),
         ):
             owner.button(layout, text, handler, refresh_after=False)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary = HelpNote(glyph="route")
         layout.addWidget(self.summary)
         self.route_view = WheelSafeComboBox()
         self.route_view.addItem("Smoothed GPS", "smoothed")
@@ -292,12 +306,7 @@ class TravelPanel(QScrollArea):
         self.snap_button = owner.button(
             layout, "Snap to roads and paths…", self.snap_roads, refresh_after=False
         )
-        self.route_status = QLabel(
-            "Precise GPS forms route lines; approximate fixes are separate gray points. "
-            "Road matching estimates a connected road or path; recorded fixes stay unchanged."
-        )
-        self.route_status.setWordWrap(True)
-        self.route_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.route_status = HelpNote(*ROUTE_NOTE, glyph="route")
         layout.addWidget(self.route_status)
         self.preview = RoutePreview()
         layout.addWidget(self.preview)
@@ -310,10 +319,14 @@ class TravelPanel(QScrollArea):
             layout, "Close online map", self.stop_map, refresh_after=False
         )
         self.close_map_button.setEnabled(False)
-        credits = QLabel(
-            "Online basemap: OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors. Map tiles reveal the viewed area to the provider. Offline overview sends nothing."
+        credits = HelpNote(
+            "OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors",
+            (
+                ("Online map", "Map tiles reveal the viewed area to the provider."),
+                ("Offline overview", "Sends nothing."),
+            ),
+            glyph="globe",
         )
-        credits.setWordWrap(True)
         layout.addWidget(credits)
         self.details = QTableWidget(0, 6)
         self.details.setHorizontalHeaderLabels(
@@ -441,25 +454,36 @@ class TravelPanel(QScrollArea):
             if source
             else "No device/source selected"
         )
-        self.summary.setText(
-            f"Device/source: {source_label}\n"
-            f"{start.date()} through {(end - timedelta(days=1)).date()} · {self.controller.settings.default_timezone}\n"
-            f"{count:,} recorded fixes; {len(self.records):,} loaded. GPS-preferred connected distance: {distance / 1000:.2f} km (approximate).\n"
-            "Gaps over 1 minute, pauses and accuracy worse than 50 m break route lines. Approximate fixes remain separate gray points and do not add distance. Road matching is an estimate; compare Recorded GPS for original fixes. Days use different colors."
-            + (
-                " Narrow the range to see the remaining samples."
-                if count > len(self.records)
-                else ""
-            )
-            + (
-                "\nNo shared phone history yet. Enable travel sharing and sync your shared folder."
-                if not source
-                else "\nThis source is revoked. Existing history remains available."
-                if self.controller.metrics_repository.source(source).revoked
-                else "\nNo samples in this period. Try another date or device, or sync the shared folder. Check phone recording and sharing if you expected new samples."
-                if not count
-                else ""
-            )
+        first, last = start.date(), (end - timedelta(days=1)).date()
+        problem = (
+            "No shared phone history yet. Enable travel sharing and sync your shared folder."
+            if not source
+            else "This source is revoked. Existing history remains available."
+            if self.controller.metrics_repository.source(source).revoked
+            else "No samples in this period. Try another date or device, or sync the shared folder."
+            if not count
+            else "Narrow the range to see the remaining samples."
+            if count > len(self.records)
+            else ""
+        )
+        self.summary.set_note(
+            f"{distance / 1000:.2f} km (approximate) · {count:,} recorded fixes"
+            + (f"\n{problem}" if problem else ""),
+            (
+                ("Device", source_label),
+                ("Dates", f"{first} through {last} · {self.controller.settings.default_timezone}"),
+                ("Shown", f"{len(self.records):,} of {count:,} fixes. Days use different colors."),
+                ("Distance", "GPS-preferred connected distance. Approximate fixes add none."),
+                (
+                    "Breaks",
+                    "Gaps over 1 minute, pauses and accuracy worse than 50 m break route lines.",
+                ),
+                *(
+                    (("Expected samples?", "Check phone recording and sharing."),)
+                    if source and not count
+                    else ()
+                ),
+            ),
         )
         self.configure_button.setEnabled(bool(source))
         zone = ZoneInfo(self.controller.settings.default_timezone)
@@ -515,10 +539,7 @@ class TravelPanel(QScrollArea):
                 self.route_view.removeItem(index)
                 if selected:
                     self.route_view.setCurrentIndex(0)
-        self.route_status.setText(
-            "Precise GPS forms route lines; approximate observations remain separate gray points. "
-            "Road matching is local and leaves uncertain sections unsnapped."
-        )
+        self.route_status.set_note(*ROUTE_NOTE)
         self.render_route()
 
     def snap_roads(self):
@@ -612,9 +633,13 @@ class TravelPanel(QScrollArea):
             self.route_view.addItem("Roads and paths (estimated)", "roads")
         self.route_view.setCurrentIndex(self.route_view.findData("roads"))
         self.render_route()
-        self.route_status.setText(
+        self.route_status.set_note(
             f"{count:,} fixes matched locally to roads or paths (estimated). "
-            "Other sections remain GPS. © OpenStreetMap contributors. Compare Recorded GPS to review uncertainty."
+            "© OpenStreetMap contributors",
+            (
+                ("Other sections", "Remain GPS."),
+                ("Check a match", "Compare Recorded GPS to review uncertainty."),
+            ),
         )
 
     def configure(self):

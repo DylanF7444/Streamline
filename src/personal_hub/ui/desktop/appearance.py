@@ -342,7 +342,7 @@ QToolTip {{
 #newsEntrySummary, #newsEditorLabel, #newsSubscriptionEditorStatus,
 #calendarEventDetailsWhen, #calendarEventDetailsLocation,
 #calendarEventDetailsSource, #calendarEventDetailsStatus,
-#messageMetadataLabel, #messageStatusLabel, #settingsDescription {{
+#messageMetadataLabel, #messageStatusLabel, #settingsDescription, #helpNoteLabel {{
     color: {muted_text};
 }}
 

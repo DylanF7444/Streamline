@@ -95,6 +95,75 @@ def test_new_checkpoints_reuse_verified_originals_and_repair_damaged_copies_with
             assert staged.task_repository.get(second.task_id).title == second.title
 
 
+def test_later_checkpoints_share_one_archive_and_add_few_folders(tmp_path):
+    from sqlalchemy import func, select
+
+    from personal_hub.storage.database import HubSyncV2CheckpointRow, HubSyncV2ReplicaObjectRow
+    from personal_hub.sync.v2.recovery import RecoveryManifest
+    from personal_hub.sync.v2.storage_budget import inspect_storage
+
+    root = tmp_path / "shared"
+
+    def folders():
+        return {path for path in (root / "recovery").rglob("*") if path.is_dir()}
+
+    with build_hub_container(HubSettings(data_dir=tmp_path / "one")) as container:
+        hub = container.controller
+        sender = engine(hub, root)
+
+        def save(title):
+            hub.task_repository.add(HubTask(title=title))
+            sender.run()
+            checkpoint = create_checkpoint(
+                hub.database, sender.identity, sender.codec, collections=sender.collections
+            )
+            assert publish_checkpoint(
+                hub.database, checkpoint, root, sender.codec, allowed=lambda: True
+            )
+            return checkpoint
+
+        first = save("Original 0")
+        archive = root / "recovery" / first
+        for number in range(1, 5):
+            before = folders()
+            latest = save(f"Original {number}")
+            added = folders() - before
+            # Only the checkpoint, its catalog and one catalog bucket are its own.
+            own = {path for path in added if archive not in path.parents}
+            catalog = root / "recovery" / latest / "catalog"
+            assert own == {catalog.parent, catalog, catalog / latest[:2]}
+
+        # A file missing from the shared archive is restored there.
+        missing = next(archive.glob("archive-objects/*/*.object"))
+        content = missing.read_bytes()
+        missing.unlink()
+        latest = save("Original 5")
+        assert missing.read_bytes() == content
+        assert not list((root / "recovery" / latest).glob("archive-*"))
+
+        with hub.database.session() as session:
+            manifest = RecoveryManifest.model_validate_json(
+                session.get(HubSyncV2CheckpointRow, latest).manifest_json
+            )
+            archived = session.scalar(
+                select(func.sum(func.length(HubSyncV2ReplicaObjectRow.content))).where(
+                    HubSyncV2ReplicaObjectRow.verified.is_(True)
+                )
+            )
+        stored = sum(path.stat().st_size for path in archive.glob("archive-*/*/*.object"))
+        assert stored == archived
+        assert inspect_storage(hub)["recovery_replica_mib"] == 1
+
+        for target in (root / "objects").glob("*/*.object"):
+            target.unlink()
+        with build_hub_container(HubSettings(data_dir=tmp_path / "staging")) as staged:
+            result = engine(staged.controller, root).run_checkpoint(manifest)
+            assert not result.waiting and not result.pending
+            assert {task.title for task in staged.task_repository.list()} == {
+                f"Original {number}" for number in range(6)
+            }
+
+
 def test_verified_replica_recovers_original_writer_and_atomic_family_when_originals_are_missing(
     tmp_path,
 ):

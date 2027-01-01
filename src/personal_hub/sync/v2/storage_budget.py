@@ -60,15 +60,22 @@ def inspect_storage(hub):
                 if path.is_file():
                     used += path.stat().st_size
     with hub.database.session() as session:
-        originals = session.scalar(
-            select(func.coalesce(func.sum(func.length(HubSyncV2ReplicaObjectRow.content)), 0))
-            .join(
-                HubSyncV2CheckpointItemRow,
-                HubSyncV2CheckpointItemRow.cache_id == HubSyncV2ReplicaObjectRow.id,
+        # Several checkpoints can reference one archived file; count each file once.
+        files = (
+            select(
+                HubSyncV2CheckpointItemRow.cache_id,
+                func.coalesce(
+                    HubSyncV2CheckpointItemRow.archive_checkpoint_id,
+                    HubSyncV2CheckpointItemRow.checkpoint_id,
+                ).label("archive"),
             )
-            .where(
-                HubSyncV2CheckpointItemRow.copied.is_(True),
-                HubSyncV2CheckpointItemRow.archive_checkpoint_id.is_(None),
+            .where(HubSyncV2CheckpointItemRow.copied.is_(True))
+            .distinct()
+            .subquery()
+        )
+        originals = session.scalar(
+            select(func.coalesce(func.sum(func.length(HubSyncV2ReplicaObjectRow.content)), 0)).join(
+                files, files.c.cache_id == HubSyncV2ReplicaObjectRow.id
             )
         )
         catalog_bytes = session.scalar(

@@ -152,7 +152,7 @@ fun ScreenTimeControls(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-                enabled = day > today.minusDays(29),
+                enabled = day > RecentDays.oldest(today),
                 onClick = { selected = day.minusDays(1) },
             ) {
                 Text("Previous day")
@@ -214,7 +214,7 @@ fun ScreenTimeControls(
             "Only the most recently resumed app counts. Screen-off and lock periods stop counting. Split-screen, picture-in-picture and missing Android events can differ from Digital Wellbeing. An app switch is landing in a different app; Home, system screens and reopening the same app do not count. Updates run about every 15 minutes in the background and every 30 seconds while open; Android may delay them."
         )
         Text(
-            "Keeps 30 days of app sessions, unlock times, app-switch times and daily app totals with their saved reporting timezones. New usage is grouped in ${zone.id}. No screen contents, typed text, website URLs or notification text are read. Sending is separately opt-in; delivered PC copies follow Windows deletion controls. Pause skips usage until you enable again. To revoke permission, use Android Settings → Usage access."
+            "Shows the last ${RecentDays.COUNT} days. Keeps 30 days of app sessions, unlock times, app-switch times and daily app totals with their saved reporting timezones. New usage is grouped in ${zone.id}. No screen contents, typed text, website URLs or notification text are read. Sending is separately opt-in; delivered PC copies follow Windows deletion controls. Pause skips usage until you enable again. To revoke permission, use Android Settings → Usage access."
         )
         OutlinedButton(enabled = available, onClick = { confirmDelete = true }) {
             Text("Delete phone screen time history")

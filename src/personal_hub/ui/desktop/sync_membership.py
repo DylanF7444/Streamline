@@ -16,6 +16,7 @@ from personal_hub.devices import device_name
 from personal_hub.storage.database import HubSyncV2RegistrationRow
 from personal_hub.sync.v2.contracts import WriterRegistration
 from personal_hub.sync.v2.runtime import writer_identity
+from personal_hub.ui.desktop.notes import HelpNote
 
 
 class SyncMembershipDialog(QDialog):
@@ -25,10 +26,23 @@ class SyncMembershipDialog(QDialog):
         self.setWindowTitle("Manage sync writer incarnations")
         self.resize(740, 320)
         layout = QVBoxLayout(self)
-        note = QLabel(
-            "Retirement stops future publication from the selected writer incarnation across this sync profile. Previously accepted history remains recoverable. Unsent changes stay private for explicit checkpoint rejoin under a new incarnation. It does not revoke folder access or erase copies already held by another device. Save a fresh recovery checkpoint before retiring a writer. No device is retired automatically because it is offline."
+        note = HelpNote(
+            "Retiring a writer stops it from publishing to this sync profile. Save a fresh recovery checkpoint first.",
+            (
+                (
+                    "What it does",
+                    "Stops future publication from the selected writer incarnation across this sync profile.",
+                ),
+                ("Accepted history", "Remains recoverable."),
+                (
+                    "Unsent changes",
+                    "Stay private until you rejoin from a checkpoint under a new incarnation.",
+                ),
+                ("Does not", "Revoke folder access, or erase copies another device already holds."),
+                ("Offline devices", "Are never retired automatically."),
+            ),
+            glyph="alert",
         )
-        note.setWordWrap(True)
         layout.addWidget(note)
         self.writers = QComboBox()
         self.writers.setAccessibleName("Writer incarnation to retire")

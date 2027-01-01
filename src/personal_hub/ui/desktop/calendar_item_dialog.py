@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from personal_hub.calendar.local import ImportedCalendarEvent
 from personal_hub.calendar.native import LOCAL_CALENDAR_ID, CalendarSyncBinding
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateTimeEdit
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.status_label import StatusLabel
 
 
@@ -112,11 +113,17 @@ class CalendarItemDialog(QDialog):
         else:
             self.conflict_combo.hide()
         layout.addLayout(form)
-        description = QLabel(
-            "Items save locally. Choose Sync Google in Calendar to send selected items and receive changes. Removing a local item keeps its Google copy."
+        description = HelpNote(
+            "Items save on this device.",
+            (
+                (
+                    "Google",
+                    "Choose Sync Google in Calendar to send selected items and receive changes.",
+                ),
+                ("Removing", "Removing a local item keeps its Google copy."),
+            ),
+            glyph="Calendar",
         )
-        description.setWordWrap(True)
-        description.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(description)
         self.status_label = StatusLabel()
         self.status_label.setWordWrap(True)

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from personal_hub.ui.desktop.icons import Glyph
 from personal_hub.ui.desktop.motion import MOTION, STANDARD
 
 LAYOUT_VERSION: Final[int] = 3
@@ -134,7 +135,7 @@ class _CardHeader(QWidget):
     drag_finished = Signal(object)
     keyboard_move_requested = Signal(int)
 
-    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+    def __init__(self, title: str, parent: QWidget | None = None, *, glyph: str = "") -> None:
         super().__init__(parent)
         self.setObjectName("dashboardCardHeader")
         self.setMouseTracking(True)
@@ -156,6 +157,12 @@ class _CardHeader(QWidget):
         self.drag_indicator.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.drag_indicator.hide()
         layout.addWidget(self.drag_indicator)
+
+        self.glyph = Glyph(glyph)
+        self.glyph.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self.glyph)
+        if not glyph:
+            self.glyph.hide()
 
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("dashboardCardTitle")
@@ -327,7 +334,9 @@ class _DashboardCard(QFrame):
         outer.setContentsMargins(16, 14, 16, 14)
         outer.setSpacing(8)
 
-        self.header = _CardHeader(title, self)
+        self.header = _CardHeader(
+            title, self, glyph=SECTION_DESTINATIONS.get(section_id.casefold(), "")
+        )
         self.header.setAccessibleName(f"Move {title} widget")
         self.header.drag_started.connect(
             lambda point: self.drag_started.emit(self.section_id, point)

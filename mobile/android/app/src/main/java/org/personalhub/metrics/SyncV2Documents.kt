@@ -103,6 +103,37 @@ internal class SyncV2Documents(private val context: Context, val root: DocumentF
         }
         require(read(id, bytes.size).contentEquals(bytes)) { "Immutable sync readback failed" }
     }
+    data class Entry(val uri: android.net.Uri, val size: Long)
+    /** Names and sizes from one provider query; a folder of daily files needs no per-file lookup. */
+    fun entries(limit: Int = 10_000): Map<String, Entry> {
+        budget.check()
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(root.uri, DocumentsContract.getDocumentId(root.uri))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE)
+        return requireNotNull(context.contentResolver.query(uri, columns, null, null, null)).use { rows ->
+            val result = mutableMapOf<String, Entry>()
+            while(rows.moveToNext()) {
+                budget.check(); require(result.size < limit) { "Upload folder exceeds its bounded catalog size" }
+                val name = rows.getString(1) ?: continue
+                require(result.put(name, Entry(DocumentsContract.buildDocumentUriUsingTree(root.uri, rows.getString(0)), rows.getLong(2))) == null)
+            }; result
+        }
+    }
+    /** Write [parts] from [position] and end the file there. Returns only after a size check. */
+    fun write(name: String, existing: Entry?, position: Long, parts: Sequence<ByteArray>) {
+        budget.check()
+        val uri = existing?.uri ?: requireNotNull(DocumentsContract.createDocument(context.contentResolver, root.uri, "application/octet-stream", name)).also {
+            require(DocumentFile.fromSingleUri(context, it)?.name == name) { "Upload file name was changed by its folder" }
+        }
+        val descriptor = requireNotNull(context.contentResolver.openFileDescriptor(uri, "rw"))
+        ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
+            output.channel.position(position)
+            var end = position
+            for(part in parts) { budget.check(part.size); output.write(part); end += part.size; budget.charge(part.size) }
+            if(output.channel.size() > end) output.channel.truncate(end)
+            output.flush(); output.fd.sync()
+            require(output.channel.size() == end) { "Upload file was not saved completely" }
+        }
+    }
     fun registrations(limit: Int = 64): List<String> {
         require(limit in 1..4096)
         val result = mutableListOf<String>()
