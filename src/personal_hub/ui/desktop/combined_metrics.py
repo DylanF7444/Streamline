@@ -25,6 +25,7 @@ from personal_hub.metrics.combined import (
     display_value,
 )
 from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdit
+from personal_hub.ui.desktop.notes import HelpNote
 
 
 class CombinedMetricsPanel:
@@ -81,14 +82,25 @@ class CombinedMetricsPanel:
             button.clicked.connect(lambda _checked=False, handler=handler: page.safe(handler))
             actions.addWidget(button)
         layout.addLayout(actions)
-        note = QLabel(
-            "Screen time adds PC app time and received phone app totals; website time overlaps "
-            "app time and is excluded. Simultaneous device use counts for each device. "
-            "Phone and numeric metrics keep their reporting dates/timezones; PCs use the Hub "
-            "timezone. Totals use available local history. For steps, choose sources with "
-            "separate histories to avoid counting the same steps twice."
+        note = HelpNote(
+            "Adds the sources you choose. Times on several devices can overlap.",
+            (
+                (
+                    "Screen time",
+                    "PC app time plus received phone app totals. Website time is left out because it overlaps app time.",
+                ),
+                ("Several devices", "Using two at once counts for both."),
+                (
+                    "Dates",
+                    "Phone and numeric metrics keep their reporting dates and timezones. PCs use the Hub timezone.",
+                ),
+                ("Coverage", "Totals use the history available on this PC."),
+                (
+                    "Steps",
+                    "Choose sources with separate histories so the same steps are not counted twice.",
+                ),
+            ),
         )
-        note.setWordWrap(True)
         layout.addWidget(note)
         self.summary = QLabel()
         self.summary.setTextFormat(Qt.TextFormat.PlainText)

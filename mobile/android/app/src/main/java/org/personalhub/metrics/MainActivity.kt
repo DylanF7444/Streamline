@@ -311,9 +311,12 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 "Phone originals are kept after shared-folder upload.",
                             )
-                            Text("Recent days", style = MaterialTheme.typography.titleLarge)
-                            if (recent.isEmpty()) Text("Your recorded days will appear here.")
-                            recent.forEach { reading ->
+                            Text("Last ${RecentDays.COUNT} days", style = MaterialTheme.typography.titleLarge)
+                            val shown = recent.filter {
+                                RecentDays.shows(JSONObject(it.payload).getString("reporting_date"), today)
+                            }
+                            if (shown.isEmpty()) Text("Your recorded days will appear here.")
+                            shown.forEach { reading ->
                                 val data = JSONObject(reading.payload)
                                 Row(
                                     Modifier.fillMaxWidth(),

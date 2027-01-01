@@ -33,13 +33,19 @@ from PySide6.QtWidgets import (
 from personal_hub.location_history.replay_gif import ExportCancelled, export_day_gif
 from personal_hub.location_history.routes import precise_gps, route_tracks, track_between
 from personal_hub.places.contracts import MapPosition
+from personal_hub.screen_time.names import friendly_name
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.day_stats import ElidedLabel, StatGrid, StatRow
 from personal_hub.ui.desktop.device_labels import device_origin_label
 from personal_hub.ui.desktop.motion import ENTER_MS, MOTION, STANDARD, Tween
 from personal_hub.ui.desktop.motion_widgets import animate_tabs
 from personal_hub.ui.desktop.readable import ReadableList, ReadableText, present_item
-from personal_hub.ui.desktop.replay_details import ReplayCounters, ReplayFactsTable, replay_value
+from personal_hub.ui.desktop.replay_details import (
+    STAT_GLYPHS,
+    ReplayCounters,
+    ReplayFactsTable,
+    replay_value,
+)
 from personal_hub.ui.desktop.replay_timeline import KINDS, ReplayTimeline
 from personal_hub.ui.desktop.travel_panel import RoutePreview
 
@@ -53,6 +59,12 @@ SOURCES = (
     ("calendar", "Scheduled calendar"),
     ("playback", "Media playing"),
 )
+KIND_GLYPHS = {
+    **STAT_GLYPHS,
+    "activity": "Activity",
+    "travel": "route",
+    "calendar": "Calendar",
+}
 RECORDS_TAB = 4
 TOP_USAGE = 6
 FRAME_MS = 16  # The playhead and route marker.
@@ -125,6 +137,12 @@ class DayReplayPanel(QGroupBox):
         self.private = False
         self.limit = 200
         self.local_device_id = ""
+        # Supplied by the Screen time page, which owns the names, rules and icon caches.
+        self.identify = lambda kind, identity, device: (
+            friendly_name(identity, website=kind == "site_usage"),
+            None,
+        )
+        self._identities = {}
         self.device_labels = {}
         self.timeline_signature = None
         self.features = {"type": "FeatureCollection", "features": []}
@@ -212,7 +230,7 @@ class DayReplayPanel(QGroupBox):
         # Stationary counterparts, shown in the day statistics panel beside the replay.
         self.stats = ReplayCounters()
         self.stats.setAccessibleName("Cumulative replay statistics with source and device")
-        self.top_usage = StatGrid()
+        self.top_usage = StatGrid(row_height=24)
         self.top_usage.setAccessibleName("Most used apps and websites for the day")
         self.stats_note = QLabel()
         self.stats_note.setObjectName("dayStatStatus")
@@ -233,20 +251,20 @@ class DayReplayPanel(QGroupBox):
         self.now, self.now_note = self.detail_tab(
             "Now",
             "Observed activity at cursor",
-            ["Device", "Kind", "Observed activity"],
+            ["Observed activity", "Kind", "Device"],
             "No app, website or playing-media observations at this cursor.",
         )
         self.usage_values, self.usage_note = self.detail_tab(
             "Apps",
             "App and website time through replay cursor",
             ["App / website", "Time", "Kind", "Device"],
-            "Time through cursor; app and website measurements may overlap.",
+            "Time up to the cursor.",
         )
         self.daily_values, self.daily_note = self.detail_tab(
             "Day totals",
             "Day-level totals; timing within the day is unavailable",
             ["Item", "Day total", "Device", "Reporting day"],
-            "Whole reporting-day totals have no within-day timing; they stay separate from cursor totals.",
+            "Whole-day totals without a time of day.",
         )
         self.coverage, self.coverage_summary = self.detail_tab(
             "Sources",
@@ -302,7 +320,7 @@ class DayReplayPanel(QGroupBox):
         self.position.setAccessibleName("Latest revealed position, sample time and accuracy")
         map_content.addWidget(self.position)
         self.map_status = self.label(
-            "Online tiles reveal the viewed area to OpenFreeMap / OpenStreetMap.",
+            "Loading the street map shows the viewed area to OpenFreeMap / OpenStreetMap.",
             map_content,
         )
         self.map_status.setObjectName("dayStatStatus")
@@ -453,6 +471,7 @@ class DayReplayPanel(QGroupBox):
         if changed or routes_changed or self._gif_job:
             self.cancel_export()
         self.timeline_signature = None
+        self._identities.clear()
         self.device_labels = (
             {
                 source.source_id: f"{source.name} · ID {source.source_id[:12]}"
@@ -462,17 +481,24 @@ class DayReplayPanel(QGroupBox):
             else {}
         )
         self.setEnabled(True)
-        self.day_timeline.set_projection(projection, self.device)
+        self.day_timeline.set_projection(
+            projection, self.device, lambda r: self.described(r.kind, r.label, r.device_id)
+        )
         self._size_timeline()
         self.timeline_note.setText(
-            (
-                "Partial timeline · up to 10,000 provider records plus 1,000 events. "
-                "Full counters remain available; narrow the source filters to export. "
+            ("Partial day · narrow Sources to export. " if projection.timeline_partial else "")
+            + "Click or drag to move through the day · Blank means not recorded"
+        )
+        self.timeline_note.setToolTip(
+            "<qt>Hover a band for exact details. Each device keeps its own rows. "
+            "Steps appear when their recorded period ends."
+            + (
+                " This day has more than 10,000 provider records plus 1,000 events; "
+                "counters still include all of them."
                 if projection.timeline_partial
                 else ""
             )
-            + "Click or drag to scrub the whole day. Hover a band for exact details. "
-            "Rows keep devices separate; blank time is unobserved. Steps appear when a bucket ends."
+            + "</qt>"
         )
         with QSignalBlocker(self.scrub):
             self.scrub.setRange(0, int((projection.upper - projection.lower).total_seconds()))
@@ -504,8 +530,7 @@ class DayReplayPanel(QGroupBox):
         )
         self.coverage.set_rows(source_rows)
         self.coverage_summary.setText(
-            "Source coverage · "
-            + " · ".join(
+            " · ".join(
                 f"{state}: {count}"
                 for state, count in Counter(c.state for c in projection.coverage).items()
             )
@@ -513,7 +538,7 @@ class DayReplayPanel(QGroupBox):
         self.daily_values.set_rows(
             (
                 (
-                    v.label,
+                    self.day_value_label(v)[0],
                     replay_value(v.value, v.unit),
                     self.device(v.device_id),
                     str(v.reporting_date),
@@ -522,14 +547,14 @@ class DayReplayPanel(QGroupBox):
                 f"Source ID {v.source_id} · Device ID {v.device_id}\nReporting {v.reporting_date} ({v.timezone}); "
                 "timing within the day is unavailable.",
                 (v.source_id, v.device_id, v.label, v.reporting_date, v.timezone),
+                self.day_value_label(v)[1],
             )
             for v in sorted(
                 projection.day_values, key=lambda value: (value.unit, -value.value, value.label)
             )
         )
         self.daily_note.setText(
-            "Whole reporting-day totals have no within-day timing; they stay separate from cursor totals. "
-            "Select a row for its reporting timezone and original source."
+            "Whole-day totals without a time of day · Select a row for its source and timezone"
             if projection.day_values
             else "No daily-only values recorded for this reporting date."
         )
@@ -587,7 +612,14 @@ class DayReplayPanel(QGroupBox):
                 if value.source_id == "steps"
                 else value.label
             )
-            key = value.device_id, label, value.unit, value.timezone, value.source_label
+            key = (
+                value.device_id,
+                label,
+                value.unit,
+                value.timezone,
+                value.source_label,
+                value.source_id,
+            )
             totals[key] = totals.get(key, 0) + value.value
         self.day_rows = tuple(
             StatRow(
@@ -598,14 +630,16 @@ class DayReplayPanel(QGroupBox):
                 "",
                 f"{label}: {total:g} {unit} · {source} · Device ID {device} · reporting "
                 f"{projection.day} ({timezone}); timing within the day is unavailable.",
+                icon=STAT_GLYPHS.get(source_id, "chart"),
+                group_icon=self.device_glyph(device),
             )
-            for (device, label, unit, timezone, source), total in totals.items()
+            for (device, label, unit, timezone, source, source_id), total in totals.items()
         )
         hub_zone = self.controller.settings.default_timezone if self.controller else None
         self.stats_note.setText(
-            "Sources may overlap. A dash means no time of day was recorded."
+            "App and website time can overlap · — means no time of day"
             + (
-                f" Replay values use {projection.timezone}; tasks and progress use {hub_zone}."
+                f"\nReplay: {projection.timezone} · Tasks and progress: {hub_zone}"
                 if hub_zone and hub_zone != projection.timezone
                 else ""
             )
@@ -633,7 +667,25 @@ class DayReplayPanel(QGroupBox):
                 f"{self.device(device)} · Device ID {device}. Times when recording was off "
                 "are not included.",
                 reached / len(times),
+                "unlock" if kind == "unlock" else "switch",
+                self.device_glyph(device),
             )
+
+    def described(self, kind, identity, device):
+        """The readable name and icon of one app or site; looked up once per projection."""
+        if kind not in {"app_usage", "site_usage", "phone_usage"}:
+            return identity, None
+        key = kind, identity, device
+        if key not in self._identities:
+            self._identities[key] = self.identify(kind, identity, device)
+        return self._identities[key]
+
+    def day_value_label(self, value):
+        return self.described(value.source_id, value.label, value.device_id)
+
+    def device_glyph(self, identifier):
+        # Only phones and other metric sources register here; PCs have their own identity.
+        return "phone" if identifier in self.device_labels else "pc"
 
     def device(self, identifier):
         # Metrics sources are independent device identities, not necessarily PC UUIDs.
@@ -789,26 +841,29 @@ class DayReplayPanel(QGroupBox):
         active = self.projection.active_at(self.cursor)
         self.now.set_rows(
             (
-                (self.device(r.device_id), KINDS[r.kind][0], r.label),
+                (
+                    self.described(r.kind, r.label, r.device_id)[0],
+                    KINDS[r.kind][0],
+                    self.device(r.device_id),
+                ),
                 f"{r.label}\n{r.source_label} · {self.device(r.device_id)} · Source ID {r.source_id}\n"
                 f"Device ID {r.device_id}\n"
                 f"{r.start.astimezone(ZoneInfo(self.projection.timezone)).isoformat(timespec='seconds')}"
                 f" – {r.end.astimezone(ZoneInfo(self.projection.timezone)).isoformat(timespec='seconds')}\n"
                 f"{r.precision}. {r.detail}",
                 r.item_id,
+                self.described(r.kind, r.label, r.device_id)[1],
             )
             for r in active
         )
         self.now_note.setText(
-            "Observed activity at the cursor. Media playing does not prove interaction or audibility."
-            if active
-            else "No app, website or playing-media observations at this cursor."
+            "In front or playing at the cursor" if active else "Nothing recorded at the cursor"
         )
         usage = self.projection.usage_through(self.cursor)
         self.usage_values.set_rows(
             (
                 (
-                    name,
+                    self.described(kind, name, device)[0],
                     replay_value(round(seconds), "seconds"),
                     KINDS[kind][0],
                     self.device(device),
@@ -817,19 +872,18 @@ class DayReplayPanel(QGroupBox):
                 f"Device ID {device}\n"
                 "Through cursor; source measurements may overlap.",
                 (kind, device, name),
+                self.described(kind, name, device)[1],
             )
             for (kind, device, name), seconds in usage[:12]
         )
         self.usage_note.setText(
-            "Time through cursor; app and website measurements may overlap."
-            + (" Partial timeline." if self.projection.timeline_partial else "")
-            + (
-                f" Showing 12 of {len(usage)} items; open Screen time for the full breakdown."
-                if len(usage) > 12
-                else ""
+            (
+                "Time up to the cursor · App and website time can overlap"
                 if usage
-                else " No timed usage reached by this cursor."
+                else "No app or website time before the cursor"
             )
+            + (" · Partial day" if self.projection.timeline_partial else "")
+            + (f" · Top 12 of {len(usage)}; see Screen time" if len(usage) > 12 else "")
         )
         self.stats.set_stats(
             (
@@ -840,18 +894,20 @@ class DayReplayPanel(QGroupBox):
             self.whole_day,
             self.device,
             (*self.day_rows, *self._event_rows()),
+            self.device_glyph,
         )
         reached = dict(usage)
         self.top_usage.set_rows(
             StatRow(
                 "Most used apps and websites",
-                name,
+                self.described(kind, name, device)[0],
                 replay_value(round(reached.get((kind, device, name), 0)), "seconds"),
                 replay_value(round(seconds), "seconds"),
                 "",
                 f"{name} · {KINDS[kind][0]} · {self.device(device)}\n"
                 "Recorded intervals; app and website measurements may overlap.",
                 reached.get((kind, device, name), 0) / seconds if seconds else None,
+                self.described(kind, name, device)[1] or KIND_GLYPHS[kind],
             )
             for (kind, device, name), seconds in self.day_usage
         )
@@ -907,10 +963,12 @@ class DayReplayPanel(QGroupBox):
         )
         item = QListWidgetItem(f"{entry.label}\n{context}\n{entry.detail}")
         short_time = entry.start.astimezone(zone).strftime("%H:%M:%S")
+        name, icon = self.described(entry.kind, entry.label, entry.device_id)
         present_item(
             item,
-            entry.label,
+            name,
             f"{short_time} · {dict(SOURCES).get(entry.kind, entry.source_label)} · {self.device(entry.device_id)}",
+            icon=icon or KIND_GLYPHS.get(entry.kind, "time"),
         )
         item.setData(Qt.ItemDataRole.AccessibleTextRole, item.text())
         item.setData(Qt.ItemDataRole.UserRole, entry)
@@ -1123,6 +1181,7 @@ class DayReplayPanel(QGroupBox):
         self.tracks, self._rendered = (), None
         self._on_track, self._map_joined = False, None
         self.device_labels.clear()
+        self._identities.clear()
         self.timeline_signature = None
         self.features = {"type": "FeatureCollection", "features": []}
         self.preview.set_features(self.features)

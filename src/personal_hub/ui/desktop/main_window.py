@@ -85,7 +85,7 @@ from personal_hub.ui.desktop.dashboard import DashboardBoard
 from personal_hub.ui.desktop.focus_panel import FocusPanel
 from personal_hub.ui.desktop.home_summary import HomeSummary
 from personal_hub.ui.desktop.hourly_calendar import HourlyCalendarGrid
-from personal_hub.ui.desktop.icons import hub_icon
+from personal_hub.ui.desktop.icons import Glyph, hub_icon, topic_glyph
 from personal_hub.ui.desktop.listening_page import ListeningPage
 from personal_hub.ui.desktop.logging_workspace import LoggingWorkspace
 from personal_hub.ui.desktop.metrics_page import MetricsPage
@@ -103,6 +103,7 @@ from personal_hub.ui.desktop.motion_widgets import (
     animates_list,
     checked_button_locator,
 )
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.places_page import PlacesPage
 from personal_hub.ui.desktop.readable import ReadableList, ReadableText, present_item
 from personal_hub.ui.desktop.screen_time_page import ScreenTimePage
@@ -3301,6 +3302,18 @@ class PersonalHubTrayController(QObject):
         actions[action].trigger()
 
 
+SETTINGS_GLYPHS = {
+    "appearance": "appearance",
+    "privacy": "privacy",
+    "notifications": "Inbox",
+    "retention": "refresh",
+    "storage": "storage",
+    "sync": "Sync",
+    "devices": "Devices",
+    "diagnostics": "chart",
+}
+
+
 class _InboxRowWidget(QFrame):
     """Quiet two-line presentation row for one durable Hub attention item."""
 
@@ -3310,6 +3323,8 @@ class _InboxRowWidget(QFrame):
         title: str,
         details: str,
         parent: QWidget | None = None,
+        *,
+        source: str = "",
     ) -> None:
         super().__init__(parent)
         self.setObjectName("inboxRow")
@@ -3328,6 +3343,12 @@ class _InboxRowWidget(QFrame):
         indicator.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         indicator.setFixedWidth(14)
         layout.addWidget(indicator)
+        glyph = (
+            "alert"
+            if item.severity.casefold() in {"warning", "error", "critical"}
+            else topic_glyph(source, default="Inbox")
+        )
+        layout.addWidget(Glyph(glyph), 0, Qt.AlignmentFlag.AlignTop)
 
         body = QWidget(self)
         body.setObjectName("inboxRowBody")
@@ -3387,6 +3408,9 @@ class _MessageSummaryRowWidget(QFrame):
         indicator.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         indicator.setFixedWidth(14)
         layout.addWidget(indicator)
+        layout.addWidget(
+            Glyph(topic_glyph(summary.source_id, default="mail")), 0, Qt.AlignmentFlag.AlignTop
+        )
 
         body = QWidget(self)
         body.setObjectName("messageSummaryRowBody")
@@ -6061,6 +6085,7 @@ class PersonalHubMainWindow(QMainWindow):
                     self._calendar_event_title(event),
                     self._calendar_event_when_label(event),
                     body=self._calendar_event_source_label(event),
+                    icon=None if event.is_task else "Calendar",
                 )
                 item.setData(Qt.ItemDataRole.UserRole + 1, color)
                 item.setToolTip(self._calendar_event_label(event, include_date=True))
@@ -8545,6 +8570,7 @@ class PersonalHubMainWindow(QMainWindow):
                 name,
                 watch.status.replace("_", " "),
                 body="\n".join(part for part in (source, value) if part),
+                icon=self._site_icon(watch.source_url, sensitive=watch.sensitive) or "Watchlists",
             )
             item.setToolTip(rendered)
             self.watch_list.addItem(item)
@@ -8925,6 +8951,16 @@ class PersonalHubMainWindow(QMainWindow):
             self.news_subscriptions_layout.addWidget(subscription_row)
         self.news_subscriptions_layout.addStretch(1)
 
+    def _site_icon(self, url: str, *, sensitive: bool = False) -> QIcon | None:
+        """The locally cached icon of a page's site; hidden content has no site."""
+        if self._locked or (sensitive and self._privacy_masked):
+            return None
+        try:
+            host = urlsplit(url).hostname
+        except ValueError:
+            return None
+        return self.screen_time_page.icon_cache.website_icon(host) if host else None
+
     def _build_news_entry_row(self, entry: FeedEntryView) -> QFrame:
         row = QFrame()
         row.setObjectName("newsEntryRow")
@@ -8942,7 +8978,18 @@ class PersonalHubMainWindow(QMainWindow):
         title.setAccessibleName("News entry title")
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setWordWrap(True)
-        row_layout.addWidget(title)
+        heading = QHBoxLayout()
+        heading.setSpacing(8)
+        site = self._site_icon(entry.source_url or entry.url, sensitive=entry.sensitive)
+        if site is None:
+            heading.addWidget(Glyph("News"), 0, Qt.AlignmentFlag.AlignTop)
+        else:
+            picture = QLabel()
+            picture.setObjectName("newsEntryIcon")
+            picture.setPixmap(site.pixmap(18, 18))
+            heading.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
+        heading.addWidget(title, 1)
+        row_layout.addLayout(heading)
         metadata: list[str] = []
         if entry.source_name:
             metadata.append(
@@ -9956,16 +10003,22 @@ class PersonalHubMainWindow(QMainWindow):
         sync_title.setTextFormat(Qt.TextFormat.PlainText)
         sync_title.setAccessibleName("Shared-folder sync heading")
         sync_layout.addRow(sync_title)
-        sync_description = QLabel(
-            "Choose one provider collector to refresh connected sources and publish "
-            "snapshots. Consumer devices read the latest snapshot without provider access. "
-            "Selecting a new collector transfers publishing on its next sync; the former "
-            "collector follows it when it next syncs. "
-            "Credentials, message bodies, and private calendar feed URLs stay local."
+        sync_description = HelpNote(
+            "One device collects from your connected sources. The others read its snapshots.",
+            (
+                (
+                    "Collector",
+                    "Refreshes connected sources and publishes snapshots to the shared folder.",
+                ),
+                ("Other devices", "Read the latest snapshot without provider access."),
+                (
+                    "Changing it",
+                    "A new collector takes over on its next sync. The former one follows it when it next syncs.",
+                ),
+                ("Stays local", "Credentials, message bodies and private calendar feed URLs."),
+            ),
+            glyph="sync",
         )
-        sync_description.setObjectName("pageSubtitle")
-        sync_description.setTextFormat(Qt.TextFormat.PlainText)
-        sync_description.setWordWrap(True)
         sync_layout.addRow(sync_description)
         self.sync_role_combo = WheelSafeComboBox()
         self.sync_role_combo.setObjectName("providerRelayRole")
@@ -10019,11 +10072,11 @@ class PersonalHubMainWindow(QMainWindow):
         self.sync_protection_combo.addItem("No passphrase (unencrypted)", False)
         self.sync_protection_combo.currentIndexChanged.connect(self._request_sync_protection)
         sync_layout.addRow(QLabel("Protection"), self.sync_protection_combo)
-        self.sync_protection_notice = QLabel(
-            "Without a passphrase, anyone with shared-folder access can read or change sync "
-            "files. Use the same protection on every device; choose a new folder to change it."
+        self.sync_protection_notice = HelpNote(
+            "Without a passphrase, anyone with shared-folder access can read or change sync files.",
+            (("Every device", "Use the same protection. To change it, choose a new folder."),),
+            glyph="alert",
         )
-        self.sync_protection_notice.setWordWrap(True)
         self.sync_protection_notice.setVisible(False)
         sync_layout.addRow(self.sync_protection_notice)
         self.sync_passphrase_input = QLineEdit()
@@ -10097,7 +10150,7 @@ class PersonalHubMainWindow(QMainWindow):
             button = QPushButton(title)
             button.setProperty("hubNavigation", True)
             button.setAccessibleName(f"Open {title.lower()} settings")
-            button.setIcon(hub_icon("Sources" if section == "devices" else "Settings"))
+            button.setIcon(hub_icon(title))
             button.clicked.connect(
                 lambda _checked=False, key=section: self.show_settings_section(key)
             )
@@ -10107,7 +10160,7 @@ class PersonalHubMainWindow(QMainWindow):
         self.travel_shortcut = QPushButton("Travel history")
         self.travel_shortcut.setProperty("hubNavigation", True)
         self.travel_shortcut.setAccessibleName("Open Travel history in Metrics")
-        self.travel_shortcut.setIcon(hub_icon("Places"))
+        self.travel_shortcut.setIcon(hub_icon("Travel history"))
         self.travel_shortcut.clicked.connect(self._open_travel_shortcut)
         self._render_workspace_navigation()
 
@@ -10746,8 +10799,11 @@ class PersonalHubMainWindow(QMainWindow):
             summary = self._display_text(item.summary, sensitive=item.sensitive)
             if summary:
                 details.append(summary)
-            if item.source and not (item.sensitive and (self._privacy_masked or self._locked)):
-                details.append(item.source)
+            source = (
+                "" if item.sensitive and (self._privacy_masked or self._locked) else item.source
+            )
+            if source:
+                details.append(source)
             if item.timestamp:
                 details.append(item.timestamp)
             prefix = "● " if item.unread else "○ "
@@ -10762,7 +10818,7 @@ class PersonalHubMainWindow(QMainWindow):
             list_item.setData(Qt.ItemDataRole.UserRole, item.item_id)
             list_item.setToolTip(rendered)
             self.inbox_list.addItem(list_item)
-            row = _InboxRowWidget(item, title, " · ".join(details))
+            row = _InboxRowWidget(item, title, " · ".join(details), source=source)
             self.inbox_list.setItemWidget(list_item, row)
             list_item.setSizeHint(row.sizeHint())
             if item.item_id == selected_id:
@@ -11080,6 +11136,7 @@ class PersonalHubMainWindow(QMainWindow):
                     )
                     if part
                 ),
+                icon=topic_glyph(source.source_id, name, default="Sources"),
             )
             item.setToolTip(rendered)
             self.sources_list.addItem(item)
@@ -11474,7 +11531,9 @@ class PersonalHubMainWindow(QMainWindow):
             name = failure.display_name or failure.source_id
             text = f"{_safe_text(name, limit=180)}: {_safe_text(failure.message)}"
             item = QListWidgetItem(text)
-            present_item(item, _safe_text(name, limit=180), _safe_text(failure.message))
+            present_item(
+                item, _safe_text(name, limit=180), _safe_text(failure.message), icon="alert"
+            )
             self.diagnostics_list.addItem(item)
         if self.diagnostics_list.count() == 0:
             self.diagnostics_list.addItem(QListWidgetItem("No diagnostic events recorded."))
@@ -11823,11 +11882,11 @@ class PersonalHubMainWindow(QMainWindow):
         for route_id, button in self.navigation_buttons.items():
             button.setIcon(hub_icon(route_id, foreground, selected))
         for title, button in getattr(self, "management_shortcuts", {}).items():
-            button.setIcon(
-                hub_icon("Sources" if title == "Devices" else "Settings", foreground, selected)
-            )
+            button.setIcon(hub_icon(title, foreground, selected))
         if hasattr(self, "travel_shortcut"):
-            self.travel_shortcut.setIcon(hub_icon("Places", foreground, selected))
+            self.travel_shortcut.setIcon(hub_icon("Travel history", foreground, selected))
+        if hasattr(self, "settings_workspace"):
+            self.settings_workspace.set_icons(SETTINGS_GLYPHS, foreground)
         for attribute, icon in (
             ("home_add_task_button", "add"),
             ("home_log_progress_button", "Activity"),

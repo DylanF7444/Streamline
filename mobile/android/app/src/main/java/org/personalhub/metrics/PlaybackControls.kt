@@ -62,7 +62,7 @@ fun PlaybackControls(context: Context, available: Boolean, action: (suspend () -
     } }) { Text("Save playback exclusions") }
     Text("${day.format(DateTimeFormatter.ISO_DATE)} • ${usageDuration(total ?: 0)} observed playing • $zone")
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick={day=day.minusDays(1)}) {Text("Previous day")}
+        TextButton(enabled=day>RecentDays.oldest(LocalDate.now(zone)),onClick={day=day.minusDays(1)}) {Text("Previous day")}
         TextButton(onClick={day=LocalDate.now(zone)}) {Text("Today")}
         TextButton(enabled=day<LocalDate.now(zone),onClick={day=day.plusDays(1)}) {Text("Next day")}
     }
@@ -74,7 +74,7 @@ fun PlaybackControls(context: Context, available: Boolean, action: (suspend () -
         TextButton(enabled=offset>0,onClick={offset=maxOf(0,offset-100)}) {Text("Previous 100")}
         TextButton(enabled=rows.size==100,onClick={offset+=100}) {Text("Next 100")}
     }
-    Text("Phone history keeps 30 days, up to 20,000 intervals. Sharing is separate: Settings → Direct shared-folder upload → Share listening history. Other devices keep their own copies.")
+    Text("Shows the last ${RecentDays.COUNT} days. Phone history keeps 30 days, up to 20,000 intervals. Sharing is separate: Settings → Direct shared-folder upload → Share listening history. Other devices keep their own copies.")
     OutlinedButton(enabled=available,onClick={deleting=true}) {Text("Delete phone listening history…")}
     if (deleting) AlertDialog(onDismissRequest={deleting=false}, title={Text("Delete listening history?")}, text={Text("Pause collection, turn off sharing and clear recorder playback history? Private replication copies, old-folder quarantine and previously delivered PC copies remain.")}, confirmButton={TextButton(onClick={deleting=false;action{PlaybackHistory.clear(context);enabled=false;message("Playback recorder cleared; recording and sharing are off. Replication copies can remain.")}}){Text("Delete")}}, dismissButton={TextButton(onClick={deleting=false}){Text("Cancel")}})
 }

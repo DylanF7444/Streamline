@@ -1,5 +1,143 @@
 # Personal Hub implementation status
 
+## Phone upload only, one file per day — January 1, 2027
+
+At the user's request, the phone now only sends. It no longer reads or scans anything from the PC.
+
+- **Phone:** Companion **0.15.0 (39)** adds **Upload only, one file per day**. New records are
+  appended to `phone-uploads/phone-<day>-<writer>.phub`, about every 15 minutes while automatic
+  folder upload is on. Sections are kept privately for 30 days to repair a missing or cut file.
+  The phone shows only its own last 7 days; what it stores is unchanged.
+- **PC:** reads `phone-uploads` beside `.personal-hub-sync-v2` and continues from the same stream
+  position, so switching leaves no gap. Finished files are not read again. **Settings → Sync** shows
+  the newest file, a missing earlier day and an unfinished file.
+- Streams, operations and envelopes are unchanged. The file format has one shared fixture,
+  `contracts/phone-upload-v1.fixture.json`. No PC schema change; the phone's sync database is now
+  version 2.
+
+**On the user's phone:** 0.15.0 was installed over 0.14.1 with data kept, and the option was turned
+on. FolderSync has a new one-way pair without a schedule; the old two-way pair's 15-minute schedule
+is off. The first sync put the file on the PC in 11 seconds and a later sync of the grown file took
+12 seconds, against 77 seconds for the last successful two-way run. Both copies were identical.
+Installing stopped the step and travel recorders for about 40 seconds; both were restarted.
+
+**On the PC:** the running desktop app was not restarted, so it does not read the file yet. On a
+temporary copy of the real database, the new code applied all 114 changes in one 2.8-second pass
+with nothing waiting.
+
+Checks: the full Python suite gave **1,219 passed and 0 failed**. 106 Android unit tests pass, and lint and the debug build succeed.
+On an emulator, the 4 daily-upload tests and 16 screen and scheduling tests pass, and the PC reader
+accepted the files written there. `ruff`, documentation and import checks pass. No installer was
+built and the APK was not published to Drive, as the user asked earlier.
+
+## Screen time is published in batches — January 1, 2027
+
+At the user's request, the PC writes fewer sync files. Each publication is at least three files
+(data, commit, index), nothing removes them, and FolderSync checks every one on every run.
+
+- **Cause:** app time, site time and switch/unlock events were published about once a minute:
+  1,471 of the PC's 1,485 publications in the last 24 hours.
+- **Change:** automatic sync sends those, and media time, together about every 15 minutes, which
+  matches the phone's FolderSync schedule. Tasks, calendar and other edits are not held.
+  **Sync now** sends everything waiting. Held records stay in the PC database; if Hub closes
+  first, they are sent after it next starts.
+- Held records do not count as catch-up work, so the scheduler does not keep running for them. A
+  partly written batch, a damaged saved time or a clock that moved back never holds the queue.
+- No wire format, schema or companion change.
+
+Replaying the last 24 hours of publications through the rule gives 64 instead of 1,471, or about
+190 files instead of 4,400. Existing files are not removed. The phone's own publications and the
+PC's receipts for them are unchanged: about 390 files in the last 12 hours.
+
+Checks: the full run, one process per file and ten at a time, gave **1,204 passed and 2 failed**.
+One was a test stand-in that did not accept the new argument; it is fixed and its file passes.
+The other is the Day Replay GIF export test, which has a 20-second limit. It timed out in the
+full run and in four parallel reruns, and passes alone. The whole test takes about 15 seconds
+alone on unchanged commit `c70190d` and 20 seconds here; sync code is not involved. `ruff`,
+documentation and import checks pass. The running desktop app was not restarted, so the batching
+has not run there yet.
+
+## Recovery checkpoints no longer multiply folders — January 1, 2027
+
+The user reported that FolderSync on the phone now checks 1,189 folders.
+
+- **Cause:** 914 of them were four recovery checkpoints. The PC made one automatically every six
+  hours, and each spread its new files over up to 256 new bucket folders. Nothing removes them.
+- **Fix:** a new checkpoint adds its files to the archive that already holds the most, and keeps
+  its catalog in one bucket. It adds about four folders. The catalog format already allowed an
+  entry to name another checkpoint's archive, so the companion needs no update.
+- Automatic checkpoints are now at least a day apart instead of six hours. Originals stay in the
+  `objects` folder and the PC database in between. **Save or resume a recovery checkpoint** still
+  works at any time.
+- A file missing from the shared archive is restored there. Damaged files are still kept and
+  copied elsewhere. The storage limit counts each archived file once.
+
+Nothing was deleted, so the existing folders remain. Still growing: `objects` held 6,153 files
+after about a day and a half. Its folder count stays at 257, but FolderSync checks every file.
+
+Checks: on a private copy of the user's database, with the archives rebuilt in a temporary
+folder, the next checkpoint archived 786 new files and added three folders of its own plus one
+index folder. 400 sampled originals read back correctly. The copy was deleted.
+Every test file, one process each and ten at a time, passes: **1,200 tests**. `ruff`,
+documentation and import checks pass.
+The running desktop app was not restarted, so it does not use this fix yet.
+
+With the user's approval, the phone's **Personal Hub Data** pair now also excludes folders whose
+name starts with `archive-`. That leaves 348 of the phone's 1,702 folders to check. The next run
+checked 6,562 files instead of 11,416, copied 143, deleted none and took 1 min 43 s instead of
+4 min 54 s. Both sides still hold all 4,997 archive files. Remove the filter before rejoining the
+phone from a checkpoint.
+
+Later that day, also with approval, that filter was widened from `archive-` to `recovery`. It
+leaves 263 folders: 257 under `objects` and six others. The next run checked 6,699 files, copied
+2, deleted none and took 1 min 10 s; the scheduled run just before it copied 147 files and took
+1 min 57 s. Both sides still hold all 5,072 recovery files. New checkpoints no longer add folders
+to the phone's scan. The 256 `objects` folders are part of the layout both apps read.
+
+## App and website icons, readable names and shorter text — January 1, 2027
+
+At the user's request, Daily overview and the other pages show app and website icons, and long
+explanations became short lines with the rest under **Details**.
+
+- **Icons and names:** Daily overview, Weekly review, Day Replay, Screen time and Listening
+  history use the same names and icons: **Brave** for `brave.exe`, **youtube.com** for
+  `www.youtube.com`, and phone labels such as **Balatro** for package names. The recorded name
+  stays in tooltips or details. Stored records, rules, sync and exports are unchanged.
+- **App icons survive a restart.** `app_icons.py` saves up to 512 icons in `app-icons` on this PC
+  and can find installed programs through Windows' App Paths list and the Windows folder.
+  Deleting app history or restoring a backup clears it. Icons are not synced or backed up.
+- **Shorter text:** `notes.py` shows one line; **Details** opens labeled points. It replaces the
+  paragraphs in Screen time, Listening history, Metrics, Travel, Sync, Devices, recovery dialogs,
+  Weekly review and Daily overview. Screen readers get the full text while it is closed.
+- **Line icons:** every sidebar page has its own icon, and so do Settings sections, Home cards,
+  summary cards, sources, alerts, messages, activity, reflections, places and calendar items.
+  News and watches show the site's icon when it is stored on this PC, otherwise initials.
+- **Layout:** Usage by device shows icons and times such as `2h 40m` instead of `160.00`. The
+  large gaps in Metrics are gone.
+
+References, read as search summaries rather than full pages:
+[progressive disclosure](https://nngroup.com/articles/progressive-disclosure/),
+[Windows app settings](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings),
+[SettingsCard](https://learn.microsoft.com/en-us/dotnet/communitytoolkit/windows/settingscontrols/settingscard),
+[Apple Screen Time](https://support.apple.com/guide/mac-help/track-app-and-device-usage-in-screen-time-mchlf2c0c770/12.0/mac),
+[Digital Wellbeing](https://support.google.com/android/answer/9346420?hl=en) and
+[a screen-time card](https://21st.dev/@itsankitverma/components/screen-time-card).
+
+No schema, sync, network or wire format changed.
+
+Checks: every test file, one process each and ten at a time, gave **1,193 passed and 5 failed**.
+Four are the date-dependent failures in `test_application.py`, `test_calendar_hourly_ui.py`,
+`test_phase3_calendar_ui.py` and `test_performance_ui.py`; they also fail on unchanged commit
+`c70190d`. The fifth, a Day Replay width check, read the page before its layout settled. That
+happened in 4 of 15 runs on `c70190d` and 3 of 15 here, and the overflow was gone after one more
+event pass. The test now waits for the layout and its file passes. `ruff check`,
+`ruff format --check`, documentation and import checks pass.
+
+Pages were checked in off-screen renders with synthetic data: dark, light and high contrast, at
+1.5× text and 760 px wide. Real icons for Brave, Edge, Visual Studio Code and Excel loaded in a
+separate check on this PC. The running app was not checked with real records. The Android
+companion did not change, and no installer or APK was built.
+
 ## Animations across the app, with a smoother Day Replay — January 1, 2027
 
 At the user's request, every feature was compared with online animation examples and given short,

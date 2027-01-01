@@ -54,6 +54,7 @@ fun FolderSyncControls(
     var confirmDisconnect by remember { mutableStateOf(false) }
     var confirmRejoin by remember { mutableStateOf(false) }
     var incremental by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_sync_v2", false)) }
+    var daily by remember(refreshKey) { mutableStateOf(prefs.getBoolean("folder_upload_daily", false)) }
     var receiveRevision by remember { mutableStateOf(0) }
     var lastSuccess by remember(refreshKey) {
         mutableLongStateOf(prefs.getLong("folder_sync_last_success", 0L))
@@ -124,6 +125,14 @@ fun FolderSyncControls(
             prefs.edit().putBoolean("folder_sync_v2", it).putString("folder_sync_generation", java.util.UUID.randomUUID().toString()).apply()
         }
         if (incremental) {
+            ToggleRow(daily, available, "Upload only, one file per day") {
+                daily = it
+                check(prefs.edit().putBoolean("folder_upload_daily", it)
+                    .putString("folder_sync_generation", java.util.UUID.randomUUID().toString()).commit())
+            }
+            if (daily) Text("New phone records are added to one file a day in this folder's phone-uploads folder. In FolderSync, send only phone-uploads to your PC's folder, one way, once a day. Nothing is read from the PC. Your PC shows what arrived.")
+        }
+        if (incremental && !daily) {
             Text("Uses a separate version 2 folder. Upgrade the PC and run its incremental sync first. Older PCs retain their old files and must reconcile when upgraded. FolderSync delivers this local folder separately on its own schedule.")
             Text("Receive shared history on this phone", style = MaterialTheme.typography.titleMedium)
             for ((key, title) in listOf("steps" to "Receive shared measurements", "usage" to "Receive shared phone app usage", "travel" to "Receive shared travel", "playback" to "Receive shared listening history")) {
@@ -132,6 +141,8 @@ fun FolderSyncControls(
             }
             Text("Received history is a separate read-only view. Receiving never starts phone collection, grants source permissions or deletes phone originals. Tasks, calendar editing and other unsupported collections are not acknowledged by this companion.")
             SharedHistoryControls(context, refreshKey + receiveRevision, action)
+        }
+        if (incremental) {
             Text("Private replication journal limit", style = MaterialTheme.typography.titleMedium)
             var storageLimit by remember(refreshKey) { mutableStateOf(prefs.getInt("folder_sync_storage_mib", 8192)) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,6 +150,8 @@ fun FolderSyncControls(
                     label = { Text("${mib / 1024} GiB") }, onClick = { storageLimit = mib; prefs.edit().putInt("folder_sync_storage_mib", mib).apply() })
             }
             Text("Native pre-outbox buffers stop at 2 million records or 2 GiB per store and retain queued data. Later observations remain in the recorder under its normal retention until reseeding can resume. Old-folder queues stay in private quarantine. Earlier versions can remain in private journals and encrypted recovery files after logical deletion; clearing recorder history leaves those replication copies and delivered PC copies intact.")
+        }
+        if (incremental && !daily) {
             Text("Checkpoint recovery", style = MaterialTheme.typography.titleMedium)
             Text("For a retired or restored writer, prepare a private checkpoint candidate, then review its status before activation. Recovery requires receive approval for currently shared categories. It leaves recorder originals in place and retains old unsent operations and queues privately; they are never carried into the new writer automatically. Automatic upload is off after activation.")
             for ((operation, title) in listOf("prepare" to "Prepare fresh checkpoint recovery", "resume" to "Resume private checkpoint copying")) {
@@ -167,7 +180,7 @@ fun FolderSyncControls(
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(if(incremental) "Sync next catch-up slice" else "Upload selected phone data now")
+            Text(if(daily) "Update today's upload file" else if(incremental) "Sync next catch-up slice" else "Upload selected phone data now")
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Automatic folder upload", Modifier.weight(1f))
@@ -196,11 +209,12 @@ fun FolderSyncControls(
             }
         }
         Text(
-            "Automatic upload uses Android's best-effort background schedule. The selected cloud-folder provider must be available to the phone and must sync this folder to both PCs.",
+            if(daily) "Keep this on. It only updates the file on this phone, so it uses no internet. Android may delay a run."
+            else "Automatic upload uses Android's best-effort background schedule. The selected cloud-folder provider must be available to the phone and must sync this folder to both PCs.",
         )
         if (lastSuccess > 0) {
             Text(
-                "Last successful folder upload: " +
+                (if(daily) "Upload file last updated: " else "Last successful folder upload: ") +
                     Instant.ofEpochMilli(lastSuccess).atZone(AppTimezone.zone(context))
                         .format(DateTimeFormatter.ofPattern("MMM d, h:mm a")),
             )

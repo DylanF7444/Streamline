@@ -18,6 +18,7 @@ from personal_hub.logging.weekly_review import WeeklyReview, week_bounds
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.daily_overview import DailyOverview
 from personal_hub.ui.desktop.device_labels import device_origin_label
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.readable import ReadableList, SummaryCards, present_item
 
 
@@ -38,6 +39,8 @@ class WeeklyReviewPage(DailyOverview):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        # Supplied by the Screen time page, which owns the names, rules and icon caches.
+        self.identify = lambda kind, identity, device=None: (identity, None)
         self.daily_usage_facts.hide()
         self.daily_usage_help.hide()
         self.usage_charts.hide()
@@ -69,9 +72,12 @@ class WeeklyReviewPage(DailyOverview):
         self.time_facts = SummaryCards()
         self.time_facts.setAccessibleName("Separate weekly time totals")
         layout.insertWidget(3, self.time_facts)
-        self.time_help = self.label(
-            "Logged work, app time and website time can overlap and must not be added together. "
-            "App and site usage is from this PC; gaps and disabled recording are unrecorded time."
+        self.time_help = HelpNote(
+            "These totals can overlap, so do not add them together.",
+            (
+                ("Source", "App and website time is from this PC."),
+                ("Gaps", "Time while recording was off or unavailable is not included."),
+            ),
         )
         layout.insertWidget(4, self.time_help)
         self.day_list = ReadableList()
@@ -90,9 +96,7 @@ class WeeklyReviewPage(DailyOverview):
         self.breakdown.setMinimumHeight(150)
         self.breakdown.setMaximumHeight(260)
         layout.insertWidget(7, self.breakdown)
-        layout.insertWidget(
-            7, self.label("Activity by list and top usage · Up to ten entries per group")
-        )
+        layout.insertWidget(7, self.label("Lists and most used apps and websites · Top 10 each"))
         metrics_group = QGroupBox("Selected metrics")
         metrics_layout = QVBoxLayout(metrics_group)
         self.metric_choice = WheelSafeComboBox()
@@ -110,9 +114,13 @@ class WeeklyReviewPage(DailyOverview):
         metrics_layout.addWidget(self.metric_enabled)
         metrics_layout.addWidget(self.metric_values)
         metrics_layout.addWidget(
-            self.label(
-                "Values use each metric's primary source, aggregation and recorded reporting dates. "
-                "Missing records are unavailable, not zero; available records may cover only part of a week."
+            HelpNote(
+                "Values come from each metric's primary source.",
+                (
+                    ("Dates", "Each metric keeps its own aggregation and reporting dates."),
+                    ("Missing records", "Shown as unavailable, not zero."),
+                    ("Partial weeks", "Available records may cover only part of a week."),
+                ),
             )
         )
         metric_settings = QPushButton("Manage metrics and primary sources")
@@ -181,25 +189,28 @@ class WeeklyReviewPage(DailyOverview):
                 widget.item(0).setText(empty)
         self.caption.setText(
             f"{review.start:%b %d, %Y} – {review.end:%b %d, %Y} · Monday–Sunday · {review.timezone}"
-            " · App and website usage recorded on this PC"
         )
         today = datetime.now(ZoneInfo(self.timezone)).date()
         if review.start <= today <= review.end:
-            self.caption.setText(self.caption.text() + " · Current week is incomplete")
+            self.caption.setText(self.caption.text() + " · Week in progress")
         self.previous.setEnabled(self.day > self.date.minimumDate().toPython())
         self.next.setEnabled(self.day < week_bounds(self.date.maximumDate().toPython())[0])
         durations = review.facts["durations"]
         self.time_facts.set_cards(
             (
-                ("Entered work duration", minutes_text(durations.get("entered"))),
-                ("Timed work saved to Activity", minutes_text(durations.get("timer"))),
+                ("Entered time", minutes_text(durations.get("entered")), "", "edit"),
+                ("Timed work", minutes_text(durations.get("timer")), "", "time"),
                 (
-                    "This PC · App foreground time",
+                    "Apps on this PC",
                     seconds_text(sum(review.apps.values()) if review.apps else None),
+                    "",
+                    "apps",
                 ),
                 (
-                    "This PC · Website foreground time",
+                    "Websites on this PC",
                     seconds_text(sum(review.sites.values()) if review.sites else None),
+                    "",
+                    "website",
                 ),
             )
         )
@@ -214,7 +225,25 @@ class WeeklyReviewPage(DailyOverview):
             )
             title = f"{day.day:%A, %b %d}" + (" · Future date" if day.day > today else "")
             item = QListWidgetItem(f"{title}\n{detail}")
-            present_item(item, title, detail)
+            parts = [
+                f"{day.completed} tasks",
+                f"{day.manual} progress entries",
+                *(
+                    f"{name} {minutes} min"
+                    for name, minutes in (
+                        ("Entered", day.entered_minutes),
+                        ("Timed", day.timed_minutes),
+                    )
+                    if minutes is not None
+                ),
+                *(
+                    f"{name} {seconds // 3600}h {seconds % 3600 // 60}m"
+                    for name, seconds in (("Apps", day.app_seconds), ("Sites", day.site_seconds))
+                    if seconds is not None
+                ),
+            ]
+            present_item(item, title, " · ".join(parts), icon="Calendar")
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, item.text())
             item.setData(Qt.ItemDataRole.UserRole, day.day)
             self.day_list.addItem(item)
             if day.day == selected_day:
@@ -223,15 +252,16 @@ class WeeklyReviewPage(DailyOverview):
             self.day_list.setCurrentRow(0)
         self.breakdown.clear()
         groups = (
-            ("Activity by list", review.facts["lists"], lambda value: f"{value} entries"),
-            ("App usage", review.apps, seconds_text),
-            ("Website usage", review.sites, seconds_text),
+            ("List", review.facts["lists"], lambda value: f"{value} entries", ""),
+            ("App", review.apps, seconds_text, "app_usage"),
+            ("Website", review.sites, seconds_text, "site_usage"),
         )
-        for label, values, formatter in groups:
+        for label, values, formatter, kind in groups:
             for name, value in sorted(values.items(), key=lambda item: (-item[1], item[0]))[:10]:
                 context = f"{label} · {formatter(value)}"
                 item = QListWidgetItem(f"{name}\n{context}")
-                present_item(item, name, context)
+                shown, icon = self.identify(kind, name) if kind else (name, "Tasks")
+                present_item(item, shown, context, icon=icon)
                 self.breakdown.addItem(item)
         if not self.breakdown.count():
             self.breakdown.addItem("No activity or usage recorded in this week.")
@@ -265,7 +295,7 @@ class WeeklyReviewPage(DailyOverview):
             if metric.reporting_timezone:
                 detail += f" · Reporting timezone: {metric.reporting_timezone}"
             item = QListWidgetItem(f"{metric.definition.name}\n{detail}")
-            present_item(item, metric.definition.name, detail)
+            present_item(item, metric.definition.name, detail, icon="chart")
             self.metric_values.addItem(item)
         if not self.metric_values.count():
             self.metric_values.addItem("Choose metrics above, or add a metric in Metrics.")
@@ -277,13 +307,14 @@ class WeeklyReviewPage(DailyOverview):
                     f"{local:%a, %b %d · %H:%M} · {entry.source_label} · "
                     f"{entry.list_name or 'No list'}"
                 )
+                icon = "done" if kind == "task_completion" else "progress"
                 if entry.tags:
                     context += " · " + " ".join(f"#{tag}" for tag in entry.tags)
                 if entry.duration_minutes is not None:
                     context += f" · {entry.duration_minutes} minutes ({entry.duration_source})"
                 context += " · " + device_origin_label(entry.origin_device_id, self.local_device_id)
                 widget.item(index).setText(f"{entry.description}\n{context}")
-                present_item(widget.item(index), entry.description, context)
+                present_item(widget.item(index), entry.description, context, icon=icon)
         with QSignalBlocker(self.chooser):
             for index in range(1, self.chooser.count()):
                 entry = self.reflections[self.chooser.itemData(index)]

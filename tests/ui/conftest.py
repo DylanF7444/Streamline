@@ -26,6 +26,10 @@ def fake_foreground_usage(monkeypatch):
         return ()
 
     monkeypatch.setattr(WindowsMediaObserver, "sample", no_media)
+    from personal_hub.ui.desktop import usage_icons
+
+    # Nor may icons depend on the programs installed on the machine.
+    monkeypatch.setattr(usage_icons, "registered_executable", lambda app: None)
 
 
 @pytest.fixture(autouse=True)

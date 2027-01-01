@@ -24,6 +24,7 @@ from personal_hub.ui.desktop.controls import WheelSafeComboBox, WheelSafeDateEdi
 from personal_hub.ui.desktop.day_replay import DayReplayPanel
 from personal_hub.ui.desktop.day_stats import DayFacts, DayStatsPanel
 from personal_hub.ui.desktop.device_labels import device_origin_label
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.readable import ReadableList, SummaryCards, present_item
 from personal_hub.ui.desktop.status_label import StatusLabel
 from personal_hub.ui.desktop.usage_charts import UsageCharts
@@ -104,9 +105,7 @@ class DailyOverview(QWidget):
             layout.addWidget(self.facts)
         self.facts.setObjectName("dailyOverviewFacts")
         self.facts.setAccessibleName("Daily overview totals")
-        self.listening = QLabel()
-        self.listening.setTextFormat(Qt.TextFormat.PlainText)
-        self.listening.setWordWrap(True)
+        self.listening = HelpNote(glyph="media")
         self.listening.setAccessibleName("Observed playing time by original device")
         self.listening.hide()
         layout.addWidget(self.listening)
@@ -114,10 +113,7 @@ class DailyOverview(QWidget):
         self.daily_usage_facts.setObjectName("dailyOverviewUsageFacts")
         self.daily_usage_facts.setAccessibleName("Daily app and website foreground time")
         layout.addWidget(self.daily_usage_facts)
-        self.daily_usage_help = QLabel(
-            "App and website time may overlap. Usage is from this PC; gaps are unrecorded time."
-        )
-        self.daily_usage_help.setWordWrap(True)
+        self.daily_usage_help = HelpNote()
         self.daily_usage_help.setAccessibleName("Daily usage totals explanation")
         layout.addWidget(self.daily_usage_help)
         self.usage_charts = UsageCharts(self)
@@ -268,13 +264,13 @@ class DailyOverview(QWidget):
             return
         self.daily_usage_facts.set_cards(
             (
-                ("App foreground time", seconds_text(app_seconds)),
-                ("Website foreground time", seconds_text(site_seconds)),
+                ("Apps on this PC", seconds_text(app_seconds), "", "apps"),
+                ("Websites on this PC", seconds_text(site_seconds), "", "website"),
             )
         )
         self.daily_usage_facts.show()
-        self.daily_usage_help.setText(
-            "App and website time may overlap. Usage is recorded on this PC; gaps are unrecorded time."
+        self.daily_usage_help.set_note(
+            "Time in front on this PC. App and website time can overlap; gaps were not recorded."
         )
         self.daily_usage_help.show()
 
@@ -346,11 +342,13 @@ class DailyOverview(QWidget):
         duration = facts["duration_minutes"]
         self.facts.set_cards(
             (
-                ("Tasks completed", facts["task_completion"]),
-                ("Manual progress entries", facts["manual"]),
+                ("Tasks completed", facts["task_completion"], "", "done"),
+                ("Progress entries", facts["manual"], "", "progress"),
                 (
-                    "Logged duration (entered and timed)",
-                    f"{duration} minutes" if duration is not None else "Duration was not tracked.",
+                    "Logged time",
+                    f"{duration} minutes" if duration is not None else "Not tracked",
+                    "",
+                    "time",
                 ),
             )
         )
@@ -360,7 +358,7 @@ class DailyOverview(QWidget):
             local = entry.occurred_at.astimezone(ZoneInfo(self.timezone))
             context = [
                 entry.source_label,
-                entry.list_name or "No list",
+                *((entry.list_name,) if entry.list_name else ()),
                 *(f"#{tag}" for tag in entry.tags),
             ]
             if entry.duration_minutes is not None:
@@ -373,7 +371,12 @@ class DailyOverview(QWidget):
                 item_text = f"↗  {local:%H:%M}  {entry.description}\n    " + " · ".join(context)
                 target = self.progress
             item = QListWidgetItem(item_text)
-            present_item(item, entry.description, f"{local:%H:%M} · " + " · ".join(context))
+            present_item(
+                item,
+                entry.description,
+                f"{local:%H:%M} · " + " · ".join(context),
+                icon="done" if entry.kind == "task_completion" else "progress",
+            )
             target.addItem(item)
         total = facts["task_completion"] + facts["manual"]
         for widget, kind, empty in (

@@ -19,16 +19,21 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
+from personal_hub.app_icons import AppIconStore
 from personal_hub.screen_time.categories import usage_label
 from personal_hub.screen_time.collector import Observation, ScreenTimeRecorder, WindowsObserver
 from personal_hub.screen_time.contracts import AppRule, ScreenTimeSettings
+from personal_hub.screen_time.names import friendly_name
 from personal_hub.screen_time.repository import bounds
 from personal_hub.screen_time.switches import SwitchRecorder
 from personal_hub.ui.desktop.browser_time_panel import BrowserTimePanel
 from personal_hub.ui.desktop.controls import WheelSafeDateEdit, WheelSafeSpinBox
 from personal_hub.ui.desktop.database_access import try_database_access
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.recording_indicator import RecordingIndicator
 from personal_hub.ui.desktop.screen_time_widgets import (
+    Moment,
+    Named,
     action,
     clear_table,
     quiet_table,
@@ -90,8 +95,15 @@ class ScreenTimePage(QScrollArea):
         form = QFormLayout(self.settings_group)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.addRow(
-            text_label(
-                "Records app names, durations and the time of each app switch while Hub runs, including in the tray. A switch counts after the new app stays in front for one second. Window titles, text, screenshots and website addresses are excluded. Idle and unavailable periods leave gaps."
+            HelpNote(
+                "Records app names and times while Hub runs, including in the tray.",
+                (
+                    ("Recorded", "App names, durations and the time of each app switch."),
+                    ("Not recorded", "Window titles, text, screenshots and website addresses."),
+                    ("App switch", "Counts after the new app stays in front for one second."),
+                    ("Gaps", "Idle and unavailable periods."),
+                ),
+                glyph="privacy",
             )
         )
         self.startup = QCheckBox("Start recording when Hub opens")
@@ -163,6 +175,15 @@ class ScreenTimePage(QScrollArea):
     def bind(self, controller, window):
         self.controller, self.window = controller, window
         self.icon_cache.phone_store = controller.phone_usage_repository.icons
+        self.icon_cache.app_store = AppIconStore(controller.settings.data_dir)
+        for view in (
+            window.logging_workspace.daily.replay,
+            window.logging_workspace.daily.usage_charts,
+            window.logging_workspace.weekly,
+            window.logging_workspace.weekly.usage_charts,
+            window.listening_page,
+        ):
+            view.identify = self.identify
         try:
             self.settings = ScreenTimeSettings.model_validate(
                 controller.settings_repository.get("screen_time.settings", {})
@@ -209,6 +230,20 @@ class ScreenTimePage(QScrollArea):
         self.observer.watch(lambda: self.switch_timer.start(0))
         self.timer.start()
         self.tick()
+
+    def identify(self, kind, identity, device=None):
+        """The readable name and icon of a recorded app, site or media player."""
+        if kind == "site_usage":
+            name = usage_label(identity, self.browser.settings.rules, website=True)[0]
+            if name == identity:
+                name = friendly_name(identity, website=True)
+            return name, self.icon_cache.website_icon(identity)
+        name = self.workspace.application_label(identity, device)[0]
+        # Packaged media players report an application ID; their icon is the program's.
+        program = f"{name}.exe" if kind == "playback" and "!" in identity else identity
+        return name, self.icon_cache.application_icon(
+            program, source_ids=(device,) if device else ()
+        )
 
     def save_startup_preference(self, enabled):
         if self.private or not self.controller or self.locked:
@@ -282,6 +317,7 @@ class ScreenTimePage(QScrollArea):
                     if (
                         observation.app
                         and observation.executable_path
+                        and observation.app.casefold() not in self.settings.excluded_apps
                         and not self.private
                         and not self.locked
                     ):
@@ -414,6 +450,8 @@ class ScreenTimePage(QScrollArea):
         for i, row in enumerate(rows):
             for j, value in enumerate(row):
                 item = QTableWidgetItem(str(value))
+                if detail := getattr(value, "detail", ""):
+                    item.setToolTip(detail)
                 if icons is not None and j == icon_column and icons[i] is not None:
                     item.setIcon(icons[i])
                 if j == len(row) - 1:
@@ -558,9 +596,9 @@ class ScreenTimePage(QScrollArea):
             self.sessions,
             [
                 (
-                    max(r.start, lower).astimezone(zone).isoformat(timespec="seconds"),
-                    min(r.end, upper).astimezone(zone).isoformat(timespec="seconds"),
-                    self.workspace.application_label(r.identity, r.device_id)[0],
+                    Moment(max(r.start, lower).astimezone(zone)),
+                    Moment(min(r.end, upper).astimezone(zone)),
+                    Named(self.workspace.application_label(r.identity, r.device_id)[0], r.identity),
                     self.workspace.device_labels.get(r.device_id, r.device_id),
                     duration(round((min(r.end, upper) - max(r.start, lower)).total_seconds())),
                 )
@@ -700,6 +738,9 @@ class ScreenTimePage(QScrollArea):
                 self.recorder.reset()
                 self.controller.screen_time_repository.delete_range(start, end, zone)
                 events.delete_range(start, end, zone, platform="windows")
+                # Icons of deleted apps must not outlive their history; the rest return by use.
+                self.icon_cache.app_store.clear()
+                self.icon_cache.clear()
                 self.refresh()
         except (ValueError, SQLAlchemyError):
             self.status.setText("Could not delete history. Check the dates and retry.")

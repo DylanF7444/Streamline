@@ -4,7 +4,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from sqlalchemy import func, insert, literal, select
+from sqlalchemy import String, func, insert, literal, select
 
 from personal_hub.storage.database import (
     HubSyncV2CheckpointItemRow,
@@ -28,6 +28,27 @@ from personal_hub.sync.v2.recovery import (
 )
 
 MAX_CHECKPOINT_OBJECTS = 1_048_576
+
+
+def _shared_archive(session, checkpoint_id):
+    """The archive that already holds most of the latest checkpoint's originals.
+
+    Each archive can spread over 256 bucket folders. Folder sync tools check every
+    folder on every run, so later checkpoints add files to this one.
+    """
+    archive = func.coalesce(
+        HubSyncV2CheckpointItemRow.archive_checkpoint_id, HubSyncV2CheckpointItemRow.checkpoint_id
+    )
+    return session.scalar(
+        select(archive)
+        .where(
+            HubSyncV2CheckpointItemRow.checkpoint_id == checkpoint_id,
+            HubSyncV2CheckpointItemRow.copied.is_(True),
+        )
+        .group_by(archive)
+        .order_by(func.count().desc(), archive)
+        .limit(1)
+    )
 
 
 def freeze(database, identity, *, collections, fresh=False):
@@ -102,6 +123,7 @@ def freeze(database, identity, *, collections, fresh=False):
             .correlate(HubSyncV2ReplicaObjectRow)
             .scalar_subquery()
         )
+        shared_archive = _shared_archive(session, latest.checkpoint_id) if latest else None
         session.execute(
             insert(HubSyncV2CheckpointItemRow).from_select(
                 ["checkpoint_id", "cache_id", "copied", "archive_checkpoint_id"],
@@ -109,7 +131,7 @@ def freeze(database, identity, *, collections, fresh=False):
                     literal(checkpoint_id),
                     HubSyncV2ReplicaObjectRow.id,
                     literal(False),
-                    previous_archive,
+                    func.coalesce(previous_archive, literal(shared_archive, String)),
                 ),
             )
         )
@@ -310,7 +332,8 @@ def build_step(database, checkpoint_id, codec):
     # Slow protection work never holds the native database operation lock.
     content = _encode(codec, page) if page else None
     if page:
-        identifier = uuid4().hex
+        # Same first two characters as the root: one bucket folder per catalog.
+        identifier = checkpoint_id[:2] + uuid4().hex[2:]
         fields = dict(
             object_id=identifier,
             byte_count=len(content),

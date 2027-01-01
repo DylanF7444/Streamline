@@ -73,8 +73,8 @@ def test_week_navigation_accomplishments_metrics_reflections_and_day_drilldown(u
     assert "1" in weekly.facts.toPlainText()
     assert "Drafted the chapter" in weekly.progress.item(0).text()
     assert "Tue, Nov 10" in weekly.progress.item(0).text()
-    assert "Entered work duration: 25 minutes" in weekly.time_facts.toPlainText()
-    assert "Website foreground time: No recorded usage" in weekly.time_facts.toPlainText()
+    assert "Entered time: 25 minutes" in weekly.time_facts.toPlainText()
+    assert "Websites on this PC: No recorded usage" in weekly.time_facts.toPlainText()
     assert not weekly.body.toPlainText()  # Never silently edit an existing daily reflection.
     weekly.metric_choice.setCurrentIndex(weekly.metric_choice.findData("water"))
     weekly.metric_enabled.setChecked(True)

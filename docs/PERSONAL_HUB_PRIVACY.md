@@ -23,6 +23,11 @@ content in filenames/logs and Local Assistant data remain excluded. Receiving ph
 history never starts collection or grants source access. Pause/privacy/lock and context
 checks precede vault, document I/O, native commit and publication. They cannot cancel
 every OS operation already issued. FolderSync/cloud clients operate independently.
+Companion **0.15.0 (39)** can instead write one upload file per day and read nothing from the
+shared folder. The file holds the same selected categories with the same protection: readable by
+anyone with folder access unless a passphrase is set. Its name shows the day and a random writer
+ID. Copies of its sections stay in app-private storage for 30 days. Turning a category off does
+not remove records already in a file.
 
 Logical deletion retains suppression identities and original versions in private
 journals and encrypted recovery archives for explicit recovery/restoration. Native
@@ -143,6 +148,15 @@ Android queries launcher visibility only to resolve packages already in usage; i
 does not enumerate installed apps. Extension 0.1.10 uses the current page URL only
 inside the browser's local cache lookup and clears it on navigation/pause. No website
 or icon service is contacted and full URLs never enter Hub.
+
+January 1, 2027: Hub also keeps Windows app icons on this PC, so past days still show them
+after a restart. Up to 512 icons live in `app-icons` in the data folder as 32 × 32 RGBA pixels
+under hashed executable names. They come from programs Hub records, Windows' App Paths list and
+the Windows folder; Hub does not search the disk or contact any service. Excluded apps are not
+saved from recording. Confirmed app-history deletion and active database restore clear the
+folder. These icons are not synced, backed up or exported. Masking and lock clear them from the
+screen. The website icons and phone names described below now also appear in Daily overview,
+Weekly review, Day Replay and Listening history.
 
 December 16, 2026: website rows can show favicons from Chromium's local cache through
 extension 0.1.9's `favicon` permission. No website or third-party icon request is made.

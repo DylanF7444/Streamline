@@ -308,6 +308,7 @@ object PhoneFolderSync {
         context.getSharedPreferences("metrics", Context.MODE_PRIVATE).edit()
             .putBoolean("folder_sync_configured", true)
             .putBoolean("folder_sync_v2", keepIncremental)
+            .putBoolean("folder_upload_daily", keepIncremental && preferences.getBoolean("folder_upload_daily", false))
             .putString("folder_sync_generation", UUID.randomUUID().toString())
             .remove("folder_sync_v2_profile")
             .remove("folder_sync_v2_context")
@@ -354,6 +355,7 @@ object PhoneFolderSync {
         context.getSharedPreferences("metrics", Context.MODE_PRIVATE).edit()
             .putBoolean("folder_sync_configured", false)
             .putBoolean("folder_sync_v2", false)
+            .putBoolean("folder_upload_daily", false)
             .putString("folder_sync_generation", UUID.randomUUID().toString())
             .remove("folder_sync_v2_profile")
             .remove("folder_sync_v2_context")
@@ -391,7 +393,9 @@ object PhoneFolderSync {
                 return "Automatic folder upload was paused. Phone history is unchanged."
             try {
                 if (prefs.getBoolean("folder_sync_v2", false))
-                    return@withLock PhoneIncrementalSync.run(context, config.treeUri, config.passphrase, config.deviceId, automatic)
+                    return@withLock if (prefs.getBoolean("folder_upload_daily", false))
+                        PhoneDailyUpload.run(context, config.treeUri, config.passphrase, config.deviceId, automatic)
+                    else PhoneIncrementalSync.run(context, config.treeUri, config.passphrase, config.deviceId, automatic)
                 // Refuse an impossible legacy upload before touching peer archives.
                 if (prefs.getBoolean("folder_share_travel", false)) LocationHistory.guard.withLock {
                     val dao = LocationDatabase.get(context).locations()

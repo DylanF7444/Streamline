@@ -12,6 +12,7 @@ class UsageSlice:
     label: str
     seconds: int
     remainder: bool = False
+    identity: str = ""  # The app or hostname; empty for a category or the remainder.
 
 
 def usage_slices(
@@ -34,7 +35,10 @@ def usage_slices(
         )
         grouped[key] = grouped.get(key, 0) + seconds
     ordered = sorted(grouped, key=lambda key: (-grouped[key], labels[key].casefold(), key))
-    slices = [UsageSlice(labels[key], grouped[key]) for key in ordered]
+    slices = [
+        UsageSlice(labels[key], grouped[key], identity="" if by_category else key)
+        for key in ordered
+    ]
     if len(slices) > 8:
         slices = [
             *slices[:7],

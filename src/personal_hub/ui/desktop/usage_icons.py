@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import ntpath
+import time
 from collections import OrderedDict
 
 from PySide6.QtCore import QFileInfo, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QFileIconProvider
+
+from personal_hub.app_icons import registered_executable
 
 _COLORS = ("#427a72", "#526b9a", "#9a6849", "#80649a", "#4c7c92", "#92734a")
 
@@ -45,8 +49,10 @@ class UsageIconCache:
         self._apps: OrderedDict[str, tuple[QIcon, bool]] = OrderedDict()
         self._sites: OrderedDict[str, QIcon] = OrderedDict()
         self._phones: OrderedDict[str, tuple[int, QIcon]] = OrderedDict()
+        self.app_store = None
         self.site_store = None
         self.phone_store = None
+        self.find_executable = registered_executable
         self._site_stamps: dict[str, int | None] = {}
 
     @staticmethod
@@ -90,20 +96,61 @@ class UsageIconCache:
                 icon = self._file_provider.icon(file_info)
                 if not icon.isNull():
                     self._remember(self._apps, key, (icon, True), 256)
+                    self._save_application(key, icon)
                     return icon
 
         if cached is not None:
             self._apps.move_to_end(key)
             return cached[0]
+        if installed := self._installed_icon(key):
+            self._remember(self._apps, key, (installed, True), 256)
+            return installed
         stem = ntpath.splitext(ntpath.basename(key))[0]
         letters = "".join(character for character in stem if character.isalnum()) or "app"
         icon = _monogram(letters, circle=False)
         self._remember(self._apps, key, (icon, False), 256)
         return icon
 
+    def _save_application(self, key: str, icon: QIcon) -> None:
+        """Keep the icon, so history still shows it after a restart or an uninstall."""
+        if self.app_store is None or self.app_store.fresh(key, time.time()):
+            return
+        image = (
+            icon.pixmap(32, 32)
+            .toImage()
+            .scaled(
+                32,
+                32,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            .convertToFormat(QImage.Format.Format_RGBA8888)
+        )
+        try:
+            self.app_store.save(key, base64.b64encode(bytes(image.constBits())).decode("ascii"))
+        except (OSError, ValueError):
+            # The icon is decoration; recording and review continue without a saved copy.
+            return
+
+    def _installed_icon(self, key: str) -> QIcon | None:
+        pixels = self.app_store.read(key) if self.app_store else None
+        if pixels is not None:
+            return self._pixel_icon(pixels)
+        path = self.find_executable(key)
+        if path and (file_info := QFileInfo(path)).isFile():
+            icon = self._file_provider.icon(file_info)
+            if not icon.isNull():
+                self._save_application(key, icon)
+                return icon
+        return None
+
     def website_icon(self, hostname: str) -> QIcon:
         key = hostname.casefold().rstrip(".")
-        stamp = self.site_store.signature(key) if self.site_store else None
+        try:
+            stamp = self.site_store.signature(key) if self.site_store else None
+        except ValueError:
+            # A feed or watch can use a local address; no icon is ever stored for one.
+            stamp = None
         cached = self._sites.get(key)
         if cached is not None and self._site_stamps.get(key) == stamp:
             self._sites.move_to_end(key)

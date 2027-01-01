@@ -20,9 +20,34 @@ The phone sends its own events and does not receive other devices' events. Delet
 phone's history or the phone on a PC removes its events there and on sharing PCs; whole
 hourly records are removed, and the phone's originals remain.
 
+## Phone upload only, one file per day — January 1, 2027
+
+Companion **0.15.0 (39)** can send phone history without reading anything from a PC. It adds new
+records to one file per day in `phone-uploads`, inside the shared folder on the phone. FolderSync
+then has one folder and about one file a day to check.
+
+1. Update and restart Hub on the PC first. An older Hub ignores `phone-uploads`.
+2. On the phone, open **Settings → Shared-folder sync** and turn on **Upload only, one file per
+   day**. Keep **Automatic folder upload** on: it only updates the file on the phone.
+3. In FolderSync, create a second pair that sends the phone's `phone-uploads` folder one way to
+   `phone-uploads` in the PC's sync folder. Leave its schedule and **Sync deletions** off.
+4. Turn off the schedule of the old two-way pair. Keep that pair only as a way back.
+5. Tap **Sync** on the new pair once a day. To include the latest minutes, use **Update today's upload file** first.
+
+- The first file starts after the last record the PC confirmed, so nothing is skipped when switching.
+- **Settings → Sync** on the PC shows the newest daily file and warns when an earlier day is missing
+  or a file is unfinished. Later days wait until the missing one arrives.
+- The phone keeps file sections privately for 30 days and repairs a missing or cut-short file.
+- The phone no longer shows history received from a PC, receipts, or checkpoint recovery. Turn the
+  option off and use the old two-way pair again for those.
+- Retiring this phone on a PC does not reach the phone in this mode. The PC still ignores its
+  later uploads.
+- The phone shows its own last 7 days. It still stores 30 days (90 for travel).
+- Files use the folder's existing protection. File names contain the day and a random writer ID.
+
 ## FolderSync run time
 
-FolderSync checks every folder and file in the pair on each run, so a run can sit on
+This applies to two-way sync. FolderSync checks every folder and file in the pair on each run, so a run can sit on
 **Analyzing files** for several minutes and its folder total rises as it finds more. The
 companion never reads `relay-objects`, `relay-index` or `relay-generations` inside
 `.personal-hub-sync-v2`; they carry calendar, message, feed and watch data between PCs.
@@ -79,8 +104,11 @@ shared operation and can republish the content. Approved phone app labels/icons 
 cached site icons survive migration without new network requests.
 
 **Save or resume a recovery checkpoint** seals exact original publication envelopes and
-coverage. New roots reuse verified archive files; damaged copies receive new immutable
-files. Old bytes and deletion/restore identities are retained. No destructive archive GC
+coverage. Automatic checkpoints are at least a day apart. New roots reuse verified archive
+files and add their new originals to the same archive, so each adds about four folders;
+damaged copies receive new immutable files. A folder-sync app can skip folders whose name
+starts with `recovery`. Normal sync does not need them, but checkpoint rejoin on that device and
+checking a writer retirement do, so remove the filter first. Old bytes and deletion/restore identities are retained. No destructive archive GC
 is enabled. The local storage limit includes the database, staging, recovery candidates
 and known owned recovery copies; quota/low-space stops require attention and never trim
 native history to fit. Logical deletion hides/suppresses content, while original versions
@@ -149,6 +177,9 @@ account, public desktop port or always-on PC is needed.
    saves the secret only in that Windows user's Hub DPAPI vault. The field is cleared.
    Hub must remain running, including in its tray. Folder, profile or protection changes
    require enabling automatic sync again. Disabling it removes the saved secret for its context.
+   With incremental sync, app, site and media time and switch/unlock events are sent together
+   about every 15 minutes, even at a shorter interval, so the folder gets fewer files. Tasks,
+   calendar and other edits are not held. **Sync now** sends everything waiting.
 
 ## Upload phone data directly to the shared folder
 

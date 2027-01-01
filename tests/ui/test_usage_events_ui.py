@@ -76,7 +76,8 @@ def test_review_counts_scope_paging_and_privacy(ui, qtbot):  # noqa: F811
     assert panel.switch_hours.describe(15) == "15:00–16:00: 3 app switches"
     assert {row[1:] for row in cells(panel.devices)} == {("–", "3"), ("2", "2")}
     assert cells(panel.apps)[0][2] == "2"
-    assert cells(panel.events)[0][3] == "2026-12-30 15:02:00"
+    assert cells(panel.events)[0][3] == "Dec 30, 15:02:00"
+    assert panel.events.item(0, 3).toolTip().startswith("2026-12-30T15:02:00")
     assert cells(panel.events)[-1][:2] == ("Unlocked", "")
     assert not panel.more.isVisible()
     source = page.workspace.device_source

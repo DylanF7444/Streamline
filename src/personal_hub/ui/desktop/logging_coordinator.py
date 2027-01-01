@@ -20,6 +20,7 @@ from personal_hub.logging.weekly_review import week_bounds
 from personal_hub.screen_time.contracts import ScreenTimeSettings
 from personal_hub.ui.desktop.controls import WheelSafeSpinBox
 from personal_hub.ui.desktop.database_access import try_database_access
+from personal_hub.ui.desktop.notes import HelpNote
 
 
 class LoggingCoordinator:
@@ -44,10 +45,11 @@ class LoggingCoordinator:
         panel = QWidget()
         panel.setAccessibleName("Logging privacy and history")
         layout = QVBoxLayout(panel)
-        label = QLabel(
-            "Logging history is kept until you delete it. Completed-task cleanup preserves Activity and reflections."
+        label = HelpNote(
+            "Logging history is kept until you delete it.",
+            (("Task cleanup", "Completed-task cleanup preserves Activity and reflections."),),
+            glyph="Activity",
         )
-        label.setWordWrap(True)
         layout.addWidget(label)
         self.reflection_sync = QCheckBox("Include private reflections\nin shared-folder sync")
         self.reflection_sync.setAccessibleName(
@@ -58,13 +60,21 @@ class LoggingCoordinator:
         )
         self.reflection_sync.toggled.connect(self.controller.set_reflection_sync)
         layout.addWidget(self.reflection_sync)
-        help_label = QLabel(
-            "Off by default on each device. Activity follows enabled shared-folder sync. "
-            "Reflections use your selected sync protection, including plaintext in No passphrase "
-            "mode. Turning this off stops receiving and publishing reflections here; copies "
-            "already shared remain on other devices and in their sync files."
+        help_label = HelpNote(
+            "Reflections stay on this device unless you turn this on.",
+            (
+                ("Default", "Off on each device. Activity follows enabled shared-folder sync."),
+                (
+                    "Protection",
+                    "Reflections use your selected sync protection, including plaintext in No passphrase mode.",
+                ),
+                (
+                    "Turning off",
+                    "Stops sending and receiving reflections here. Copies already shared remain on other devices and in their sync files.",
+                ),
+            ),
+            glyph="privacy",
         )
-        help_label.setWordWrap(True)
         layout.addWidget(help_label)
         line = QVBoxLayout()
         self.days = WheelSafeSpinBox()
@@ -278,13 +288,24 @@ class LoggingCoordinator:
         totals = {}
         for device, _app, _artist, _title, seconds, _count in values:
             totals[device] = totals.get(device, 0) + seconds
-        page.listening.setText(
-            "Observed media playback · "
+        local = self.controller.sync_service.device_id()
+        names = {
+            source.source_id: source.name for source in self.controller.metrics_repository.sources()
+        }
+        page.listening.set_note(
+            "Media playing · "
             + " · ".join(
-                f"{device[:12]}: {seconds // 3600}h {(seconds % 3600) // 60}m"
+                ("This PC" if device == local else names.get(device, f"Device {device[:12]}"))
+                + f" {seconds // 3600}h {(seconds % 3600) // 60}m"
                 for device, seconds in sorted(totals.items())
+            ),
+            (
+                ("Overlap", "Devices and sessions can play at the same time."),
+                ("Sound", "Playing does not show that sound was audible."),
+                ("Device IDs", ", ".join(sorted(totals))),
             )
-            + "\nDevices and sessions may overlap; audibility is unknown."
+            if totals
+            else (),
         )
         page.listening.setVisible(bool(totals) and not self.view.masked)
 

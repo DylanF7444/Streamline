@@ -1,5 +1,7 @@
 """Refresh checked-in candidate schemas and synthetic conformance fixture."""
 
+import base64
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -23,6 +25,7 @@ from personal_hub.sync.v2.recovery import (
     RecoveryAnnouncement,
     RecoveryManifest,
 )
+from personal_hub.sync.v2.uploads import encode_member
 
 
 def main():
@@ -74,6 +77,23 @@ def main():
         byte_count=len(envelope), sha256=hashlib.sha256(envelope).hexdigest()
     )
     path.write_text(json.dumps(fixture, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    entries = [
+        ("registry", "1" * 32, '{"format":"synthetic","payload":{"kind":"registration"}}'),
+        ("objects", "2" * 32, fixture["plain_envelope"]),
+        ("next", "3" * 32, fixture["protected_envelope"]),
+    ]
+    member = encode_member([(kind, key, value.encode()) for kind, key, value in entries])
+    upload = {
+        "description": "One member of a daily phone upload file. Compressed bytes may differ.",
+        "entries": [
+            {"kind": kind, "object_id": key, "envelope": value} for kind, key, value in entries
+        ],
+        "text": gzip.decompress(member).decode(),
+        "member": base64.b64encode(member).decode(),
+    }
+    (root / "phone-upload-v1.fixture.json").write_text(
+        json.dumps(upload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     from generate_sync_v2_history_fixture import generate
 
     generate(root)

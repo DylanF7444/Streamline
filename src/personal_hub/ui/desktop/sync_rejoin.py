@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from personal_hub.sync.v2.runtime import selected_collections
+from personal_hub.ui.desktop.notes import HelpNote
 
 
 class SyncRejoinDialog(QDialog):
@@ -25,10 +26,27 @@ class SyncRejoinDialog(QDialog):
         self.setWindowTitle("Rejoin from a verified checkpoint")
         self.resize(800, 620)
         layout = QVBoxLayout(self)
-        note = QLabel(
-            "Preparation keeps Hub's active data in place and saves a private original backup, including unsent versions. The candidate replays only the selected sealed checkpoint under a new writer incarnation. Activation chooses that checkpoint and keeps all old local differences in the backup for explicit reconciliation; it never republishes them automatically. Pause any focus timer first. If local data changes during review, prepare a fresh candidate. Automatic delivery is held during recovery and stays off after activation."
+        note = HelpNote(
+            "Preparing changes nothing yet. Hub keeps its active data and saves a private backup first.",
+            (
+                ("Before you start", "Pause any focus timer."),
+                ("Backup", "Holds the original data, including versions that were never sent."),
+                (
+                    "Candidate",
+                    "Replays only the selected sealed checkpoint under a new writer incarnation.",
+                ),
+                (
+                    "Activation",
+                    "Switches to that checkpoint. All old local differences stay in the backup for you to reconcile; they are never republished automatically.",
+                ),
+                (
+                    "If data changes",
+                    "When local data changes during review, prepare a fresh candidate.",
+                ),
+                ("Automatic delivery", "Is held during recovery and stays off after activation."),
+            ),
+            glyph="storage",
         )
-        note.setWordWrap(True)
         layout.addWidget(note)
         self.secret = QLineEdit()
         self.secret.setEchoMode(QLineEdit.EchoMode.Password)

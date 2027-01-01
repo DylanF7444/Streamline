@@ -46,6 +46,7 @@ from personal_hub.ui.desktop.controls import (
 from personal_hub.ui.desktop.database_access import try_database_access
 from personal_hub.ui.desktop.motion import Tween
 from personal_hub.ui.desktop.motion_widgets import animate_tabs
+from personal_hub.ui.desktop.notes import HelpNote
 from personal_hub.ui.desktop.readable import SummaryCards
 from personal_hub.ui.desktop.status_label import StatusLabel
 from personal_hub.ui.desktop.tables import set_readonly_rows
@@ -262,11 +263,13 @@ class MetricsPage(QWidget):
         self.start.setCalendarPopup(True)
         self.end.setCalendarPopup(True)
         self.button(overview, "Use selected source for summaries", self.primary)
-        self.summary = QLabel("No measurements. Set up Shared folder to receive phone history.")
+        self.summary = QLabel("No measurements")
         self.summary.setObjectName("readingSummaryValue")
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         self.summary.setWordWrap(True)
         overview.addWidget(self.summary)
+        self.summary_note = HelpNote("Set up Shared folder to receive phone history.")
+        overview.addWidget(self.summary_note)
         self.trend = Trend()
         overview.addWidget(self.trend)
         self.values = MeasurementValues()
@@ -280,20 +283,28 @@ class MetricsPage(QWidget):
 
         transfer = self.tab("Shared folder")
         shared = self.group(transfer, "Phone and PC history")
-        note = QLabel(
-            "Choose the same shared folder and protection on your phone, laptop and desktop. "
-            "On Android, open Settings → Direct shared-folder upload and select the phone data "
-            "to share. On each PC, enable the matching categories in Settings → Device sync. "
-            "Sources appear automatically after folder sync. No device registration is needed."
+        note = HelpNote(
+            "Phone steps, app use and routes arrive through your shared folder.",
+            (
+                (
+                    "1. Folder",
+                    "Choose the same shared folder and protection on your phone, laptop and desktop.",
+                ),
+                (
+                    "2. Phone",
+                    "On Android, open Settings → Direct shared-folder upload and select the phone data to share.",
+                ),
+                ("3. Each PC", "Turn on the matching categories in Settings → Device sync."),
+                ("4. Done", "Sources appear after folder sync. No device registration is needed."),
+            ),
+            glyph="sync",
         )
-        note.setWordWrap(True)
         shared.addWidget(note)
-        self.folder_status = QLabel()
-        self.folder_status.setWordWrap(True)
-        self.folder_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.folder_status = HelpNote(glyph="folder")
         self.folder_status.setAccessibleName("Shared-folder history status")
         shared.addWidget(self.folder_status)
         self.button(shared, "Open shared-folder settings", self.open_folder_settings)
+        transfer.addStretch()
 
         custom = self.tab("Custom metrics and files")
         self.button(custom, "Define numeric metric or timed session", self.define)
@@ -304,6 +315,7 @@ class MetricsPage(QWidget):
         )
         custom_hint.setWordWrap(True)
         custom.addWidget(custom_hint)
+        custom.addStretch()
         from personal_hub.ui.desktop.travel_panel import TravelPanel
 
         self.travel = TravelPanel(self)
@@ -500,6 +512,7 @@ class MetricsPage(QWidget):
             for dialog in tuple(self.dialogs):
                 dialog.reject()
             self.summary.clear()
+            self.summary_note.clear()
             self.values.clear()
             self.status.clear()
             self.trend.set_points([])
@@ -565,8 +578,14 @@ class MetricsPage(QWidget):
         text += "\nReceiving: " + (
             ", ".join(categories) if categories else "No phone history categories enabled"
         )
-        text += "\nReview steps in Overview, phone apps in Screen time → Usage by device, and routes in Travel history."
-        self.folder_status.setText(text)
+        self.folder_status.set_note(
+            text,
+            (
+                ("Steps", "Overview"),
+                ("Phone apps", "Screen time → Devices"),
+                ("Routes", "Travel history"),
+            ),
+        )
 
     def populate(self, combo, items):
         selected = combo.currentData()
@@ -605,15 +624,13 @@ class MetricsPage(QWidget):
         start, end = self.start.date().toPython(), self.end.date().toPython()
         if end < start:
             self.summary.setText("Choose an end date on or after the start date.")
+            self.summary_note.clear()
             self.values.clear()
             self.trend.set_points([])
             return
         summary = repo.summary(metric, start, end, chosen)
         self.summary.setText(
-            f"{summary.value:g} {summary.unit} · {summary.count} records"
-            if summary.value is not None
-            else "No measurements for this metric, source and date range. Try another source or "
-            "date range, or check Shared folder for setup and sync status."
+            f"{summary.value:,g} {summary.unit}" if summary.value is not None else "No measurements"
         )
         source_by_id = {source.source_id: source for source in sources}
         selected_source = source_by_id.get(summary.source_id)
@@ -624,7 +641,17 @@ class MetricsPage(QWidget):
             if summary.source_id
             else "No source selected"
         )
-        self.summary.setText(self.summary.text() + f"\nSource/device: {source_label}")
+        self.summary_note.set_note(
+            f"{source_label} · {summary.count:,} record{'' if summary.count == 1 else 's'}"
+            if summary.value is not None
+            else f"{source_label} · Nothing recorded for these dates",
+            ()
+            if summary.value is not None
+            else (
+                ("Try", "Another source or date range."),
+                ("Phone history", "Check Shared folder for setup and sync status."),
+            ),
+        )
         daily, points = [], []
         for index in range(min((end - start).days + 1, 366)):
             day = start + timedelta(days=index)

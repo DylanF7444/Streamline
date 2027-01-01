@@ -1,5 +1,14 @@
 # Personal Hub user guide
 
+## Icons, names and Details — January 1, 2027
+
+Daily overview, Weekly review, Day Replay, Screen time and Listening history show each app's or
+website's icon and a readable name, such as **Brave** or **youtube.com**. Hover a row to see the
+original name. An app or site without a known icon shows its initials.
+
+Explanations are now one line. Choose **Details** beside a line to open the rest, by mouse or
+keyboard. Screen readers get the complete text either way.
+
 ## Workspace refactor — December 27, 2026
 
 Daily overview's replay fits one screen, with the day's statistics in a fixed panel beside it
@@ -40,6 +49,9 @@ destination retains its existing permissions, independent recording toggles, his
 exclusions and deletion controls. Settings retains reporting timezone, both step sources and
 direct shared-folder upload. The current shared-folder-only workflow remains in force;
 retired paired desktop review/capture and LAN/cloud setup are not re-enabled.
+
+Companion **0.15.0 (39)** shows this phone's last 7 days and can upload one file per day without
+receiving anything from a PC. See [phone upload only](PERSONAL_HUB_DEVICE_SYNC.md).
 
 Extension **0.1.11** gives focused-site time and daily distribution priority, with browser
 selection under **Browser and recording details**. Existing explicit browser consent,

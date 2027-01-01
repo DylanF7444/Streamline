@@ -80,7 +80,10 @@ def test_separate_and_overlap_preserve_same_instant_sources_selection_and_hover(
     left, width, _, _ = canvas.plot_geometry()
     details = canvas.hover_details(QPoint(round(left + width * 0.5), 50))
     assert "This PC" in details and "Work <laptop>" in details
-    assert details.count("Apps: code.exe") == 2 and details.count("Websites: github.com") == 2
+    assert (
+        details.count("Apps: Visual Studio Code") == 2
+        and details.count("Websites: github.com") == 2
+    )
     qtbot.wait(20)
     app_boxes = [rect for rect, index in canvas.hit_boxes if canvas.intervals[index][0] == "Apps"]
     assert app_boxes[0].intersects(app_boxes[1])  # Concurrent use is actually overlaid.

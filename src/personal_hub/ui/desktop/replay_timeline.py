@@ -5,7 +5,7 @@ from datetime import timedelta
 from html import escape
 from zoneinfo import ZoneInfo
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPalette, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QToolTip, QWidget
 
@@ -38,6 +38,7 @@ class ReplayTimeline(QWidget):
         self.cursor = None
         self.lanes = ()
         self.labels = {}
+        self.identify = lambda record: (record.label, None)
         self.hits = []
         self.playing = False
         self.dragging = False
@@ -58,13 +59,14 @@ class ReplayTimeline(QWidget):
         )
         self._size()
 
-    def set_projection(self, projection, device_label):
+    def set_projection(self, projection, device_label, identify=None):
         arrives = self.projection is None or (self.projection.day, self.projection.timezone) != (
             projection.day,
             projection.timezone,
         )
         self.projection = projection
         self.labels = {r.device_id: device_label(r.device_id) for r in projection.timed_items}
+        self.identify = identify or (lambda record: (record.label, None))
         lanes = {}
         for record in projection.timed_items:
             if record.kind in KINDS:
@@ -191,7 +193,7 @@ class ReplayTimeline(QWidget):
             if records:
                 zone = ZoneInfo(self.projection.timezone)
                 text = "\n".join(
-                    f"{r.label} · {self.labels[r.device_id]} · {r.precision}\n"
+                    f"{self.identify(r)[0]} · {self.labels[r.device_id]} · {r.precision}\n"
                     f"{r.start.astimezone(zone):%H:%M:%S %Z %z}"
                     + (f" – {r.end.astimezone(zone):%H:%M:%S %Z %z}" if r.end else "")
                     for r in records[:8]
@@ -295,15 +297,27 @@ class ReplayTimeline(QWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(color))
                 painter.drawRoundedRect(rect, 3, 3)
-                if rect.width() > 45:
-                    painter.setPen(QColor("#111827"))
-                    painter.drawText(
-                        rect.adjusted(4, 0, -3, 0),
-                        Qt.AlignmentFlag.AlignVCenter,
-                        painter.fontMetrics().elidedText(
-                            record.label, Qt.TextElideMode.ElideRight, int(rect.width() - 7)
-                        ),
-                    )
+                if rect.width() > 21:
+                    name, icon = self.identify(record)
+                    text = rect.adjusted(4, 0, -3, 0)
+                    if icon is not None:
+                        side = min(16, int(rect.height()) - 2)
+                        icon.paint(
+                            painter,
+                            QRect(
+                                int(rect.left()) + 3, int(rect.center().y() - side / 2), side, side
+                            ),
+                        )
+                        text.setLeft(text.left() + side + 3)
+                    if text.width() > 38:
+                        painter.setPen(QColor("#111827"))
+                        painter.drawText(
+                            text,
+                            Qt.AlignmentFlag.AlignVCenter,
+                            painter.fontMetrics().elidedText(
+                                name, Qt.TextElideMode.ElideRight, int(text.width())
+                            ),
+                        )
                 self.hits.append((rect, record))
                 if kind != "steps" and record.end is not None:
                     band.append((x, rect))

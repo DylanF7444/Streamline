@@ -295,7 +295,12 @@ class MiniCalendar(QWidget):
             self.items_list.clear()
             for entry in entries:
                 item = QListWidgetItem(f"{entry.title}\n{entry.metadata}")
-                present_item(item, entry.title, entry.metadata)
+                present_item(
+                    item,
+                    entry.title,
+                    entry.metadata,
+                    icon="Tasks" if "task" in entry.metadata.casefold() else "Calendar",
+                )
                 self.items_list.addItem(item)
             self._shown_items = entries
         self.items_list.setVisible(bool(entries))

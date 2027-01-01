@@ -60,6 +60,7 @@ from personal_hub.sync.v2.transport import (
     SyncPaused,
     TransportError,
 )
+from personal_hub.sync.v2.uploads import PhoneUploads, WithUploads
 
 
 class SliceComplete(RuntimeError):
@@ -77,6 +78,7 @@ class SliceResult:
     confirmed_peer_sequences: int = 0
     waiting: list[str] = field(default_factory=list)
     retired: bool = False
+    phone_uploads: dict | None = None
 
 
 class _Budget:
@@ -135,7 +137,9 @@ class IncrementalSyncEngine:
         collections: frozenset[str],
         allowed,
         clock=time.monotonic,
+        uploads: Path | None = None,
     ):
+        self._uploads_root = Path(uploads) if uploads is not None else None
         self.hub, self.database, self.identity = controller, controller.database, identity
         from personal_hub.devices import removed_peers
 
@@ -170,6 +174,7 @@ class IncrementalSyncEngine:
         self.native = NativeApply(controller)
         self.membership = None
         self._rejoining = False
+        self._held = frozenset()
         self._checkpoint_limits = {}
 
     def _identity(self, collection):
@@ -563,6 +568,48 @@ class IncrementalSyncEngine:
             self.native.after_commit()
         return applied
 
+    def _upload_range_wanted(self, key, first, last):
+        """Whether a stored phone range continues a stream this device still receives."""
+        identity, position = self._upload_position(key)
+        return identity is not None and first <= position < last
+
+    def _upload_gap(self, key, first):
+        identity, position = self._upload_position(key)
+        return identity is not None and position < first
+
+    def _upload_position(self, key):
+        try:
+            profile, device, incarnation, collection = key.rsplit("/", 3)
+            identity = StreamIdentity(
+                profile_id=profile,
+                device_id=device,
+                incarnation_id=incarnation,
+                collection=collection,
+            )
+        except ValueError:
+            return None, 0
+        position = self._stage_cursor(identity).last_sequence
+        fence = self.membership.limit(identity) if self.membership else None
+        if (
+            collection not in self.collections
+            or device in self.excluded_devices
+            or profile != self.identity.profile_id
+            or (fence is not None and position >= fence)
+        ):
+            return None, 0
+        return identity, position
+
+    def _finish_uploads(self, uploads, result):
+        if not self._download_pending and not uploads.truncated:
+            with self.database.session() as session:
+                uploads.finish(session, lambda value: self._stage_cursor(value).last_sequence)
+            uploads.save()
+            if uploads.skipped_file_wanted(self._upload_range_wanted):
+                result.pending = True
+        elif uploads.truncated:
+            result.pending = True
+        result.phone_uploads = uploads.summary(self._upload_gap)
+
     def _publish_acknowledgement(self, transport):
         with self.database.session() as session:
             row = session.scalar(
@@ -703,7 +750,7 @@ class IncrementalSyncEngine:
             "task_lists",
             "calendar_imports",
         }
-        ordered = self._ordered_collections()
+        ordered = [value for value in self._ordered_collections() if value not in self._held]
         ordinary = [collection for collection in ordered if collection not in metadata]
         turn = self.hub.settings_repository.get("sync.v2.publish_turn", 0)
         if type(turn) is not int:
@@ -818,8 +865,10 @@ class IncrementalSyncEngine:
         result.transferred_bytes = self._budget.used
         return result
 
-    def run(self, *, byte_limit=32 * 1024 * 1024, seconds=30) -> SliceResult:
+    def run(self, *, byte_limit=32 * 1024 * 1024, seconds=30, held=frozenset()) -> SliceResult:
+        """Run one slice. Local operations of `held` collections stay queued for a later batch."""
         result = SliceResult()
+        self._held = frozenset(held)
         self._waiting_apply = False
         self._waiting_native = False
         self._download_pending = False
@@ -847,8 +896,19 @@ class IncrementalSyncEngine:
             tips=self.hub.settings_repository,
         )
         primary_objects, primary_registry = objects, registry
-        objects = WithRecovery(primary_objects, recovery, "objects")
-        registry = WithRecovery(primary_registry, recovery, "registry")
+        uploads = None
+        if self._uploads_root is not None:
+            uploads = PhoneUploads(
+                self._uploads_root,
+                self.codec,
+                self.hub.settings_repository,
+                allowed=self.allowed,
+                budget=self._budget,
+            )
+            objects = WithUploads(primary_objects, uploads, "objects")
+            registry = WithUploads(primary_registry, uploads, "registry")
+        objects = WithRecovery(objects, recovery, "objects")
+        registry = WithRecovery(registry, recovery, "registry")
         self.membership = Membership(
             self.database,
             self.root,
@@ -947,6 +1007,17 @@ class IncrementalSyncEngine:
             if not receive_first:
                 self._publish_local(objects, result)
             identifiers = set(list_registrations(registry_root, allowed=self.allowed))
+            uploaded = set()
+            if uploads is not None:
+                try:
+                    uploads.load(self._upload_range_wanted)
+                    uploaded = set(uploads.registrations)
+                    identifiers |= uploaded
+                except SyncPaused:
+                    raise
+                except TransportError:
+                    result.waiting.append("The phone upload folder could not be read.")
+                    uploads = None
             for manifest in recovery.manifests():
                 identifiers.update(manifest.registrations)
             for identifier in sorted(identifiers):
@@ -990,7 +1061,8 @@ class IncrementalSyncEngine:
                             collection=collection,
                         )
                         try:
-                            for _ in range(2):
+                            # A daily file holds a whole day of small publications.
+                            for _ in range(64 if identifier in uploaded else 2):
                                 if not self.stage_next(identity, objects):
                                     break
                                 self._budget.check()
@@ -1025,6 +1097,8 @@ class IncrementalSyncEngine:
                 self._publish_local(objects, result)
             while self._publish_acknowledgement(objects):
                 self._budget.check()
+            if uploads is not None:
+                self._finish_uploads(uploads, result)
         except SliceComplete:
             result.pending = True
         result.transferred_bytes = self._budget.used
@@ -1083,7 +1157,7 @@ class IncrementalSyncEngine:
                     HubSyncV2StreamRow.profile_id == self.identity.profile_id,
                     HubSyncV2StreamRow.device_id == self.identity.device_id,
                     HubSyncV2StreamRow.incarnation_id == self.identity.incarnation_id,
-                    HubSyncV2StreamRow.collection.in_(self.collections),
+                    HubSyncV2StreamRow.collection.in_(self.collections - self._held),
                     HubSyncV2StreamRow.local_sequence > HubSyncV2StreamRow.prepared_sequence,
                 )
                 .limit(1)

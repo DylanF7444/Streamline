@@ -46,6 +46,24 @@ def rolling_label():
     return label
 
 
+class Moment(str):
+    """A short local date and time for a table; ``detail`` keeps the exact form with its offset."""
+
+    def __new__(cls, when):
+        value = super().__new__(cls, f"{when:%b} {when.day}, {when:%H:%M:%S}")
+        value.detail = when.isoformat(timespec="seconds")
+        return value
+
+
+class Named(str):
+    """A readable app or site name for a table; ``detail`` keeps the recorded identity."""
+
+    def __new__(cls, name, identity):
+        value = super().__new__(cls, name)
+        value.detail = identity
+        return value
+
+
 def action(text, callback=None):
     button = QToolButton()
     button.setText(text)

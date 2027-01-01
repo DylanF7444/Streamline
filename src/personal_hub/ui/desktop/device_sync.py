@@ -22,7 +22,9 @@ from personal_hub.sync.automation import SyncAutomation
 from personal_hub.ui.desktop.controls import WheelSafeComboBox
 from personal_hub.ui.desktop.database_access import try_database_access
 from personal_hub.ui.desktop.device_labels import device_origin_label
-from personal_hub.ui.desktop.screen_time_widgets import action, quiet_table
+from personal_hub.ui.desktop.icons import hub_icon
+from personal_hub.ui.desktop.notes import HelpNote
+from personal_hub.ui.desktop.screen_time_widgets import action, quiet_table, short_duration
 
 
 def label(text):
@@ -43,14 +45,25 @@ class DeviceSyncCoordinator:
         self.panel.setAccessibleName("Shared history and automatic sync")
         layout = QVBoxLayout(self.panel)
         layout.addWidget(
-            label(
-                "Both PCs can collect, edit and review data independently. Choose the same shared folder "
-                "and protection on each PC above. Enable each history category on both PCs. "
-                "Usage includes PC apps/websites, received daily phone app totals, and exact phone "
-                "unlock and app-switch times from phones and PCs; metrics "
-                "include phone steps. "
-                "Collection settings, credentials and source permissions stay on their original PC. "
-                "Turning sharing off leaves previously shared copies in place."
+            HelpNote(
+                "Each PC records on its own. A shared folder combines their history.",
+                (
+                    (
+                        "Set up",
+                        "Choose the same shared folder and protection on each PC above, then turn on each history category on both PCs.",
+                    ),
+                    (
+                        "Usage",
+                        "PC apps and websites, received daily phone app totals, and exact phone unlock and app-switch times from phones and PCs.",
+                    ),
+                    ("Metrics", "Include phone steps."),
+                    (
+                        "Stays on each PC",
+                        "Collection settings, credentials and source permissions.",
+                    ),
+                    ("Turning sharing off", "Copies already shared stay in place."),
+                ),
+                glyph="devices",
             )
         )
         self.connection_status = label("")
@@ -61,14 +74,26 @@ class DeviceSyncCoordinator:
             "Incremental publication and application progress"
         )
         layout.addWidget(self.incremental_status)
+        self.phone_upload_status = label("")
+        self.phone_upload_status.setAccessibleName("Daily phone upload status")
+        layout.addWidget(self.phone_upload_status)
         self.upgrade = QPushButton("Upgrade this PC to incremental sync")
         self.upgrade.clicked.connect(self.upgrade_sync)
         layout.addWidget(self.upgrade)
         layout.addWidget(
-            label(
-                "Upgrade reconciles available legacy files once and creates a verified local backup. "
-                "Version 2 uses separate files; older PCs must upgrade and reconcile their edits before rejoining. "
-                "The companion supports approved shared history; unsupported phone collections remain unapplied."
+            HelpNote(
+                "Upgrading first saves a verified backup on this PC.",
+                (
+                    ("Existing files", "Available legacy files are reconciled once."),
+                    (
+                        "Older PCs",
+                        "Version 2 uses separate files. Older PCs must upgrade and reconcile their edits before rejoining.",
+                    ),
+                    (
+                        "Phone",
+                        "The companion supports approved shared history. Unsupported phone collections remain unapplied.",
+                    ),
+                ),
             )
         )
         self.conflicts = QPushButton("Review sync conflicts")
@@ -104,22 +129,42 @@ class DeviceSyncCoordinator:
         )
         layout.addWidget(self.storage_limit)
         layout.addWidget(
-            label(
-                "This device-local limit covers the native database, journal, private staging/recovery candidates and known recovery copies written by this PC. At 75% Hub warns; at the limit or below 256 MiB free, sync stops and retains pending changes. It never deletes history to make room."
+            HelpNote(
+                "Hub warns at 75% of this limit and stops sync when it is reached. It never deletes history to make room.",
+                (
+                    (
+                        "What counts",
+                        "The database, journal, private staging and recovery candidates, and known recovery copies written by this PC.",
+                    ),
+                    ("Low disk space", "Sync also stops when less than 256 MiB is free."),
+                    ("Pending changes", "Kept until sync can continue."),
+                    ("Applies to", "This device only."),
+                ),
+                glyph="storage",
             )
         )
         layout.addWidget(
-            label(
-                "Recovery copies cover verified published/applied prefixes. Pending local edits stay queued. "
-                "Earlier encrypted versions remain available for recovery; shared logical deletion prevents their reappearance. "
-                "Automatic destructive cleanup is disabled in this release."
+            HelpNote(
+                "Recovery copies hold verified changes that were already published or applied.",
+                (
+                    ("Pending edits", "Stay queued on this PC."),
+                    ("Earlier versions", "Encrypted versions remain available for recovery."),
+                    ("Deleted history", "Shared deletion keeps it from reappearing."),
+                    ("Cleanup", "Automatic destructive cleanup is off in this release."),
+                ),
             )
         )
         layout.addWidget(
-            label(
-                "Device snapshots from the last successful folder exchange. Times come from each "
-                "device's clock and show when it created its snapshot. Records may be older. "
-                "Sync now to update the list; it does not indicate whether a device is online."
+            HelpNote(
+                "The last snapshot received from each device. Sync now updates this list.",
+                (
+                    (
+                        "Times",
+                        "Come from each device's clock and show when it created its snapshot. Records may be older.",
+                    ),
+                    ("Online status", "This list does not show whether a device is online."),
+                ),
+                glyph="time",
             )
         )
         self.snapshot_table = QTableWidget(0, 3)
@@ -167,10 +212,18 @@ class DeviceSyncCoordinator:
         )
         layout.addWidget(self.interval)
         layout.addWidget(
-            label(
-                "To enable, enter the existing sync passphrase above, then Save automatic sync. "
-                "Hub protects it in this PC's Windows vault. Automatic sync pauses on lock, privacy "
-                "masking and network pause, and retries at the chosen interval while Hub runs in the tray."
+            HelpNote(
+                "Automatic sync works while Hub is open or in the tray.",
+                (
+                    (
+                        "Turn on",
+                        "Enter the existing sync passphrase above, then choose Save automatic sync.",
+                    ),
+                    ("Passphrase", "Protected in this PC's Windows vault."),
+                    ("Pauses", "On lock, privacy masking and network pause."),
+                    ("Retries", "At the interval you choose."),
+                ),
+                glyph="sync",
             )
         )
         save = QPushButton("Save automatic sync")
@@ -180,10 +233,16 @@ class DeviceSyncCoordinator:
         self.status.setAccessibleName("Automatic desktop sync status")
         layout.addWidget(self.status)
         layout.addWidget(
-            label(
-                "Phone history arrives through this shared folder. In the companion, choose the same "
-                "folder and enable its step, app-usage and travel sharing choices. No registration "
-                "or separate phone receipt permission is required."
+            HelpNote(
+                "Phone history arrives through this same folder.",
+                (
+                    (
+                        "On your phone",
+                        "In the companion, choose the same folder and turn on its step, app-usage and travel sharing choices.",
+                    ),
+                    ("Not needed", "Device registration or a separate phone receipt permission."),
+                ),
+                glyph="phone",
             )
         )
         from personal_hub.ui.desktop.device_manager import DeviceManager
@@ -268,6 +327,24 @@ class DeviceSyncCoordinator:
         zone = ZoneInfo(self.hub.settings.default_timezone)
         return value.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
 
+    def _phone_upload_text(self, progress):
+        upload = progress.get("phone_uploads") if isinstance(progress, dict) else None
+        if not isinstance(upload, dict):
+            return ""
+        try:
+            updated = self._format_time(datetime.fromtimestamp(upload["updated_at"], UTC))
+            text = f"Phone upload: newest daily file is {upload['day']}, last changed {updated}."
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            return ""
+        if upload.get("missing_earlier"):
+            return text + (
+                " An earlier daily file is missing. Run the phone's upload again; "
+                "later days wait until it arrives."
+            )
+        if upload.get("incomplete"):
+            return text + " Part of a file is unfinished or damaged. Run the phone's upload again."
+        return text + " Everything uploaded so far was received."
+
     def _refresh_connection_status(self):
         active = self.hub.settings_repository.get("sync.v2.enabled", False) is True
         self.snapshot_table.setVisible(not active)
@@ -305,6 +382,9 @@ class DeviceSyncCoordinator:
                 else "Legacy snapshot sync is active."
             )
         )
+        upload = "" if self.private() or not active else self._phone_upload_text(progress)
+        self.phone_upload_status.setText(upload)
+        self.phone_upload_status.setVisible(bool(upload))
         if self.private():
             self.connection_status.setText("Cross-device connection status is hidden.")
             self.snapshot_table.setRowCount(0)
@@ -466,13 +546,20 @@ class DeviceSyncCoordinator:
 class SharedUsagePanel(QGroupBox):
     def __init__(self, hub, review_page):
         super().__init__("Usage by device")
-        self.hub = hub
+        self.hub, self.review_page = hub, review_page
         layout = QVBoxLayout(self)
         layout.addWidget(
-            label(
-                "Review each PC and the phone separately. App and website time overlap. "
-                "Simultaneous use on multiple devices is device usage, not elapsed time worked. "
-                "Phone days retain their recorded timezone. Metrics and Travel use their existing pages."
+            HelpNote(
+                "Time on each device. App, website and device times can overlap.",
+                (
+                    (
+                        "Several devices",
+                        "Using two at once counts for both. The sum is device usage, not elapsed time worked.",
+                    ),
+                    ("Phone days", "Keep the timezone they were recorded in."),
+                    ("Other history", "Steps and routes are in Metrics and Travel history."),
+                ),
+                glyph="devices",
             )
         )
         form = QFormLayout()
@@ -491,7 +578,7 @@ class SharedUsagePanel(QGroupBox):
         refresh = action("Refresh usage by device", self.refresh)
         layout.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
         self.table = quiet_table(
-            "Usage by original device", ["Device", "Kind", "App or website", "Minutes"]
+            "Usage by original device", ["App or website", "Kind", "Device", "Time"]
         )
         self.table.setMinimumHeight(180)
         layout.addWidget(self.table)
@@ -543,15 +630,34 @@ class SharedUsagePanel(QGroupBox):
                 self.device.addItem(names[source], source)
             self.device.setCurrentIndex(max(0, self.device.findData(selected)))
         rows = sorted(
-            (key, value) for key, value in values.items() if not selected or key[0] == selected
+            ((key, value) for key, value in values.items() if not selected or key[0] == selected),
+            key=lambda row: (row[0][0] != local, row[0][0], -row[1], row[0]),
         )
         self.table.setRowCount(len(rows))
-        kinds = {"app_usage": "PC apps", "site_usage": "PC websites", "phone_usage": "Phone apps"}
+        kinds = {"app_usage": "PC app", "site_usage": "PC website", "phone_usage": "Phone app"}
+        text = self.palette().color(self.foregroundRole()).name()
+        glyphs = {
+            kind: hub_icon("phone" if kind == "phone_usage" else "pc", text) for kind in kinds
+        }
         for index, ((source, kind, app), seconds) in enumerate(rows):
-            for column, text in enumerate((names[source], kinds[kind], app, f"{seconds / 60:.2f}")):
-                self.table.setItem(index, column, QTableWidgetItem(text))
+            name, icon = self.review_page.identify(kind, app, source)
+            for column, (value, detail, picture) in enumerate(
+                (
+                    (name, app, icon),
+                    (kinds[kind], kinds[kind], None),
+                    (names[source].rpartition(" · ID ")[0], names[source], glyphs[kind]),
+                    (short_duration(round(seconds)), f"{seconds / 60:.2f} minutes", None),
+                )
+            ):
+                item = QTableWidgetItem(value)
+                item.setToolTip(detail)
+                if picture is not None:
+                    item.setIcon(picture)
+                self.table.setItem(index, column, item)
         self.status.setText(
-            f"{len(rows)} device/app groups. App/site and cross-device durations can overlap."
+            f"{len(rows)} app{'' if len(rows) == 1 else 's'} and websites"
+            if rows
+            else "No usage recorded for these dates."
         )
 
     def delete_phone(self):

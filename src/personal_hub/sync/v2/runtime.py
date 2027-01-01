@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from personal_hub.sync.contracts import SyncResult
@@ -13,8 +13,16 @@ from personal_hub.sync.v2.contracts import StreamIdentity
 from personal_hub.sync.v2.engine import IncrementalSyncEngine
 from personal_hub.sync.v2.envelope import ObjectCodec
 from personal_hub.sync.v2.transport import SyncPaused
+from personal_hub.sync.v2.uploads import UPLOAD_DIRECTORY
 
 V2_DIRECTORY = ".personal-hub-sync-v2"
+# Every checkpoint adds folders that nothing removes. The originals stay in the
+# objects folder and in this device's database between checkpoints.
+RECOVERY_INTERVAL = timedelta(days=1)
+# This PC records these all day. Every publication is at least three files that
+# nothing removes, so automatic slices publish them together instead of each minute.
+BATCHED_COLLECTIONS = frozenset({"app_usage", "site_usage", "media_usage", "usage_events"})
+BATCH_INTERVAL = timedelta(minutes=15)
 
 
 def allowed_now(hub, allowed):
@@ -82,7 +90,50 @@ def context_guard(hub, allowed, identity, collections):
     return check
 
 
-def run(hub, passphrase, *, now, allowed):
+def _batch_position(hub, identity, collections):
+    """Published and queued operation totals, and collections with an unfinished file set."""
+    from sqlalchemy import func, select
+
+    from personal_hub.storage.database import HubSyncV2OutboxRow, HubSyncV2StreamRow
+
+    own = (
+        HubSyncV2StreamRow.profile_id == identity.profile_id,
+        HubSyncV2StreamRow.device_id == identity.device_id,
+        HubSyncV2StreamRow.incarnation_id == identity.incarnation_id,
+        HubSyncV2StreamRow.collection.in_(collections),
+    )
+    with hub.database.session() as session:
+        local, published = session.execute(
+            select(
+                func.coalesce(func.sum(HubSyncV2StreamRow.local_sequence), 0),
+                func.coalesce(func.sum(HubSyncV2StreamRow.published_sequence), 0),
+            ).where(*own)
+        ).one()
+        unfinished = frozenset(
+            session.scalars(
+                select(HubSyncV2StreamRow.collection)
+                .join(
+                    HubSyncV2OutboxRow,
+                    HubSyncV2OutboxRow.stream_key == HubSyncV2StreamRow.stream_key,
+                )
+                .where(*own, HubSyncV2OutboxRow.published.is_(False))
+                .distinct()
+            )
+        )
+    return published, local - published, unfinished
+
+
+def _batch_due(hub, now):
+    saved = hub.settings_repository.get("sync.v2.batch_published_at")
+    try:
+        elapsed = now - datetime.fromisoformat(saved)
+    except (TypeError, ValueError):
+        return True
+    # A clock that moved back must not hold the queue.
+    return not timedelta(0) <= elapsed < BATCH_INTERVAL
+
+
+def run(hub, passphrase, *, now, allowed, automatic=False):
     if not allowed_now(hub, allowed):
         raise SyncPaused("Synchronization is paused.")
     from personal_hub.sync.v2.storage_budget import inspect_storage
@@ -107,8 +158,15 @@ def run(hub, passphrase, *, now, allowed):
         ObjectCodec(passphrase),
         collections=collections,
         allowed=context_guard(hub, allowed, identity, collections),
+        uploads=hub.sync_service.endpoint() / UPLOAD_DIRECTORY,
     )
-    result = engine.run()
+    batched = collections & BATCHED_COLLECTIONS
+    published_before, _, unfinished = _batch_position(hub, identity, batched)
+    held = frozenset() if not automatic or _batch_due(hub, now) else batched - unfinished
+    result = engine.run(held=held)
+    published_after, waiting_batch, _ = _batch_position(hub, identity, batched)
+    if published_after > published_before and not waiting_batch:
+        hub.settings_repository.set("sync.v2.batch_published_at", now.isoformat())
     conflicts = count_conflicts(hub.database, context["profile"])
     from sqlalchemy import func, select
 
@@ -194,6 +252,9 @@ def run(hub, passphrase, *, now, allowed):
         "bootstrap_collections": baseline,
         "peer_count": result.peers,
         "confirmed_peer_sequences": result.confirmed_peer_sequences,
+        # A slice that ran out of time keeps the last complete answer.
+        "phone_uploads": result.phone_uploads
+        or (hub.settings_repository.get("sync.v2.progress", {}) or {}).get("phone_uploads"),
         "message": (
             "This writer is retired. Local edits are retained; use explicit checkpoint rejoin."
             if result.retired
@@ -204,6 +265,11 @@ def run(hub, passphrase, *, now, allowed):
         + (
             " Some channels are waiting for complete valid files or dependencies."
             if result.waiting
+            else ""
+        )
+        + (
+            " Screen time is queued and sent about every 15 minutes."
+            if held and waiting_batch
             else ""
         )
         + " Folder publication is separate from peer application.",
@@ -237,7 +303,7 @@ def run(hub, passphrase, *, now, allowed):
             completed = hub.settings_repository.get("sync.v2.recovery_completed_at")
             try:
                 last = datetime.fromisoformat(completed) if isinstance(completed, str) else None
-                due = last is None or (now - last).total_seconds() >= 6 * 3600
+                due = last is None or now - last >= RECOVERY_INTERVAL
             except (TypeError, ValueError):
                 due = True
             if due and ready:
